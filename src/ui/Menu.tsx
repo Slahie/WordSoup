@@ -1,0 +1,134 @@
+import { useEffect, useState } from 'react';
+import { audio } from '../audio/audio';
+import { COMBO_WINDOW_SECONDS, GAME_SECONDS, GOLDEN_BONUS, GOLDEN_MAX, GOLDEN_MIN, basePoints } from '../game/rules';
+import { updateSettings, useSettings, type Settings } from '../store/settings';
+
+export function Menu({ onClose, initialTab = 'settings' }: { onClose: () => void; initialTab?: 'settings' | 'help' }) {
+  const [tab, setTab] = useState(initialTab);
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [onClose]);
+
+  return (
+    <div className="modal" role="dialog" aria-modal="true" aria-label="Menu" onPointerDown={(e) => e.target === e.currentTarget && onClose()}>
+      <div className="panel">
+        <div className="tabs" role="tablist">
+          <button className="btn" role="tab" aria-selected={tab === 'settings'} onClick={() => setTab('settings')}>
+            Settings
+          </button>
+          <button className="btn" role="tab" aria-selected={tab === 'help'} onClick={() => setTab('help')}>
+            How to play
+          </button>
+        </div>
+        {tab === 'settings' ? <SettingsPanel /> : <Help />}
+        <button className="btn close" onClick={onClose} autoFocus>
+          Close
+        </button>
+      </div>
+    </div>
+  );
+}
+
+function Toggle({ k, label }: { k: keyof Settings; label: string }) {
+  const s = useSettings();
+  const on = !!s[k];
+  return (
+    <div className="setting">
+      <span>{label}</span>
+      <button
+        className="btn toggle"
+        aria-pressed={on}
+        onClick={() => {
+          audio.click();
+          updateSettings({ [k]: !on } as Partial<Settings>);
+        }}
+      >
+        {on ? 'ON' : 'OFF'}
+      </button>
+    </div>
+  );
+}
+
+function Slider({ k, label }: { k: 'music' | 'sfx' | 'ambient'; label: string }) {
+  const s = useSettings();
+  return (
+    <label className="setting">
+      <span>{label}</span>
+      <input
+        type="range"
+        min={0}
+        max={100}
+        step={5}
+        value={Math.round(s[k] * 100)}
+        onChange={(e) => updateSettings({ [k]: Number(e.target.value) / 100 })}
+        onPointerUp={() => k === 'sfx' && audio.select(3)}
+        aria-label={`${label} volume`}
+      />
+    </label>
+  );
+}
+
+function SettingsPanel() {
+  return (
+    <div>
+      <Slider k="music" label="Music" />
+      <Slider k="sfx" label="Sound effects" />
+      <Slider k="ambient" label="Bubbling" />
+      <Toggle k="muted" label="Mute everything" />
+      <Toggle k="scanlines" label="CRT scanlines" />
+      <Toggle k="reducedMotion" label="Reduced motion" />
+      <Toggle k="highContrast" label="High contrast" />
+      <p className="center-note" style={{ marginTop: 12 }}>
+        Reduced motion calms steam, splashes and pop-ups. The soup itself moves the same for everyone.
+      </p>
+    </div>
+  );
+}
+
+function Help() {
+  return (
+    <div className="help">
+      <p>
+        <b>DRAG</b> across floating letters to spell a word, in any direction. Release to serve it. Words need {3}+ letters.
+      </p>
+      <p>
+        <b>TIME SLOWS</b> to 10% while you spell, but the {GAME_SECONDS}-second clock keeps ticking.
+      </p>
+      <p>
+        Slide back onto the previous letter to undo it. Each letter can be used once per word.
+      </p>
+      <table>
+        <tbody>
+          {[3, 4, 5, 6, 7, 8, 9, 10].map((n) => (
+            <tr key={n}>
+              <td>{n === 10 ? '10+ letters' : `${n} letters`}</td>
+              <td>{basePoints(n)}</td>
+            </tr>
+          ))}
+          <tr>
+            <td>Each J Q X Z / K V W Y</td>
+            <td>+25 / +10</td>
+          </tr>
+          <tr>
+            <td>Uncommon / rare / legendary word</td>
+            <td>×1.1 / ×1.25 / ×1.5</td>
+          </tr>
+        </tbody>
+      </table>
+      <p>
+        <b>HEAT</b> Serve another word within {COMBO_WINDOW_SECONDS} seconds to build heat: ×1.5, ×2, ×2.5, up to ×3. A wrong or repeated word cools it off.
+      </p>
+      <p>
+        <b>THE SOUP HEATS UP</b> from SIMMER to BOIL to a ROLLING BOIL, and the letters move faster.
+      </p>
+      <p>
+        <b>GOLDEN WORD</b> Every bowl hides one {GOLDEN_MIN}–{GOLDEN_MAX} letter word worth +{GOLDEN_BONUS}. It is revealed after the game.
+      </p>
+      <p>Everyone gets the same Daily Bowl. Your first game each day is the official one; replays are practice.</p>
+    </div>
+  );
+}
