@@ -32,7 +32,10 @@ export interface StudioSettings {
   fps: 60 | 30;
   quality: 'standard' | 'high' | 'max';
   container: 'mp4' | 'webm';
-  pacing: 'turbo' | 'realtime';
+  /** Watch the bot: every round plays on the stage at normal speed (recordings are identical either way). */
+  live: boolean;
+  /** Play the live view's sound through the speakers. */
+  liveSound: boolean;
   continuous: boolean;
   sessionMinutes: number; // 0 = no limit
   storageLimitMB: number;
@@ -60,7 +63,8 @@ export const DEFAULT_STUDIO: StudioSettings = {
   fps: 60,
   quality: 'high',
   container: 'mp4',
-  pacing: 'turbo',
+  live: true,
+  liveSound: true,
   continuous: true,
   sessionMinutes: 120,
   storageLimitMB: 4096,

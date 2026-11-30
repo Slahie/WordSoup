@@ -5,11 +5,14 @@ import { measureGameLayout } from '../render/layout';
 import { FPS, Replay, type RoundRecord } from '../sim';
 import { renderAudio } from './audioRender';
 import { VideoWriter, choosePlan, type Container, type EncodePlan } from './encoder';
+import { MonitorTrack } from './monitor';
 
 // Renders part of a simulated round to a video file: replays the recorded
 // inputs into a fresh session, composites each frame and encodes it on the
 // recording clock. Frames before the clip are simulated (cheaply) so the
-// clip opens on exactly the right game state.
+// clip opens on exactly the right game state. The same loop drives the live
+// view: in real-time mode it plays at normal speed with sound; in turbo it runs
+// as fast as it can while still letting the browser paint the preview.
 
 export interface RenderSettings {
   dpr: number; // 1 = 1920×1080, 4/3 = 2560×1440
@@ -17,7 +20,6 @@ export interface RenderSettings {
   bitrate: number;
   container: Container;
   mix: AudioMix;
-  pacing: 'turbo' | 'realtime';
 }
 
 export interface RenderControl {
@@ -29,6 +31,12 @@ export interface RenderControl {
   gate?: () => Promise<void>;
   /** Frame to grab the gallery thumbnail from. */
   thumbFrame?: number;
+  /** Checked every frame: true plays at normal speed (live view), false renders as fast as possible. */
+  realtime?: () => boolean;
+  /** Checked every frame: true plays the soundtrack through the speakers while in real time. */
+  listen?: () => boolean;
+  /** True while the farm is paused (the live sound stops until it resumes). */
+  paused?: () => boolean;
 }
 
 export interface RenderResult {
@@ -62,7 +70,7 @@ export async function renderClip(
   const step = Math.round(FPS / plan.fps);
   const thumbF = Math.min(endF - 1, Math.max(startF, ctl.thumbFrame ?? Math.round((startF + endF) / 2)));
   let thumb: Blob | null = null;
-  const pacer = new Pacer(set.pacing);
+  const pacer = new Pacer(ctl, ctl.listen ? new MonitorTrack(audio) : null);
   try {
     await writer.start(audio);
     while (replay.frame < endF - 1) {
@@ -70,16 +78,17 @@ export async function renderClip(
       if (f < startF - WARMUP_FRAMES) {
         replay.step();
         comp.hud.tick(replay.session, f / FPS);
-        if (f % 600 === 0) await pacer.yield(ctl);
+        if (f % 600 === 0) await pacer.yield();
         continue;
       }
       comp.step();
+      if (f < startF && f % 30 === 0) await pacer.yield();
       if (f < startF || (f - startF) % step !== 0) continue;
       comp.draw(frame);
       await writer.addFrame((f - startF) / FPS);
       if (f >= thumbF && !thumb) thumb = await thumbnail(comp.canvas);
       ctl.onProgress?.((f - startF) / (endF - startF));
-      await pacer.frame(ctl, (f - startF) / FPS);
+      await pacer.frame((f - startF) / FPS);
     }
     if (!replay.verifyThrough(endF - 1)) throw new Error('Replay diverged from the simulated round');
     const blob = await writer.finish();
@@ -91,36 +100,95 @@ export async function renderClip(
     await writer.cancel().catch(() => {});
     throw e;
   } finally {
+    pacer.dispose();
     comp.dispose();
   }
 }
 
-/** Keeps the page responsive (turbo) or plays at normal speed (real time). */
-class Pacer {
-  private wall0 = performance.now();
-  private lastYield = performance.now();
-  constructor(private mode: 'turbo' | 'realtime') {}
+/**
+ * Plays a simulated round on the canvas at normal speed, with sound, without recording it (the live view
+ * of rounds that aren't kept). Returns early as soon as `stopWhen()` turns true, e.g. live view switched off.
+ */
+export async function previewRound(
+  dict: Dictionary, record: RoundRecord, frame: FrameOptions, set: { dpr: number; mix: AudioMix }, ctl: RenderControl & { stopWhen: () => boolean },
+): Promise<void> {
+  if (ctl.stopWhen()) return;
+  const L = await measureGameLayout(set.dpr);
+  const end = record.totalFrames;
+  const track = ctl.listen ? new MonitorTrack(await renderAudio(record.cues, 0, end, set.mix)) : null;
+  throwIfAborted(ctl.signal);
+  const replay = new Replay(dict, record);
+  const comp = new Compositor(L, replay, dict, ctl.canvas);
+  const pacer = new Pacer({ ...ctl, realtime: () => true }, track);
+  try {
+    while (replay.frame < end - 1) {
+      if (ctl.stopWhen()) return;
+      comp.step();
+      const f = replay.frame, t = f / FPS;
+      // Falling behind (slow machine): skip drawing a frame rather than slow the game down.
+      if (pacer.behind(t) < 1 / 30) comp.draw(frame);
+      ctl.onProgress?.(f / end);
+      await pacer.frame(t);
+    }
+  } finally {
+    pacer.dispose();
+    comp.dispose();
+  }
+}
 
-  async frame(ctl: RenderControl, videoT: number): Promise<void> {
+/** Plays at normal speed (live view, with sound) or as fast as possible (turbo), and handles pausing. */
+class Pacer {
+  private base = 0; // wall-clock ms at video time 0, valid while `synced`
+  private synced = false;
+  private lastYield = performance.now();
+
+  constructor(private ctl: RenderControl, private track: MonitorTrack | null) {}
+
+  private get realtime(): boolean {
+    return !!this.ctl.realtime?.() && !document.hidden;
+  }
+
+  /** Seconds behind the real-time clock (0 when not playing in real time). */
+  behind(t: number): number {
+    return this.realtime && this.synced ? (performance.now() - (this.base + t * 1000)) / 1000 : 0;
+  }
+
+  async frame(t: number): Promise<void> {
+    const ctl = this.ctl;
     throwIfAborted(ctl.signal);
     if (ctl.gate) {
+      if (ctl.paused?.()) this.track?.stop();
       const before = performance.now();
       await ctl.gate();
-      this.wall0 += performance.now() - before; // paused time doesn't count
+      this.base += performance.now() - before; // paused time doesn't count
+      throwIfAborted(ctl.signal);
     }
-    if (this.mode === 'realtime' && !document.hidden) {
-      const due = this.wall0 + videoT * 1000;
-      if (performance.now() < due - 4) await waitUntil(due);
+    if (this.realtime) {
+      const now = performance.now();
+      // (Re)start the clock here after turbo or a hidden tab; drop the debt if the machine fell far behind.
+      if (!this.synced || now - (this.base + t * 1000) > 250) {
+        this.base = now - t * 1000;
+        this.synced = true;
+      }
+      const due = this.base + t * 1000;
+      if (now < due - 4) await waitUntil(due);
+      this.track?.sync(t, ctl.listen?.() ?? false);
       this.lastYield = performance.now();
       return;
     }
-    if (performance.now() - this.lastYield > 14) await this.yield(ctl);
+    this.synced = false;
+    this.track?.stop();
+    if (performance.now() - this.lastYield > 14) await this.yield();
   }
 
-  async yield(ctl: RenderControl): Promise<void> {
-    throwIfAborted(ctl.signal);
-    await nextTask();
+  async yield(): Promise<void> {
+    throwIfAborted(this.ctl.signal);
+    await breathe();
     this.lastYield = performance.now();
+  }
+
+  dispose(): void {
+    this.track?.stop();
   }
 }
 
@@ -136,10 +204,41 @@ export function nextTask(): Promise<void> {
   });
 }
 
+let lastPaint = 0;
+/**
+ * Yields to the event loop. While the page is visible it also lets the browser paint at least every ~50 ms:
+ * back-to-back message-channel tasks alone can starve rendering, which left the preview (and the whole
+ * studio UI) frozen on a black frame while a turbo recording ran.
+ */
+export async function breathe(): Promise<void> {
+  if (document.hidden || performance.now() - lastPaint < 50) return nextTask();
+  await new Promise<void>((res) => {
+    let done = false;
+    const finish = () => {
+      if (!done) {
+        done = true;
+        res();
+      }
+    };
+    requestAnimationFrame(() => void nextTask().then(finish)); // resume just after the paint
+    setTimeout(finish, 120); // rAF never fires if the tab is hidden meanwhile
+  });
+  lastPaint = performance.now();
+}
+
+/** Waits for a wall-clock time on animation frames (one paint per frame); falls back to a timer when hidden. */
 function waitUntil(due: number): Promise<void> {
   return new Promise((res) => {
-    const tick = () => (performance.now() >= due - 2 ? res() : requestAnimationFrame(tick));
+    let done = false;
+    const finish = () => {
+      if (!done) {
+        done = true;
+        res();
+      }
+    };
+    const tick = () => (performance.now() >= due - 2 ? finish() : requestAnimationFrame(tick));
     requestAnimationFrame(tick);
+    setTimeout(finish, Math.max(0, due - performance.now()) + 100);
   });
 }
 

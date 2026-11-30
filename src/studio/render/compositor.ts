@@ -55,8 +55,9 @@ export class Compositor {
     this.width = Math.round(VIEW_W * L.dpr);
     this.height = Math.round(VIEW_H * L.dpr);
     this.canvas = canvas ?? makeCanvas(this.width, this.height);
-    this.canvas.width = this.width;
-    this.canvas.height = this.height;
+    // Resizing clears the canvas: only do it when needed, so the live view never flashes black between passes.
+    if (this.canvas.width !== this.width) this.canvas.width = this.width;
+    if (this.canvas.height !== this.height) this.canvas.height = this.height;
     this.ctx = this.canvas.getContext('2d', { alpha: false })!;
     this.scene = makeCanvas(this.width, this.height);
     this.sctx = this.scene.getContext('2d', { alpha: false })!;

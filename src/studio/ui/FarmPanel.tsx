@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { PERSONALITIES, SKILLS, type Personality } from '../bot/profile';
 import type { Farm, FarmSnapshot } from '../farm';
 import { webCodecsAvailable } from '../record/encoder';
+import { unlockMonitor } from '../record/monitor';
 import { bitrateFor, setStudio, useStudio } from '../settings';
 import { Section, Segmented, Select, Slider, Toggle, NumberField } from './controls';
 import { Stage } from './Studio';
@@ -27,15 +28,44 @@ export function FarmPanel({ farm, snap, canvas }: { farm: Farm; snap: FarmSnapsh
     <>
       <div className="studio-col studio-col-main">
         <Stage canvas={canvas}>
-          {!running && snap.rendered === 0 && (
+          {!running && snap.rounds === 0 && snap.rendered === 0 && (
             <div className="studio-stage-note">
-              <p>The recording frame appears here: the real game at {s.resolution === '1440p' ? '2560×1440' : '1920×1080'}, 16:9.</p>
+              <p>Press Start to watch the bot play here, live: the real game at {s.resolution === '1440p' ? '2560×1440' : '1920×1080'}, 16:9.</p>
               <p>Studio controls are drawn outside this frame and never appear in footage.</p>
             </div>
           )}
+          {running && <OnAir snap={snap} live={s.live} />}
+          {running && snap.view === 'sim' && (
+            <div className="studio-sim" aria-hidden="true">
+              <b>{s.live ? 'NEXT BOWL…' : 'FARMING AT FULL SPEED'}</b>
+              <span>{snap.viewNote}</span>
+              <span className="studio-dim">
+                {s.live
+                  ? 'The bot plays each bowl off-screen first (about a second) to see if it is worth recording, then you watch it here.'
+                  : 'Live view is off: rounds play off-screen. Kept rounds fast-forward here while they record.'}
+              </span>
+            </div>
+          )}
         </Stage>
-        <div className="studio-progress" aria-label="Current recording progress">
+        <div className="studio-progress" aria-label="Progress of the round on screen">
           <b style={{ width: `${Math.round(snap.progress * 100)}%` }} />
+        </div>
+        <div className="studio-stagebar">
+          <p aria-live="polite">{running ? stageCaption(snap, s.live) : 'Live view plays every round at normal speed with sound. Turn it off to farm at full speed.'}</p>
+          <button className="btn studio-small" aria-pressed={s.live} onClick={() => setStudio({ live: !s.live })} title="Watch every round at normal speed. Off: farm at full speed (recordings are identical either way).">
+            Live view: {s.live ? 'ON' : 'OFF'}
+          </button>
+          <button
+            className="btn studio-small"
+            aria-pressed={s.liveSound}
+            onClick={() => {
+              unlockMonitor();
+              setStudio({ liveSound: !s.liveSound });
+            }}
+            title="Play the game's sound while you watch (recordings always include it)"
+          >
+            Sound: {s.liveSound ? 'ON' : 'OFF'}
+          </button>
         </div>
         <div className="panel studio-stats">
           <Stat k="Status" v={snap.status.toUpperCase()} />
@@ -65,7 +95,13 @@ export function FarmPanel({ farm, snap, canvas }: { farm: Farm; snap: FarmSnapsh
         <div className="studio-actions">
           {!running ? (
             <>
-              <button className="btn btn-primary" onClick={() => farm.start(canvas)}>
+              <button
+                className="btn btn-primary"
+                onClick={() => {
+                  unlockMonitor();
+                  farm.start(canvas);
+                }}
+              >
                 {s.continuous ? 'Start farming' : 'Record one keeper'}
               </button>
             </>
@@ -124,14 +160,6 @@ export function FarmPanel({ farm, snap, canvas }: { farm: Farm; snap: FarmSnapsh
             onChange={(v) => setStudio({ quality: v })}
           />
           <Select label="Format" value={s.container} disabled={lock} options={[{ value: 'mp4', label: 'MP4 (H.264/AAC)' }, { value: 'webm', label: 'WebM (VP9/Opus)' }]} onChange={(v) => setStudio({ container: v })} />
-          <Select
-            label="Speed"
-            hint="Turbo renders as fast as your machine can; real time plays at normal speed so you can watch"
-            value={s.pacing}
-            disabled={lock}
-            options={[{ value: 'turbo', label: 'Turbo' }, { value: 'realtime', label: 'Real time (watchable)' }]}
-            onChange={(v) => setStudio({ pacing: v })}
-          />
         </Section>
 
         <Section title="Continuous farming">
@@ -145,6 +173,30 @@ export function FarmPanel({ farm, snap, canvas }: { farm: Farm; snap: FarmSnapsh
       </div>
     </>
   );
+}
+
+/** Badge on the stage saying what you're looking at (outside the frame: never recorded). */
+function OnAir({ snap, live }: { snap: FarmSnapshot; live: boolean }) {
+  if (snap.status === 'paused') return <div className="studio-onair paused"><i />PAUSED</div>;
+  if (snap.view === 'watch') return <div className="studio-onair live"><i />LIVE</div>;
+  if (snap.view === 'round') return live && !document.hidden ? <div className="studio-onair rec"><i />LIVE · RECORDING</div> : <div className="studio-onair fast"><i />RECORDING · FAST</div>;
+  if (snap.view === 'clip') return <div className="studio-onair fast"><i />SAVING CLIP · FAST</div>;
+  return null;
+}
+
+function stageCaption(snap: FarmSnapshot, live: boolean): string {
+  switch (snap.view) {
+    case 'sim':
+      return `Next bowl: ${snap.viewNote}`;
+    case 'watch':
+      return `Watching: ${snap.viewNote}`;
+    case 'round':
+      return `Recording the full round (${live ? 'live' : 'full speed'}): ${snap.viewNote}`;
+    case 'clip':
+      return `Saving ${snap.viewNote}`;
+    default:
+      return snap.phase;
+  }
 }
 
 function Stat({ k, v, bad }: { k: string; v: string | number; bad?: boolean }) {

@@ -120,6 +120,84 @@
 .studio-stage-note p {
   margin: 6px 0;
 }
+/* Live view: what the stage is showing. Overlays sit on top of the canvas, never in it. */
+.studio-onair {
+  position: absolute;
+  top: 10px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-family: var(--pixel);
+  font-size: 9px;
+  padding: 6px 9px 5px;
+  color: var(--text);
+  background: rgba(12, 10, 7, 0.88);
+  box-shadow: 0 0 0 2px var(--line);
+  pointer-events: none;
+  white-space: nowrap;
+}
+.studio-onair i {
+  width: 8px;
+  height: 8px;
+  flex: none;
+  background: var(--muted);
+}
+.studio-onair.live i {
+  background: var(--good);
+}
+.studio-onair.rec i {
+  background: var(--bad);
+  animation: blink 1s steps(2) infinite;
+}
+.studio-onair.fast i {
+  background: var(--gold);
+}
+.studio-onair.paused i {
+  background: var(--gold);
+  animation: blink 1s steps(2) infinite;
+}
+.studio-sim {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 10px;
+  padding: 24px;
+  text-align: center;
+  font-size: 16px;
+  background: rgba(12, 10, 7, 0.72);
+  pointer-events: none;
+}
+.studio-sim b {
+  font-family: var(--pixel);
+  font-size: 13px;
+  font-weight: normal;
+  color: var(--pasta);
+  text-shadow: 2px 2px 0 var(--ink);
+}
+.studio-sim .studio-dim {
+  max-width: 520px;
+}
+.studio-stagebar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  flex: none;
+}
+.studio-stagebar p {
+  flex: 1;
+  min-width: 220px;
+  margin: 0;
+  font-size: 15px;
+  color: #d9c9a2;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .studio-progress {
   height: 8px;
   background: #2a2119;

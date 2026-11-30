@@ -2,21 +2,26 @@ import { dailySeed, easternDateKey, previousDateKey } from '../game/daily';
 import type { Dictionary } from '../game/dictionary';
 import { comboMultiplier } from '../game/rules';
 import { Lexicon } from './bot/lexicon';
-import { PERSONALITIES, type Personality } from './bot/profile';
+import { PERSONALITIES, SKILLS, type Personality, type Skill } from './bot/profile';
 import { captionsForClip, captionsForRound } from './captions';
 import { enforceLimits, listItems, newId, requestPersistence, saveItem, storageUsage, type GalleryItem } from './gallery/db';
 import { detectMoments, planClips, roundQuality, type ClipPlan, type Moment } from './highlights';
-import { nextTask, renderClip, type RenderResult } from './record/render';
+import { breathe, previewRound, renderClip, type RenderControl, type RenderResult } from './record/render';
 import { bitrateFor, dprFor, getStudio, type StudioSettings } from './settings';
 import { simulateRound, type RoundRecord } from './sim';
 
 // Continuous farming: new bowl → pick a strategy → play it headless at full
 // speed → keep it only if it has a moment worth posting → render the full
-// round and/or highlight clips → save to the gallery → repeat. Bounded by the
+// round and/or highlight clips → save to the gallery → repeat. With live view
+// on (and the Farm tab visible), every round is also played on the stage at
+// normal speed with sound; a kept round is recorded during that same pass. Bounded by the
 // session duration, the storage budget and the clip cap; survives background
 // tabs (message-channel scheduling, recording clock) and recording failures.
 
 export type FarmStatus = 'idle' | 'running' | 'paused' | 'stopping' | 'error';
+
+/** What the stage shows: nothing yet, a bowl simulated off-screen, a round played but not kept, a recording. */
+export type StageView = 'idle' | 'sim' | 'watch' | 'round' | 'clip';
 
 export interface FarmSnapshot {
   status: FarmStatus;
@@ -33,11 +38,13 @@ export interface FarmSnapshot {
   storageMB: number;
   message: string;
   log: string[];
+  view: StageView;
+  viewNote: string;
 }
 
 const INITIAL: FarmSnapshot = {
   status: 'idle', phase: 'Ready', progress: 0, rounds: 0, skipped: 0, rendered: 0, saved: 0, failures: 0, startedAt: null, bestQuality: 0,
-  last: null, storageMB: 0, message: '', log: [],
+  last: null, storageMB: 0, message: '', log: [], view: 'idle', viewNote: '',
 };
 
 let lexicon: { dict: Dictionary; lex: Lexicon } | null = null;
@@ -71,6 +78,8 @@ export class Farm {
   private wake: WakeLockSentinel | null = null;
   private rotation = 0;
   private featured = new Set<string>();
+  /** View to show once the current pass draws its first frame (setup stays under the "next bowl" overlay). */
+  private pendingView: Pick<FarmSnapshot, 'view' | 'viewNote'> | null = null;
 
   constructor(private dict: Dictionary) {}
 
@@ -165,8 +174,9 @@ export class Farm {
 
         const personality = s.personality === 'rotate' ? ROTATION[this.rotation++ % ROTATION.length] : s.personality;
         const spec = { seed: studioSeed(), bot: { personality, skill: s.skill, seed: crypto.getRandomValues(new Uint32Array(1))[0] } };
-        this.set({ phase: `Simulating a round (${nameOf(personality)})`, progress: 0 });
-        const rec = await simulateRound(this.dict, lex, spec, { signal, pause: async () => (await this.gate(), await nextTask()), yieldEvery: 12 });
+        this.pendingView = null;
+        this.set({ phase: `Simulating a round (${nameOf(personality)})`, progress: 0, view: 'sim', viewNote: `${nameOf(personality)} · ${skillName(s.skill)}` });
+        const rec = await simulateRound(this.dict, lex, spec, { signal, pause: async () => (await this.gate(), await breathe()), yieldEvery: 12 });
         const novelty = (w: string) => (this.featured.has(w) ? 0.55 : 1);
         const moments = detectMoments(rec, s.weights, novelty);
         const q = roundQuality(moments);
@@ -178,6 +188,7 @@ export class Farm {
         if (q < s.minQuality) {
           this.set({ skipped: this.snap.skipped + 1 });
           this.log(`Skipped: quality ${q} < ${s.minQuality} (${rec.summary.score.toLocaleString()} pts, best: ${best?.title ?? '—'})`);
+          await this.watch(rec, s, canvas, signal, `${nameOf(personality)} · not recording (quality ${q}, below ${s.minQuality})`);
           if (!s.continuous) break;
           continue;
         }
@@ -185,6 +196,7 @@ export class Farm {
 
         try {
           if (s.output !== 'highlights') await this.renderRaw(rec, moments, q, s, canvas, signal);
+          else await this.watch(rec, s, canvas, signal, `${nameOf(personality)} · quality ${q} · highlight clips are saved next`);
           if (s.output !== 'raw') {
             const clips = planClips(rec, moments, {
               minQuality: s.minQuality, maxClips: s.clipsPerRound, preSeconds: s.preSeconds, postSeconds: s.postSeconds, minSeconds: 10, maxSeconds: 45,
@@ -217,6 +229,7 @@ export class Farm {
     } finally {
       document.removeEventListener('visibilitychange', this.onVisible);
       await this.keepAwake(false);
+      this.set({ view: 'idle', viewNote: '' });
       if (this.snap.status !== 'error') this.set({ status: 'idle', phase: signal.aborted ? 'Stopped' : 'Finished', progress: 0 });
     }
   }
@@ -250,19 +263,56 @@ export class Farm {
     };
   }
 
+  /** Someone is looking at the stage with live view on (Farm tab open, browser tab visible). */
+  private watching(canvas: HTMLCanvasElement): boolean {
+    return getStudio().live && !document.hidden && canvas.isConnected;
+  }
+
+  private control(canvas: HTMLCanvasElement, signal: AbortSignal): RenderControl {
+    return {
+      canvas, signal, gate: this.gate, paused: () => this.paused,
+      onProgress: (p) => {
+        const v = this.pendingView;
+        this.pendingView = null;
+        this.set(v ? { ...v, progress: p } : { progress: p });
+      },
+      listen: () => getStudio().liveSound && canvas.isConnected,
+    };
+  }
+
+  /** Live view of a round that isn't being recorded in full. Never fails the farm. */
+  private async watch(rec: RoundRecord, s: StudioSettings, canvas: HTMLCanvasElement, signal: AbortSignal, note: string): Promise<void> {
+    if (!this.watching(canvas)) return;
+    this.set({ phase: 'Watching live', progress: 0 });
+    this.pendingView = { view: 'watch', viewNote: note };
+    try {
+      await previewRound(this.dict, rec, this.frameOptions(s, rec, null), { dpr: dprFor(s), mix: s.mix }, {
+        ...this.control(canvas, signal), stopWhen: () => !this.watching(canvas),
+      });
+    } catch (e) {
+      if (isAbort(e)) throw e;
+      this.log(`Live view failed: ${(e as Error).message ?? e}`);
+    }
+  }
+
   private async renderRaw(rec: RoundRecord, moments: Moment[], q: number, s: StudioSettings, canvas: HTMLCanvasElement, signal: AbortSignal): Promise<void> {
     this.set({ phase: 'Recording full round', progress: 0 });
+    this.pendingView = { view: 'round', viewNote: `${nameOf(rec.spec.bot.personality)} · quality ${q}` };
     const best = moments.find((m) => m.kind === 'word');
+    // With live view on, this recording is the live view (normal speed, with sound); otherwise full speed.
+    // The video is identical either way: it's encoded on its own clock.
     const res = await renderClip(this.dict, rec, 0, rec.totalFrames, this.frameOptions(s, rec, null), settingsFor(s), {
-      canvas, signal, gate: this.gate, onProgress: (p) => this.set({ progress: p }), thumbFrame: best ? best.endF + 20 : undefined,
+      ...this.control(canvas, signal), realtime: () => this.watching(canvas), thumbFrame: best ? best.endF + 20 : undefined,
     });
     await this.save(rec, res, 'raw', q, moments, null);
   }
 
   private async renderClipItem(rec: RoundRecord, clip: ClipPlan, s: StudioSettings, canvas: HTMLCanvasElement, signal: AbortSignal, i: number, n: number): Promise<void> {
-    this.set({ phase: `Recording highlight ${i}/${n}`, progress: 0 });
+    this.pendingView = null;
+    this.set({ phase: `Recording highlight ${i}/${n}`, progress: 0, view: 'clip', viewNote: `Highlight ${i}/${n} · ${clip.lead.title}` });
+    // Clips are moments you've just watched: they always record at full speed (shown fast-forwarding).
     const res = await renderClip(this.dict, rec, clip.startF, clip.endF, this.frameOptions(s, rec, clip), settingsFor(s), {
-      canvas, signal, gate: this.gate, onProgress: (p) => this.set({ progress: p }), thumbFrame: clip.lead.endF + 12,
+      ...this.control(canvas, signal), listen: undefined, thumbFrame: clip.lead.endF + 12,
     });
     await this.save(rec, res, 'clip', clip.quality, clip.moments, clip);
   }
@@ -300,11 +350,15 @@ export class Farm {
 }
 
 export function settingsFor(s: StudioSettings) {
-  return { dpr: dprFor(s), fps: s.fps, bitrate: bitrateFor(s), container: s.container, mix: s.mix, pacing: s.pacing } as const;
+  return { dpr: dprFor(s), fps: s.fps, bitrate: bitrateFor(s), container: s.container, mix: s.mix } as const;
 }
 
 function nameOf(p: Personality): string {
   return PERSONALITIES.find((x) => x.id === p)?.name ?? p;
+}
+
+function skillName(k: Skill): string {
+  return SKILLS.find((x) => x.id === k)?.name ?? k;
 }
 
 function isAbort(e: unknown): boolean {

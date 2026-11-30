@@ -7,44 +7,65 @@ import { FPS, type AudioCue } from '../sim';
 
 export const SAMPLE_RATE = 48000;
 
+// Notes are scheduled one window at a time while the offline render runs (suspend → schedule → resume).
+// Scheduling a whole round up front creates thousands of nodes that the browser processes for the entire
+// render, even before they start: that took ~20 s for a 98 s round; windowed, it takes a fraction of that.
+const WINDOW = 1; // seconds
+const LEAD = 0.25; // schedule this far past the next suspend point
+
 export async function renderAudio(cues: AudioCue[], startF: number, endF: number, mix: AudioMix): Promise<AudioBuffer> {
   const dur = (endF - startF) / FPS;
   const ctx = new OfflineAudioContext(2, Math.max(1, Math.ceil(dur * SAMPLE_RATE)), SAMPLE_RATE);
   const synth = ChipAudio.offline(ctx, mix);
-  for (const cue of cues) {
-    if (cue.f >= endF) break;
-    const t = (cue.f - startF) / FPS; // negative = before the clip: state changes only, no sound
-    synth.advanceTo(Math.max(-1e6, t));
-    synth.at(t, (a) => {
-      const e = cue.e;
-      if (e.type !== 'ui') return soundForEvent(a, e);
-      switch (e.name) {
-        case 'ambient':
-          a.startAmbient();
-          a.setIntensity(0);
-          break;
-        case 'ready':
-          a.countdown(false);
-          break;
-        case 'cook':
-          a.countdown(true);
-          a.startMusic();
-          break;
-        case 'tick':
-          a.tick();
-          break;
-        case 'reveal':
-          a.reveal();
-          break;
-        case 'stop':
-          a.stopMusic();
-          a.stopAmbient();
-          break;
-      }
+  let i = 0;
+  const end = dur + 0.2;
+  /** Schedule every cue (and the music and bubbling) before time `limit`. */
+  const scheduleUntil = (limit: number) => {
+    for (; i < cues.length && cues[i].f < endF; i++) {
+      const cue = cues[i];
+      const t = (cue.f - startF) / FPS; // negative = before the clip: state changes only, no sound
+      if (t >= limit) return synth.advanceTo(Math.min(limit, end));
+      synth.advanceTo(Math.max(-1e6, t));
+      synth.at(t, (a) => play(a, cue));
+    }
+    synth.advanceTo(Math.min(limit, end));
+  };
+  scheduleUntil(WINDOW + LEAD);
+  for (let k = 1; k * WINDOW < dur; k++) {
+    void ctx.suspend(k * WINDOW).then(() => {
+      scheduleUntil((k + 1) * WINDOW + LEAD);
+      void ctx.resume();
     });
   }
-  synth.advanceTo(dur + 0.2);
   return normalize(await ctx.startRendering());
+}
+
+function play(a: ChipAudio, cue: AudioCue): void {
+  const e = cue.e;
+  if (e.type !== 'ui') return soundForEvent(a, e);
+  switch (e.name) {
+    case 'ambient':
+      a.startAmbient();
+      a.setIntensity(0);
+      break;
+    case 'ready':
+      a.countdown(false);
+      break;
+    case 'cook':
+      a.countdown(true);
+      a.startMusic();
+      break;
+    case 'tick':
+      a.tick();
+      break;
+    case 'reveal':
+      a.reveal();
+      break;
+    case 'stop':
+      a.stopMusic();
+      a.stopAmbient();
+      break;
+  }
 }
 
 /**

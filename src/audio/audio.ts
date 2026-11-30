@@ -131,6 +131,7 @@ export class ChipAudio {
     g.connect(opts.bus ?? this.sfxBus);
     osc.start(t0);
     osc.stop(t0 + dur + 0.02);
+    release(osc, node, g);
   }
 
   private noise(t0: number, dur: number, gain: number, freq: number, type: BiquadFilterType, bus: GainNode): void {
@@ -147,6 +148,7 @@ export class ChipAudio {
     src.connect(f).connect(g).connect(bus);
     src.start(t0, Math.random() * 0.5);
     src.stop(t0 + dur + 0.02);
+    release(src, f, g);
   }
 
   // ---------- Effects ----------
@@ -277,6 +279,7 @@ export class ChipAudio {
       const { src, gain } = this.bed;
       gain.gain.setTargetAtTime(0.0001, this.nowParam, 0.2);
       src.stop(this.nowParam + 1);
+      release(src, gain);
       this.bed = null;
     }
   }
@@ -320,6 +323,17 @@ export class ChipAudio {
       }
     }
   }
+}
+
+/**
+ * Disconnect a voice once its source has stopped. Finished voices otherwise stay wired into the mix and keep
+ * being processed: harmless for a few notes, but a whole round's worth made offline rendering take ~20 s.
+ */
+function release(src: AudioScheduledSourceNode, ...chain: AudioNode[]): void {
+  src.onended = () => {
+    src.disconnect();
+    for (const n of chain) n.disconnect();
+  };
 }
 
 export const audio = new ChipAudio();

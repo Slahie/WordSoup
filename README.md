@@ -113,6 +113,11 @@ gameplay (the game exactly as it looks on a 1920×1080 screen) with the game's o
 **Open → Start farming → leave it running → come back to a gallery → download → add your facecam or
 commentary → upload.**
 
+**Live view** (on by default, toggle under the stage): every round plays on the stage at normal speed
+with sound, kept or not, and a kept round is recorded during that same pass. Highlight clips then save
+at full speed, fast-forwarding on the stage. With live view off, or while you're on another tab, the
+farm runs at full speed (about 4× real time on a typical machine). The videos are identical either way.
+
 ### Access
 
 - Exists only in `npm run dev` and the private `npm run studio` build. The public build compiles it
@@ -135,7 +140,7 @@ commentary → upload.**
 | `src/studio/sim.ts` | Plays a round headless at full speed (about 1 s), logging every input call. The game is deterministic, so the log replays to an identical round, which is verified on every render. |
 | `src/studio/highlights.ts`, `scoring.ts` | Rates each moment on length, rarity, points, heat, last-second timing and entertainment (golden word, food or funny words, rapid bursts), with configurable weights. Picks 10–45 s clip windows with context before and the full scoring animation after. Words already featured in saved clips score lower, to avoid repetitive footage. |
 | `src/studio/render/` | Builds each frame from the real renderers (`renderKitchen`, `SoupRenderer` with the real session effects) plus the HUD, positioned by measuring a hidden copy of the game screen's own markup and CSS. The HUD text comes from `src/ui/hudModel.ts`, shared with the React HUD. Also adds a pixel cursor and an end card with the real results. Developer UI never touches this canvas. |
-| `src/studio/record/` | WebCodecs encoding through Mediabunny on a virtual 60 fps clock, so output stays perfectly smooth even when the tab is throttled. MP4 (H.264/AAC), falling back to WebM (VP9/Opus), then 30 fps, then real-time MediaRecorder. The soundtrack is the game's own synth rendered offline at exact frame times. |
+| `src/studio/record/` | WebCodecs encoding through Mediabunny on a virtual 60 fps clock, so output stays perfectly smooth even when the tab is throttled. MP4 (H.264/AAC), falling back to WebM (VP9/Opus), then 30 fps, then real-time MediaRecorder. The soundtrack is the game's own synth rendered offline at exact frame times, scheduled one second at a time (a full round renders in well under a second). `monitor.ts` plays it through the speakers in sync with live view. |
 | `src/studio/farm.ts` | Continuous farming: session length, storage budget, clip cap (evicts the lowest-quality non-favourites; never favourites), wake lock, failure backoff. |
 | `src/studio/gallery/` | IndexedDB gallery (survives restarts) with filtering and sorting, per-video and bulk export (folder or ZIP, each video with a caption .txt), and WebM → MP4 conversion. |
 | `src/studio/facecam.ts` | Optional 1080×1920 composition: your imported facecam, or a webcam reaction recorded in sync with gameplay playback (only after you tick consent and press Record), above the untouched 16:9 gameplay. Includes TikTok, Reels and Shorts safe zones and optional hook and caption text. Gameplay and facecam download separately too. |
