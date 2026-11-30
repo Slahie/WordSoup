@@ -1,0 +1,62 @@
+/* Soup Studio access prompt (dev builds only). */
+.studio-gate .panel {
+  width: min(440px, 100%);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.studio-gate-title {
+  font-family: var(--pixel);
+  font-size: 16px;
+  color: var(--pasta);
+  text-align: center;
+  margin: 4px 0 0;
+  text-shadow: 2px 2px 0 var(--ink);
+}
+.studio-input {
+  font: inherit;
+  font-size: 15px;
+  color: var(--text);
+  background: #1e1812;
+  border: none;
+  box-shadow: inset 0 0 0 2px var(--line);
+  padding: 7px 9px;
+  min-width: 0;
+}
+.studio-input:focus-visible {
+  outline: 3px dashed var(--gold);
+  outline-offset: 3px;
+}
+.studio-gate .studio-input {
+  width: 200px;
+}
+.studio-error {
+  color: var(--bad);
+  font-size: 15px;
+  margin: 0;
+  text-align: center;
+}
+.studio-row {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.studio-gate .studio-row {
+  justify-content: center;
+  margin-top: 4px;
+}
+.studio-gate .studio-unlock {
+  font-size: 12px;
+  padding: 11px 16px 10px;
+  animation: none;
+}
+.studio-loading {
+  position: fixed;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  z-index: 120;
+  font-family: var(--pixel);
+  font-size: 11px;
+}

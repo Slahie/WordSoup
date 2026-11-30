@@ -5,15 +5,19 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "tsc -p . && vite build",
+    "build": "tsc -p . && vite build && node scripts/check-public-build.mjs",
     "preview": "vite preview",
+    "studio": "tsc -p . && vite build --mode studio && vite preview --mode studio",
     "dict": "node scripts/build-dictionary.mjs",
     "simcheck": "tsx scripts/sim-check.ts",
-    "typecheck": "tsc -p ."
+    "studiocheck": "tsx scripts/studio-check.ts",
+    "typecheck": "tsc -p .",
+    "studioquality": "tsx scripts/studio-quality.ts"
   },
   "dependencies": {
     "@fontsource/pixelify-sans": "^5.3.0",
     "@fontsource/press-start-2p": "^5.3.0",
+    "mediabunny": "^1.66.5",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"
   },

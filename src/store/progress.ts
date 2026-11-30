@@ -58,6 +58,7 @@ export interface RecordOutcome {
  * can't be used to preview the bowl and then retry it.
  */
 export function markDailyStarted(dateKey: string, bowl: number, empty: RunSummary): void {
+  if (empty.automated) return; // bot runs never touch player progress
   const p = load();
   if (p.daily[dateKey]) return;
   p.daily[dateKey] = { dateKey, bowl, summary: empty, playedAt: new Date().toISOString(), unfinished: true };
@@ -66,6 +67,7 @@ export function markDailyStarted(dateKey: string, bowl: number, empty: RunSummar
 
 /** Saves the official result for a day. Returns null if that day already has a finished one. */
 export function recordDaily(dateKey: string, bowl: number, summary: RunSummary): RecordOutcome | null {
+  if (summary.automated) return null; // bot runs never touch player progress
   const p = load();
   if (p.daily[dateKey] && !p.daily[dateKey].unfinished) return null;
   const previousBest = p.bestDaily;

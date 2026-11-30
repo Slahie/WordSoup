@@ -1,0 +1,158 @@
+// Headless verification of Soup Studio's bot, replay, highlights, captions and
+// integrity guards. Run: npm run studiocheck
+import { readFileSync } from 'node:fs';
+import { dailySeed, easternDateKey, previousDateKey } from '../src/game/daily';
+import { Dictionary } from '../src/game/dictionary';
+import { SelectionInput } from '../src/game/input';
+import { familyFriendly, Lexicon } from '../src/studio/bot/lexicon';
+import type { Personality } from '../src/studio/bot/profile';
+import { captionsForClip, captionsForRound, DISCLOSURE, fullCaption } from '../src/studio/captions';
+import { crc32, makeZip } from '../src/studio/gallery/zip';
+import { detectMoments, planClips, roundQuality } from '../src/studio/highlights';
+import { DEFAULT_WEIGHTS } from '../src/studio/scoring';
+import { FPS, replayRound, simulateRound, type RoundRecord } from '../src/studio/sim';
+
+// progress.ts uses localStorage: give it a tiny in-memory one.
+const mem = new Map<string, string>();
+(globalThis as unknown as { localStorage: Storage }).localStorage = {
+  getItem: (k: string) => mem.get(k) ?? null,
+  setItem: (k: string, v: string) => void mem.set(k, v),
+  removeItem: (k: string) => void mem.delete(k),
+  clear: () => mem.clear(),
+  key: () => null,
+  length: 0,
+} as Storage;
+const { recordDaily, markDailyStarted, getDailyRecord } = await import('../src/store/progress');
+
+const dict = Dictionary.parse(readFileSync(new URL('../public/data/words-v1.txt', import.meta.url), 'utf8'));
+const lex = new Lexicon(dict);
+let failures = 0;
+const check = (ok: boolean, label: string, detail = '') => {
+  if (!ok) failures++;
+  console.log(`${ok ? 'PASS' : 'FAIL'}  ${label}${detail ? '  — ' + detail : ''}`);
+};
+
+check(lex.size > 100_000, 'bot lexicon indexes the game dictionary', `${lex.size} words`);
+check(!familyFriendly('shit') && !familyFriendly('bullshit') && familyFriendly('noodle') && familyFriendly('grape'), 'family-friendly filter blocks profanity, keeps ordinary words');
+
+const PERSONALITIES: Personality[] = ['viral', 'longest', 'rarest', 'score', 'multiplier', 'speed', 'clutch'];
+const records: RoundRecord[] = [];
+for (const p of PERSONALITIES) {
+  const spec = { seed: 424242, bot: { personality: p, skill: 'expert' as const, seed: 99 } };
+  const r = await simulateRound(dict, lex, spec);
+  records.push(r);
+  const words = r.summary.words;
+  const allValid = words.every((w) => dict.has(w.word) && familyFriendly(w.word));
+  // Replay through a fresh SelectionInput from the logged pointer path only.
+  const rp = replayRound(dict, r);
+  while (!rp.done) rp.step();
+  // Cursor kinematics (world px per frame; 1 world px = 4 screen px at 1080p).
+  let maxDown = 0, maxAny = 0, jumpsAtPress = 0;
+  for (let f = 1; f < r.totalFrames; f++) {
+    const dx = r.cursor[f * 3] - r.cursor[(f - 1) * 3], dy = r.cursor[f * 3 + 1] - r.cursor[(f - 1) * 3 + 1];
+    const d = Math.hypot(dx, dy);
+    maxAny = Math.max(maxAny, d);
+    if (r.cursor[f * 3 + 2] > 0 && r.cursor[(f - 1) * 3 + 2] > 0) maxDown = Math.max(maxDown, d);
+    if (r.cursor[f * 3 + 2] > 0 && r.cursor[(f - 1) * 3 + 2] === 0 && d > 3) jumpsAtPress++;
+  }
+  check(words.length >= 5 && allValid, `${p}: plays real dictionary words`, `${words.length} words, ${r.summary.score.toLocaleString()} pts, longest ${r.summary.longest.toUpperCase()}`);
+  check(r.rejects <= 2, `${p}: almost never submits an invalid word`, `${r.rejects} rejected, ${r.stats.slips} slips undone, ${r.stats.aborts} aborts`);
+  check(rp.verify(), `${p}: replay from the input log reproduces the round exactly`);
+  check(maxDown < 4.5 && maxAny < 12 && jumpsAtPress === 0, `${p}: smooth cursor (no teleporting)`, `max ${maxDown.toFixed(2)} px/frame dragging, ${maxAny.toFixed(2)} overall`);
+  check(r.summary.automated === true, `${p}: run is flagged as automated`);
+}
+
+// Determinism: same specs → identical rounds.
+const again = await simulateRound(dict, lex, records[0].spec);
+check(again.hash === records[0].hash && again.summary.score === records[0].summary.score, 'same seed + bot seed → identical round');
+
+// Personalities behave differently.
+const avgLen = (r: RoundRecord) => r.summary.words.reduce((s, w) => s + w.word.length, 0) / r.summary.words.length;
+const by = Object.fromEntries(PERSONALITIES.map((p, i) => [p, records[i]]));
+check(avgLen(by.longest) > avgLen(by.speed) + 3, 'Longest Word plays much longer words than Speedrunner', `${avgLen(by.longest).toFixed(1)} vs ${avgLen(by.speed).toFixed(1)} letters`);
+check(by.speed.summary.words.length > by.longest.summary.words.length * 2, 'Speedrunner plays many more words', `${by.speed.summary.words.length} vs ${by.longest.summary.words.length}`);
+const rareShare = (r: RoundRecord) => r.summary.words.filter((w) => w.tier >= 2).length / r.summary.words.length;
+check(rareShare(by.rarest) > rareShare(by.speed), 'Rarest Word favours rare vocabulary', `${(rareShare(by.rarest) * 100).toFixed(0)}% rare/legendary`);
+const lastClutch = by.clutch.words[by.clutch.words.length - 1];
+check(!!lastClutch && lastClutch.timeLeft < 2.5, 'Clutch Player serves a big word in the final seconds', lastClutch ? `${lastClutch.word.toUpperCase()} with ${lastClutch.timeLeft.toFixed(2)}s left` : '');
+
+// The bot uses the real input path: a fresh SelectionInput fed the same pointer events selects the same letters.
+{
+  const r = records[0];
+  const rp = replayRound(dict, r);
+  check(rp.input instanceof SelectionInput && r.actions.some((a) => a.k === 'press') && r.actions.filter((a) => a.k === 'move').length > 100, 'bot input is a pointer path through SelectionInput', `${r.actions.length} pointer events`);
+}
+
+// Highlights and clips.
+let clipsOk = true, clipCount = 0;
+for (const r of records) {
+  const ms = detectMoments(r, DEFAULT_WEIGHTS);
+  const clips = planClips(r, ms, { minQuality: 0, maxClips: 4, preSeconds: 4.5, postSeconds: 2.8, minSeconds: 10, maxSeconds: 45 });
+  clipCount += clips.length;
+  for (const c of clips) {
+    const len = (c.endF - c.startF) / FPS;
+    if (len < 10 - 1e-6 || len > 45 + 1e-6 || c.startF < 0 || c.endF > r.totalFrames) clipsOk = false;
+    for (const m of c.moments) if (m.startF < c.startF || m.endF > c.endF) clipsOk = false;
+  }
+  for (let a = 0; a < clips.length; a++) for (let b = a + 1; b < clips.length; b++) if (clips[a].startF < clips[b].endF && clips[b].startF < clips[a].endF) clipsOk = false;
+  const q = roundQuality(ms);
+  if (!(q >= 0 && q <= 100)) clipsOk = false;
+}
+check(clipsOk && clipCount > 0, 'clip windows: 10–45 s, contain their moments, never overlap', `${clipCount} clips planned`);
+
+// Captions use only facts from the round, and always disclose automation.
+{
+  let ok = true;
+  for (const r of records) {
+    const words = new Set(r.summary.words.map((w) => w.word.toUpperCase()));
+    if (r.summary.goldenFound) words.add(r.summary.golden.toUpperCase());
+    const ms = detectMoments(r, DEFAULT_WEIGHTS);
+    const caps = [...captionsForRound(r, ms), ...planClips(r, ms, { minQuality: 0, maxClips: 3, preSeconds: 4.5, postSeconds: 2.8, minSeconds: 10, maxSeconds: 45 }).flatMap((c) => captionsForClip(r, c))];
+    for (const c of caps) {
+      const caps2 = c.caption.match(/\b[A-Z]{3,}\b/g) ?? [];
+      for (const w of caps2) if (!words.has(w) && !['HEAT', 'RARE', 'LEGENDARY', 'UNCOMMON'].includes(w)) ok = false;
+      if (!fullCaption(c).includes(DISCLOSURE)) ok = false;
+    }
+  }
+  check(ok, 'captions only mention words from the round and include the disclosure');
+}
+
+// Integrity: bot runs can't become player progress, and bot bowls are never Daily Bowls.
+{
+  const r = records[0];
+  const today = easternDateKey();
+  markDailyStarted(today, 1, r.summary);
+  const res = recordDaily(today, 1, r.summary);
+  check(res === null && getDailyRecord(today) === null, 'automated runs are refused by player progress (daily record, streak, best)');
+  const daily = new Set<number>();
+  let k = today;
+  for (let i = 0; i < 400; i++) {
+    daily.add(dailySeed(k));
+    k = previousDateKey(k);
+  }
+  check(records.every((x) => !daily.has(x.spec.seed)), 'bot bowl seeds are not Daily Bowl seeds');
+}
+
+// ZIP writer: valid structure and CRCs.
+{
+  const a = new Blob([new Uint8Array(70_000).map((_, i) => i % 251)]);
+  const b = new Blob(['hello soup']);
+  const zip = new Uint8Array(await (await makeZip([{ name: 'a.bin', data: a }, { name: 'notes.txt', data: b }])).arrayBuffer());
+  const dv = new DataView(zip.buffer);
+  const eocd = zip.length - 22;
+  const count = dv.getUint16(eocd + 10, true);
+  const cdOff = dv.getUint32(eocd + 16, true);
+  let ok = dv.getUint32(eocd, true) === 0x06054b50 && count === 2;
+  let p = cdOff;
+  for (let i = 0; i < count && ok; i++) {
+    ok = dv.getUint32(p, true) === 0x02014b50;
+    const crc = dv.getUint32(p + 16, true), size = dv.getUint32(p + 20, true), nlen = dv.getUint16(p + 28, true), loc = dv.getUint32(p + 42, true);
+    const dataStart = loc + 30 + dv.getUint16(loc + 26, true);
+    ok &&= crc32(zip.subarray(dataStart, dataStart + size)) === crc;
+    p += 46 + nlen;
+  }
+  check(ok, 'ZIP export: valid archive with correct CRCs');
+}
+
+console.log(failures ? `\n${failures} check(s) failed` : '\nall studio checks passed');
+process.exit(failures ? 1 : 0);

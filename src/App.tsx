@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useState } from 'react';
 import { audio } from './audio/audio';
 import { bowlNumber, easternDateKey } from './game/daily';
 import { loadDictionary, type Dictionary } from './game/dictionary';
@@ -14,6 +14,9 @@ import { KitchenBackground, sameLayout, type SceneLayout } from './ui/Kitchen';
 import { Menu } from './ui/Menu';
 import { ResultsScreen } from './ui/ResultsScreen';
 import { TitleScreen } from './ui/TitleScreen';
+
+// Developer-only content studio. __SOUP_STUDIO__ is false in public builds, so this import is compiled out.
+const StudioGate = __SOUP_STUDIO__ ? lazy(() => import('./studio-gate/StudioGate')) : null;
 
 type Mode = 'daily' | 'practice';
 type Screen =
@@ -36,6 +39,7 @@ export default function App() {
   const [menu, setMenu] = useState<null | 'settings' | 'help'>(null);
   const [layout, setLayout] = useState<SceneLayout>(() => ({ bowl: null, scale: pixelScale(vp), keepOut: [] }));
   const [toast, setToast] = useState<{ id: number; text: string } | null>(null);
+  const [studioOpen, setStudioOpen] = useState(false);
   const bowl = bowlNumber(dateKey);
 
   const loadDict = useCallback(() => {
@@ -83,7 +87,7 @@ export default function App() {
     <div className={`app ${settings.highContrast ? 'hc' : ''} ${settings.reducedMotion ? 'reduced' : ''}`}>
       <KitchenBackground layout={{ ...layout, scale }} vp={vp} scanlines={settings.scanlines} />
 
-      {screen.name === 'title' && (
+      {!studioOpen && screen.name === 'title' && (
         <TitleScreen
           vp={vp}
           bowl={bowl}
@@ -98,7 +102,7 @@ export default function App() {
         />
       )}
 
-      {screen.name === 'game' && dict && (
+      {!studioOpen && screen.name === 'game' && dict && (
         <GameScreen
           key={screen.key}
           vp={vp}
@@ -115,7 +119,7 @@ export default function App() {
         />
       )}
 
-      {screen.name === 'results' && (
+      {!studioOpen && screen.name === 'results' && (
         <ResultsScreen
           vp={vp}
           mode={screen.mode}
@@ -134,7 +138,12 @@ export default function App() {
         />
       )}
 
-      {menu && <Menu initialTab={menu} onClose={() => setMenu(null)} />}
+      {menu && !studioOpen && <Menu initialTab={menu} onClose={() => setMenu(null)} />}
+      {StudioGate && (
+        <Suspense fallback={null}>
+          <StudioGate dict={dict} onOpenChange={setStudioOpen} />
+        </Suspense>
+      )}
       {toast && (
         <div className="toast panel" key={toast.id} role="status">
           {toast.text}

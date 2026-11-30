@@ -1,5 +1,5 @@
 // Tiny pixel-art icons drawn from ASCII grids as crisp SVG rectangles.
-const ICONS: Record<string, string[]> = {
+export const ICONS: Record<string, string[]> = {
   play: ['#....', '##...', '###..', '####.', '#####', '####.', '###..', '##...', '#....'],
   menu: ['#######', '.......', '.......', '#######', '.......', '.......', '#######'],
   pause: ['##.##', '##.##', '##.##', '##.##', '##.##', '##.##', '##.##'],

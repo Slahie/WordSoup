@@ -1,14 +1,16 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import { audio } from '../audio/audio';
+import { audio, soundForEvent } from '../audio/audio';
 import type { Dictionary } from '../game/dictionary';
 import { dailySeed } from '../game/daily';
-import { HUD_GAP_RATIO, SoupEngine, fitGameBowl, rarityName } from '../game/engine';
-import {
-  BOWL_CX, BOWL_CY, BUFFER_SIZE, COMBO_MESSAGES, COMBO_WINDOW_SECONDS, PHASES, RIM_OUTER_RADIUS, comboMultiplier,
-} from '../game/rules';
+import { HUD_GAP_RATIO, SoupEngine, fitGameBowl } from '../game/engine';
+import { BOWL_CX, BOWL_CY, BUFFER_SIZE, COMBO_WINDOW_SECONDS, RIM_OUTER_RADIUS, comboMultiplier } from '../game/rules';
 import { GameSession, type RunSummary, type SessionEvent, type WordStatus } from '../game/session';
 import { getSettings, updateSettings, useSettings } from '../store/settings';
 import type { Viewport } from './hooks';
+import {
+  COOK_BANNER, HINT_TEXT, READY_BANNER, READY_SECONDS, RESULTS_DELAY_SECONDS, TIMES_UP_BANNER, feedbackFor, fmtTime, phaseBanner,
+  potentialParts, wordBanner, wordPopup, type BannerModel,
+} from './hudModel';
 import { Icon } from './Icon';
 import type { SceneLayout } from './Kitchen';
 import { rectOf } from './TitleScreen';
@@ -66,7 +68,7 @@ class HudStore {
 }
 
 interface Popup { id: number; x: number; y: number; text: string; sub?: string; kind: 'good' | 'gold' }
-interface Banner { id: number; text: string; sub?: string; big?: boolean; stay?: boolean; top?: boolean }
+interface Banner extends BannerModel { id: number }
 interface Feedback { id: number; text: string; kind: 'bad' | 'good' | 'gold' | 'info' }
 
 interface Props {
@@ -80,7 +82,6 @@ interface Props {
   onLayout: (l: SceneLayout) => void;
 }
 
-const fmtTime = (s: number) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
 /** Height of everything under the bowl: gap, HUD bar, word line and padding. */
 export const GAME_BOTTOM_BLOCK = 200;
 let uid = 1;
@@ -106,7 +107,7 @@ export function GameScreen(p: Props) {
   const panelW = Math.min(Math.max(css * 0.9, 420), p.vp.w - 16, 600);
 
   const say = (text: string, kind: Feedback['kind']) => setFeedback({ id: uid++, text, kind });
-  const shout = (text: string, sub?: string, big?: boolean, top?: boolean) => setBanner({ id: uid++, text, sub, big, top });
+  const shout = (b: BannerModel) => setBanner({ id: uid++, ...b });
 
   useEffect(() => {
     const session = new GameSession({ mode: p.mode, seed: dailySeed(p.dateKey), dict: p.dict });
@@ -116,59 +117,27 @@ export function GameScreen(p: Props) {
     const timers: number[] = [];
 
     const onEvent = (e: SessionEvent) => {
+      soundForEvent(audio, e);
+      const fb = feedbackFor(e);
+      if (fb) say(fb.text, fb.kind);
       switch (e.type) {
-        case 'select':
-          audio.select(e.index);
-          break;
-        case 'deselect':
-          audio.deselect();
-          break;
         case 'word': {
-          const { found, score } = e;
-          audio.word(found.word.length);
-          if (found.golden) audio.golden();
-          else if (found.tier >= 2) audio.rare();
-          if (e.comboUp) {
-            audio.combo(e.comboLevel);
-            setJolt((j) => j + 1);
-          }
+          if (e.comboUp) setJolt((j) => j + 1);
           const cx = e.removed.reduce((s, b) => s + b.rx, 0) / e.removed.length;
           const cy = e.removed.reduce((s, b) => s + b.ry, 0) / e.removed.length;
           const pos = eng.toCanvasCss(cx, cy);
-          const tags = [
-            found.tier > 0 ? rarityName(found.tier) : '',
-            score.comboMult > 1 ? `HEAT ×${score.comboMult.toFixed(1)}` : '',
-          ].filter(Boolean).join(' ');
-          setPopups((list) => [...list.slice(-5), { id: uid++, x: pos.x, y: pos.y, text: `+${found.points}`, sub: tags || undefined, kind: found.golden || found.tier >= 2 ? 'gold' : 'good' }]);
-          if (found.golden) shout('GOLDEN WORD!', `+1000 · ${found.word.toUpperCase()}`, true);
-          else if (e.comboUp && COMBO_MESSAGES[e.comboLevel]) shout(COMBO_MESSAGES[e.comboLevel], `HEAT ×${comboMultiplier(e.comboLevel).toFixed(1)}`, false, true);
-          say(found.golden ? 'GOLDEN WORD!' : `${found.word.toUpperCase()} +${found.points}`, found.golden || found.tier >= 2 ? 'gold' : 'good');
+          setPopups((list) => [...list.slice(-5), { id: uid++, x: pos.x, y: pos.y, ...wordPopup(e.found, e.score) }]);
+          const b = wordBanner(e.found, e.comboUp, e.comboLevel);
+          if (b) shout(b);
           break;
         }
-        case 'reject':
-          if (e.reason === 'short') {
-            audio.short();
-            say('TOO SHORT', 'info');
-          } else {
-            audio.reject();
-            const msg = e.reason === 'invalid' ? 'NOT IN THE COOKBOOK' : 'ALREADY SERVED';
-            say(e.comboLost ? `${msg} · HEAT LOST` : msg, 'bad');
-          }
-          break;
-        case 'combo-expired':
-          say('THE HEAT COOLED OFF', 'info');
-          break;
         case 'phase':
-          audio.phase(e.index);
-          audio.setIntensity(e.index);
-          shout(`${PHASES[e.index].name}!`, e.index === 2 ? 'Hold on to your spoon' : 'The soup is heating up', false, true);
+          shout(phaseBanner(e.index));
           break;
         case 'end':
-          audio.timeUp();
-          audio.stopMusic();
           setStage('over');
-          setBanner({ id: uid++, text: "TIME'S UP!", big: true, stay: true });
-          timers.push(window.setTimeout(() => props.current.onFinish(session.summary()), 1900));
+          shout(TIMES_UP_BANNER);
+          timers.push(window.setTimeout(() => props.current.onFinish(session.summary()), RESULTS_DELAY_SECONDS * 1000));
           break;
       }
     };
@@ -177,15 +146,15 @@ export function GameScreen(p: Props) {
     audio.startAmbient();
     audio.setIntensity(0);
     audio.countdown(false);
-    setBanner({ id: uid++, text: 'READY…', big: true, stay: true });
+    shout(READY_BANNER);
     timers.push(window.setTimeout(() => {
       session.start();
       props.current.onStarted(session.summary());
       audio.countdown(true);
       audio.startMusic();
       setStage('playing');
-      setBanner({ id: uid++, text: 'COOK!', big: true });
-    }, 1300));
+      shout(COOK_BANNER);
+    }, READY_SECONDS * 1000));
 
     const onVis = () => {
       if (document.hidden && session.status === 'playing') {
@@ -255,15 +224,7 @@ export function GameScreen(p: Props) {
 
   const heat = snap.combo;
   const showWord = snap.selecting && snap.word;
-  const potentialText = (() => {
-    if (!snap.selecting || snap.potential <= 0) return null;
-    const parts = [`+${snap.potential}`];
-    if (snap.status === 'valid') {
-      if (snap.tier > 0) parts.push(rarityName(snap.tier));
-      if (snap.nextCombo > 1) parts.push(`HEAT ×${comboMultiplier(snap.nextCombo).toFixed(1)}`);
-    }
-    return parts;
-  })();
+  const potentialText = potentialParts(snap.selecting, snap.potential, snap.status, snap.tier, snap.nextCombo);
   const timeColor = snap.phase === 2 ? 'var(--broth-hi)' : snap.phase === 1 ? 'var(--pasta)' : 'var(--text)';
   const cooling = heat > 0 && snap.comboFrac < 0.34;
 
@@ -368,7 +329,7 @@ export function GameScreen(p: Props) {
             {feedback.text}
           </div>
         ) : stage === 'playing' && snap.served === 0 ? (
-          <div className="label hint">Press a letter and drag across others</div>
+          <div className="label hint">{HINT_TEXT}</div>
         ) : null}
       </div>
     </div>

@@ -37,6 +37,11 @@ export class Dictionary {
     return this.tiers.has(word.toLowerCase());
   }
 
+  /** Every word with its rarity tier (read-only iteration, e.g. for building search indexes). */
+  entries(): IterableIterator<[string, number]> {
+    return this.tiers.entries();
+  }
+
   /** Rarity tier, or -1 when not a word. */
   tier(word: string): number {
     return this.tiers.get(word.toLowerCase()) ?? -1;

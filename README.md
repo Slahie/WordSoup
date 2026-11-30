@@ -16,8 +16,10 @@ intentionally not built yet. Their buttons are on the title screen, marked SOON.
 ```bash
 npm install
 npm run dev        # http://localhost:5173 (also reachable from a phone on the same Wi-Fi)
-npm run build      # type-check + production build into dist/
+npm run build      # type-check + public production build into dist/ (fails if any Soup Studio code leaks in)
 npm run simcheck   # headless physics & rules verification (see below)
+npm run studiocheck # headless Soup Studio bot / replay / highlight / integrity checks
+npm run studio     # private Soup Studio build, served on http://localhost:4174 only
 ```
 
 ## How to play
@@ -101,6 +103,76 @@ means bumping the version.
 
 `npx tsx scripts/tune-flow.ts '{"name":{"swirl":6}}'` compares flow-field settings for mixing
 (ring occupancy per phase, clumping, empty patches, speed).
+
+## Soup Studio (private developer content tool)
+
+Soup Studio farms gameplay footage for TikTok, Reels and Shorts: a bot plays real rounds, the
+studio keeps only the ones with a moment worth posting, and records them as standard 16:9 desktop
+gameplay (the game exactly as it looks on a 1920×1080 screen) with the game's own audio.
+
+**Open → Start farming → leave it running → come back to a gallery → download → add your facecam or
+commentary → upload.**
+
+### Access
+
+- Exists only in `npm run dev` and the private `npm run studio` build. The public build compiles it
+  out (`__SOUP_STUDIO__` is false) and `npm run build` fails if any studio code is found in `dist/`.
+- Press **Ctrl+Shift+K** (⌘+Shift+K) on `http://localhost`. (Edge reserves that shortcut for
+  duplicating a tab: open `http://localhost:5173/#studio` instead.)
+- The server checks access, not the shortcut (`vite/studioAuth.ts`): only loopback clients with a
+  loopback Host header can unlock, using the developer key printed in the dev-server terminal (or
+  `SOUP_STUDIO_KEY` in `.env.local`, which git ignores). Unlocking sets an HttpOnly, SameSite=Strict
+  session cookie, and every request for studio code requires it, so phones and other devices on the
+  Wi-Fi can still play the public game but get a 403 for anything studio-related. **Lock** ends the
+  session, and sessions don't survive a server restart.
+
+### How it works
+
+| Piece | What it does |
+|---|---|
+| `src/game/input.ts` | The one place where a pointer path becomes a word. The touch/mouse engine *and* the bot use it, so the bot follows exactly the same hit-testing rules as a person. |
+| `src/studio/bot/` | Dictionary index (26-letter count signatures, bitmasks), word planner (branch and bound over the whole dictionary, beam search over letter instances with collision-free drag paths), cursor motion (minimum-jerk reaches, Catmull-Rom drags with a speed dip at each letter), and seven personalities × five skill levels. The bot sees only what a player sees: never the hidden Golden Word or the upcoming replacement letters. |
+| `src/studio/sim.ts` | Plays a round headless at full speed (about 1 s), logging every input call. The game is deterministic, so the log replays to an identical round, which is verified on every render. |
+| `src/studio/highlights.ts`, `scoring.ts` | Rates each moment on length, rarity, points, heat, last-second timing and entertainment (golden word, food or funny words, rapid bursts), with configurable weights. Picks 10–45 s clip windows with context before and the full scoring animation after. Words already featured in saved clips score lower, to avoid repetitive footage. |
+| `src/studio/render/` | Builds each frame from the real renderers (`renderKitchen`, `SoupRenderer` with the real session effects) plus the HUD, positioned by measuring a hidden copy of the game screen's own markup and CSS. The HUD text comes from `src/ui/hudModel.ts`, shared with the React HUD. Also adds a pixel cursor and an end card with the real results. Developer UI never touches this canvas. |
+| `src/studio/record/` | WebCodecs encoding through Mediabunny on a virtual 60 fps clock, so output stays perfectly smooth even when the tab is throttled. MP4 (H.264/AAC), falling back to WebM (VP9/Opus), then 30 fps, then real-time MediaRecorder. The soundtrack is the game's own synth rendered offline at exact frame times. |
+| `src/studio/farm.ts` | Continuous farming: session length, storage budget, clip cap (evicts the lowest-quality non-favourites; never favourites), wake lock, failure backoff. |
+| `src/studio/gallery/` | IndexedDB gallery (survives restarts) with filtering and sorting, per-video and bulk export (folder or ZIP, each video with a caption .txt), and WebM → MP4 conversion. |
+| `src/studio/facecam.ts` | Optional 1080×1920 composition: your imported facecam, or a webcam reaction recorded in sync with gameplay playback (only after you tick consent and press Record), above the untouched 16:9 gameplay. Includes TikTok, Reels and Shorts safe zones and optional hook and caption text. Gameplay and facecam download separately too. |
+
+### Recording modes
+
+- **Raw desktop** (default): the full round, from READY to the results card, 1920×1080 or 2560×1440, at 60 fps.
+- **Highlight clips**: 10–45 s windows around the best moments, with an optional subtle zoom that never
+  crops the HUD, and optional burned-in hook text and word call-outs. Both overlays are off by default.
+- **Facecam composition**: from the Facecam tab, for any saved gameplay video.
+
+### Integrity
+
+- Bot sessions run in their own `'studio'` mode, and their summaries carry `automated: true`.
+  `src/store/progress.ts` refuses them, so they never touch daily records, streaks or the personal best.
+  Any future leaderboard API must reject `automated` runs as well.
+- Bot bowls use random seeds that are checked against every Daily Bowl seed, so footage can never
+  spoil a daily puzzle or its Golden Word.
+- Nothing is uploaded anywhere. Recordings carry a small "AUTOMATED GAMEPLAY" tag (Settings, on by
+  default), the end card says "AUTOMATED GAMEPLAY · NOT RANKED", and every suggested caption ends with a
+  disclosure line. Captions and hooks only use facts from the recorded round.
+- The bot skips profanity and sexual or violent words (`familyFriendly` in `lexicon.ts`). They stay
+  valid for players.
+
+### Verification
+
+`npm run studiocheck` plays every personality headless and checks the following:
+- only real dictionary words are played, and rejects are almost nonexistent;
+- each replay is identical;
+- the cursor never jumps;
+- personalities really differ (word length, word count, rarity, a final-seconds clutch play);
+- clip windows are valid and captions are truthful;
+- player progress refuses bot runs, and bot seeds are never Daily Bowl seeds;
+- ZIP export produces a valid archive.
+
+`npm run studioquality` prints the highlight-quality distribution per personality, for tuning the
+minimum-quality threshold.
 
 ## Not built yet (by design)
 
