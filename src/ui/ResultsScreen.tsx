@@ -1,8 +1,10 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { audio } from '../audio/audio';
 import { formatBowlNumber, formatCountdown, secondsUntilNextBowl } from '../game/daily';
 import { rarityName } from '../game/engine';
 import type { RunSummary } from '../game/session';
+import { ApiError, sendPending, type RankedResult, type Ticket } from '../online/client';
+import { showPostGameAd } from '../online/ads';
 import type { DailyRecord, RecordOutcome } from '../store/progress';
 import { useSettings } from '../store/settings';
 import { useNow, type Viewport } from './hooks';
@@ -10,6 +12,7 @@ import type { SceneLayout } from './Kitchen';
 import { PastaWord, pastaWordWidth } from './PastaWord';
 import { copyText, makeShareCard, shareImage, shareText, type ShareInfo } from './share';
 import { rectOf } from './TitleScreen';
+import { ResultAds } from './ResultAds';
 
 interface Props {
   vp: Viewport;
@@ -22,7 +25,10 @@ interface Props {
   best: number;
   fresh: boolean; // just played (animate the reveal)
   scale: number;
+  ticket?: Ticket;
+  rankingNote?: string;
   onPractice: () => void;
+  onLeaderboard: () => void;
   onMenu: () => void;
   onLayout: (l: SceneLayout) => void;
   toast: (msg: string) => void;
@@ -45,10 +51,37 @@ export function ResultsScreen(p: Props) {
   const [shown, setShown] = useState(p.fresh ? 0 : s.score);
   const [card, setCard] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [rank, setRank] = useState<RankedResult | null>(null);
+  const [rankError, setRankError] = useState('');
+  const [rankRetry, setRankRetry] = useState(false);
+  const verifying = useRef(false);
+  const [leaving, setLeaving] = useState(false);
   useNow(1000);
 
   const practice = p.mode === 'practice';
-  const info: ShareInfo = { bowl: p.bowl, summary: s, streak: p.streak, practice, percentile: null };
+  const top = rank ? Math.ceil(rank.rank * 100 / rank.players) : null;
+  const info: ShareInfo = { bowl: p.bowl, summary: rank ? { ...s, score: rank.score } : s,
+    streak: p.streak, practice: !rank, percentile: top !== null && rank && rank.players >= 20 ? 100 - top : null };
+
+  const verify = useCallback(async () => {
+    if (!p.ticket || verifying.current) return;
+    verifying.current = true;
+    setRankError('');
+    try {
+      setRank(await sendPending(p.ticket.id));
+    } catch (error) {
+      setRankRetry(!(error instanceof ApiError) || !['replay', 'closed', 'ticket', 'pending'].includes(error.code));
+      setRankError(error instanceof ApiError ? error.message : 'Connection interrupted. Your replay is saved for retry.');
+    } finally { verifying.current = false; }
+  }, [p.ticket]);
+
+  useEffect(() => {
+    if (!p.ticket || rank) return;
+    const retry = () => { void verify(); };
+    retry();
+    window.addEventListener('online', retry);
+    return () => window.removeEventListener('online', retry);
+  }, [p.ticket, rank, verify]);
 
   // Score count-up with arcade ticks.
   useEffect(() => {
@@ -82,6 +115,12 @@ export function ResultsScreen(p: Props) {
   const words = [...s.words].sort((a, b) => b.points - a.points);
   const goldenScale = Math.max(2, Math.min(5, Math.floor(Math.min(p.vp.w - 60, 460) / pastaWordWidth(s.golden || 'SOUP'))));
   const unfinished = !!p.official?.unfinished && !practice;
+  const leave = async (next: () => void) => {
+    if (leaving) return;
+    setLeaving(true);
+    if (p.fresh && rank) await showPostGameAd();
+    next();
+  };
 
   return (
     <div className="screen results">
@@ -103,16 +142,21 @@ export function ResultsScreen(p: Props) {
           <span className="label">{p.outcome?.newBest && s.score > 0 ? 'NEW PERSONAL BEST!' : 'POINTS'}</span>
         </div>
 
-        <div className="panel rank">
-          <div className="label">Global ranking</div>
-          <div className="big">COMING SOON</div>
-          <p>
-            {practice
-              ? 'Practice games are never ranked.'
-              : unfinished
-                ? 'This official bowl was left unfinished.'
-                : 'Your official score is saved on this device. World ranks and the score graph will appear here once online leaderboards open.'}
-          </p>
+        <div className={`panel rank ${rank?.newBest || rank?.climbed ? 'rank-earned' : ''}`} aria-live="polite">
+          <div className="label">Daily ranking</div>
+          {rank ? <>
+            <div className="big">#{rank.rank.toLocaleString()} of {rank.players.toLocaleString()}</div>
+            {rank.players >= 20 && <p>You’re in the top {top}% today.</p>}
+            {rank.newBest && <p>New ranked personal best!</p>}
+            {rank.climbed > 0 && <p>You climbed {rank.climbed.toLocaleString()} all-time positions.</p>}
+            {rank.score !== s.score && <p>Verified score {rank.score.toLocaleString()}</p>}
+          </> : p.ticket ? <>
+            <p>{rankError || 'Verifying your replay…'}</p>
+            {rankError && rankRetry && <button className="btn" onClick={() => { void verify(); }}>Retry verification</button>}
+          </> : <p>{p.rankingNote || (unfinished ? 'This bowl was left unfinished.' : practice
+            ? 'Practice bowl · Unranked' : p.fresh ? 'Unranked · Score saved on this device.' :
+              'Score saved on this device. Ranked history is available in Account.')}</p>}
+          <button className="btn" onClick={p.onLeaderboard}>Leaderboard</button>
         </div>
 
         {s.golden && (
@@ -131,7 +175,7 @@ export function ResultsScreen(p: Props) {
           <Row k="Rarest word" v={s.rarest ? `${s.rarest.word.toUpperCase()} · ${rarityName(s.rarest.tier)}` : '—'} gold={!!s.rarest && s.rarest.tier >= 2} />
           <Row k="Highest heat" v={`×${s.maxCombo.toFixed(1)}`} />
           <Row k="Golden word" v={s.goldenFound ? 'FOUND' : 'MISSED'} gold={s.goldenFound} />
-          <Row k="Personal best" v={p.best.toLocaleString()} />
+          <Row k={rank ? 'Ranked personal best' : 'Local personal best'} v={(rank?.best ?? p.best).toLocaleString()} />
           <Row k="Daily streak" v={`${p.streak} DAY${p.streak === 1 ? '' : 'S'}`} />
           {practice && p.official && <Row k="Official score today" v={p.official.summary.score.toLocaleString()} />}
         </div>
@@ -187,16 +231,17 @@ export function ResultsScreen(p: Props) {
         </div>
         {card && <img className="share-preview" src={card} alt="Your Word Soup share card" />}
         <div className="buttons">
-          <button className="btn" onClick={p.onPractice}>
+          <button className="btn" disabled={leaving} onClick={() => { void leave(p.onPractice); }}>
             Play again
           </button>
-          <button className="btn" onClick={p.onMenu}>
+          <button className="btn" disabled={leaving} onClick={() => { void leave(p.onMenu); }}>
             Menu
           </button>
         </div>
         <p className="center-note">
           NEXT BOWL IN {formatCountdown(secondsUntilNextBowl())}
         </p>
+        {rank && p.fresh && <ResultAds />}
       </div>
     </div>
   );

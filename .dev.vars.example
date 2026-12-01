@@ -1,0 +1,4 @@
+# Local Pages Function bindings. Copy to .dev.vars. The secret must match the verifier.
+WORDSOUP_SUPABASE_URL=http://127.0.0.1:54321
+WORDSOUP_PUBLIC_KEY=
+WORDSOUP_PROXY_SECRET=

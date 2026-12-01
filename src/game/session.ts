@@ -8,7 +8,8 @@ import {
   motionAt, phaseIndexAt, scoreWord, type WordScore,
 } from './rules';
 
-export type SessionMode = 'daily' | 'practice' | 'attract';
+/** 'studio' = automated Soup Studio play: timed like practice, never recorded as player progress. */
+export type SessionMode = 'daily' | 'practice' | 'attract' | 'studio';
 export type SessionStatus = 'ready' | 'playing' | 'over';
 export type WordStatus = 'none' | 'short' | 'invalid' | 'duplicate' | 'valid';
 
@@ -59,6 +60,8 @@ export interface RunSummary {
   golden: string;
   goldenFound: boolean;
   startingLettersUsed: number;
+  /** Played by the Soup Studio bot. Never counts as player progress or a ranked result. */
+  automated?: true;
 }
 
 const MAX_STEPS_PER_FRAME = 8;
@@ -125,6 +128,16 @@ export class GameSession {
   /** Interpolation factor between the previous and current physics step. */
   get alpha(): number {
     return this.acc / PHYSICS.dt;
+  }
+
+  /** Interpolated pose = what the player sees (also used for picking). Call once per rendered frame. */
+  syncRenderPose(): void {
+    const alpha = Math.min(1, this.alpha);
+    for (const b of this.world.bodies) {
+      b.rx = b.px + (b.x - b.px) * alpha;
+      b.ry = b.py + (b.y - b.py) * alpha;
+      b.ra = b.pa + (b.a - b.pa) * alpha;
+    }
   }
 
   start(): void {
@@ -350,6 +363,7 @@ export class GameSession {
       golden: this.setup.golden,
       goldenFound: this.goldenFound,
       startingLettersUsed: this.setup.letters.length - this.startingIds.size,
+      ...(this.mode === 'studio' ? { automated: true as const } : {}),
     };
   }
 }

@@ -214,6 +214,85 @@ button {
 /* ---------- Title screen ---------- */
 
 /* Three zones: title pinned to the top, buttons to the bottom, the bowl fills the middle. */
+.title-links {
+  display: flex;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 0.25rem 1rem;
+  font-size: 0.875rem;
+}
+
+.title-links a {
+  color: var(--text);
+  text-underline-offset: 0.2em;
+}
+
+.bowl-status {
+  position: absolute;
+  inset-block-start: max(env(safe-area-inset-top), 0.8rem);
+  inset-inline: 4rem;
+  color: var(--pasta);
+  text-align: center;
+  font-size: 0.875rem;
+  pointer-events: none;
+}
+
+.online-dialog {
+  width: min(38rem, calc(100vw - 1.5rem));
+  max-height: min(46rem, calc(100dvh - 1.5rem));
+  margin: auto;
+  padding: 1.25rem;
+  overflow: auto;
+  background: var(--bg2);
+  color: var(--text);
+  font-size: 1rem;
+  user-select: text;
+}
+.online-dialog::backdrop { background: #0c0a07c9; }
+.online-head, .online-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+.online-head { justify-content: space-between; margin-bottom: 1rem; }
+.online-head h2 { margin: 0; }
+.online-dialog h3 { margin: 1.2rem 0 0.45rem; color: var(--pasta); }
+.online-dialog table { width: 100%; margin: 0.75rem 0; border-collapse: collapse; }
+.online-dialog th, .online-dialog td { border-bottom: 1px solid var(--line); padding: 0.35rem; text-align: left; }
+.online-dialog small { display: block; color: var(--muted); }
+.online-dialog a { color: var(--pasta); }
+.online-dialog [aria-pressed=true] { outline: 2px solid var(--pasta); outline-offset: 1px; }
+.online-form { display: grid; justify-items: start; gap: 0.5rem; margin: 1rem 0; }
+.online-form input {
+  width: min(100%, 23rem);
+  padding: 0.5rem;
+  color: var(--text);
+  background: var(--bg);
+  border: 1px solid var(--pasta);
+  font: inherit;
+}
+.online-metrics {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 8rem), 1fr));
+  gap: 0.5rem;
+}
+.online-metrics div { padding: 0.45rem; border: 1px solid var(--line); }
+.online-metrics dd { margin: 0; color: var(--pasta); }
+.moderation-row { border-top: 1px solid var(--line); padding-bottom: 0.6rem; }
+.rank-earned { animation: earned 600ms ease-out; }
+@keyframes earned { from { box-shadow: 0 0 20px var(--gold); } }
+@media (prefers-reduced-motion: reduce) { .rank-earned { animation: none; } }
+.reduced .rank-earned { animation: none; }
+
+.result-ad { text-align: center; margin: 1rem auto 0; }
+.game-ad-slot { width: min(320px, 100%); min-height: 100px; margin: 0 auto; }
+.game-ad-unit { display: block; width: 100%; height: 100px; }
+@media (min-width: 1200px) {
+  .result-ad { position: fixed; inset-inline-end: 1rem; inset-block-start: 5rem; width: 160px; }
+  .game-ad-slot, .game-ad-unit { width: 160px; height: 600px; max-height: calc(100dvh - 9rem); }
+}
+
 .title {
   justify-content: flex-start;
   padding: 0 12px;

@@ -1,0 +1,535 @@
+import type { Pt } from '../../game/input';
+import type { Body } from '../../game/physics';
+import { Rng } from '../../game/rng';
+import { CONTAIN_RADIUS, LETTER_RADIUS } from '../../game/rules';
+import type { GameSession, SessionEvent } from '../../game/session';
+import { BACKTRACK_CLEARANCE, LIVE_CLEARANCE, Obstacles, dist } from './geometry';
+import { letterCounts, type Lexicon } from './lexicon';
+import { CurvePath, hermite, minJerk } from './motion';
+import { Planner, type BotLetter, type PlanContext, type PlanMode, type WordPlan } from './planner';
+import { approachTime, effectiveProfile, legTime, type BotConfig, type SkillProfile } from './profile';
+
+// The Soup Studio bot. It sees what a player sees (letter positions and motion,
+// the score, the clock, the heat meter) and plays with a cursor, through the
+// same SelectionInput hit-testing as a mouse. It never reads the hidden Golden
+// Word or the upcoming replacement letters.
+
+/** The slice of SelectionInput the bot uses (so a recorder can sit in between). */
+export interface InputLike {
+  readonly pressed: boolean;
+  press(p: Pt, touch: boolean, now: number): boolean;
+  move(points: Pt[], now: number): void;
+  release(): void;
+}
+
+export interface BotCursor {
+  x: number; // world coordinates (art px, bowl centre = 0,0)
+  y: number;
+  down: boolean;
+}
+
+export interface BotStats {
+  decisions: number;
+  served: number;
+  rejected: number;
+  slips: number; // an unintended letter was picked up and undone
+  aborts: number; // a drag had to be released early
+  planMs: number;
+}
+
+type State =
+  | { k: 'idle' }
+  | { k: 'think'; t0: number; until: number; from: Pt; to: Pt; plan: WordPlan | null }
+  | { k: 'approach'; t0: number; T: number; from: Pt; bow: number; plan: WordPlan }
+  | { k: 'drag'; plan: WordPlan; leg: number; t0: number; T: number; from: Pt | null; wp: Pt | null; m0: number; tension: number; stuckSince: number | null; lastT: number; replans: number }
+  | { k: 'correct'; plan: WordPlan; good: number; t0: number; from: Pt }
+  | { k: 'hold'; plan: WordPlan; until: number }
+  | { k: 'follow'; t0: number; from: Pt; dir: Pt };
+
+const REST: Pt = { x: 96, y: 42 }; // on the counter, right of the bowl
+const SURFACED = 0.35; // letters younger than this (sim s) are still surfacing: don't plan with them
+
+export class Bot {
+  readonly cursor: BotCursor = { x: REST.x, y: REST.y, down: false };
+  readonly stats: BotStats = { decisions: 0, served: 0, rejected: 0, slips: 0, aborts: 0, planMs: 0 };
+  private readonly prof: SkillProfile;
+  private readonly planner: Planner;
+  private readonly rng: Rng;
+  private st: State = { k: 'idle' };
+  private reserve: Uint8Array | null = null;
+  private avoid = new Set<string>();
+  private finale = { armed: false, releaseLeft: 0.6, est: 3.2, active: false, done: false };
+  private wander: { t0: number; T: number; from: Pt; to: Pt } | null = null;
+  private off: () => void;
+
+  constructor(private session: GameSession, private input: InputLike, lex: Lexicon, readonly cfg: BotConfig) {
+    this.prof = effectiveProfile(cfg);
+    this.planner = new Planner(lex, this.prof, cfg.seed);
+    this.rng = new Rng(cfg.seed);
+    this.off = session.on((e: SessionEvent) => {
+      if (e.type === 'word') this.stats.served++;
+      else if (e.type === 'reject') this.stats.rejected++;
+    });
+  }
+
+  dispose(): void {
+    this.off();
+  }
+
+  /** Advance one frame. t = seconds on the recording clock. Call before session.update(). */
+  step(t: number): void {
+    const s = this.session;
+    if (s.status === 'over') {
+      if (this.input.pressed) this.input.release();
+      this.cursor.down = false;
+      this.st = { k: 'idle' };
+      this.drift(t, REST);
+      return;
+    }
+    if (s.status !== 'playing' || s.paused) {
+      this.drift(t, REST);
+      return;
+    }
+    switch (this.st.k) {
+      case 'idle':
+        this.startThink(t, false);
+        break;
+      case 'think':
+        this.think(t, this.st);
+        break;
+      case 'approach':
+        this.approach(t, this.st);
+        break;
+      case 'drag':
+        this.drag(t, this.st);
+        break;
+      case 'correct':
+        this.correct(t, this.st);
+        break;
+      case 'hold':
+        this.hold(t, this.st);
+        break;
+      case 'follow':
+        this.follow(t, this.st);
+        break;
+    }
+  }
+
+  // ---------- Perception ----------
+
+  private body(id: number): Body | undefined {
+    return this.session.world.byId(id);
+  }
+
+  private pos(b: Body): Pt {
+    return { x: b.rx, y: b.ry };
+  }
+
+  /** What the bot can see, `h` seconds ahead (letters drift with the current while not selecting). */
+  private view(h: number): { letters: BotLetter[]; obstacles: BotLetter[] } {
+    const w = this.session.world;
+    const lim = CONTAIN_RADIUS - LETTER_RADIUS;
+    const letters: BotLetter[] = [], obstacles: BotLetter[] = [];
+    for (const b of w.bodies) {
+      let x = b.rx + b.vx * h, y = b.ry + b.vy * h;
+      const d = Math.hypot(x, y);
+      if (d > lim) {
+        x *= lim / d;
+        y *= lim / d;
+      }
+      const l = { id: b.id, ch: b.ch, x, y };
+      obstacles.push(l);
+      if (w.time - b.born >= SURFACED) letters.push(l);
+    }
+    return { letters, obstacles };
+  }
+
+  private context(h: number, extra: Partial<PlanContext> = {}): PlanContext {
+    const s = this.session;
+    const v = this.view(h);
+    return {
+      letters: v.letters,
+      obstacles: v.obstacles,
+      cursor: { x: this.cursor.x, y: this.cursor.y },
+      timeLeft: s.timeLeft,
+      comboLevel: s.comboLevel,
+      comboTimer: s.comboTimer,
+      found: new Set(s.found.map((f) => f.word)),
+      reserve: this.reserve,
+      avoid: this.avoid,
+      ...extra,
+    };
+  }
+
+  // ---------- Decisions ----------
+
+  private plan(mode: PlanMode, extra: Partial<PlanContext> = {}): WordPlan | null {
+    const t0 = now();
+    const h = this.prof.think + 0.4;
+    const p = this.planner.plan(this.context(h, extra), mode);
+    this.stats.planMs += now() - t0;
+    this.stats.decisions++;
+    return p;
+  }
+
+  private decide(): WordPlan | null {
+    this.finale.active = false;
+    switch (this.cfg.personality) {
+      case 'score':
+        return this.plan('score');
+      case 'speed':
+        return this.plan('speed');
+      case 'longest':
+        return this.plan('longest') ?? this.plan('score');
+      case 'rarest':
+        return this.plan('rarest') ?? this.plan('score');
+      case 'multiplier':
+        return this.multiplier();
+      case 'clutch': {
+        const f = this.clutch('score', 15);
+        return f !== undefined ? f : this.plan('score');
+      }
+      case 'viral':
+        return this.viral();
+    }
+  }
+
+  /** Climb the heat ladder with quick words while saving the letters for a big one, then cash it in at ×3.0. */
+  private multiplier(): WordPlan | null {
+    const s = this.session;
+    const next = s.comboLevel > 0 && s.comboTimer > 0.8 ? s.comboLevel + 1 : 1;
+    if (next >= 5) {
+      this.reserve = null;
+      return this.plan('cash') ?? this.plan('score');
+    }
+    if (!this.reserve || s.comboLevel === 0) {
+      const saved = this.reserve;
+      this.reserve = null;
+      const big = this.plan('cash', { comboLevel: 4, comboTimer: 99 });
+      this.reserve = big ? letterCounts(big.word).counts : saved;
+    }
+    return this.plan('build') ?? this.plan('score');
+  }
+
+  private viral(): WordPlan | null {
+    const s = this.session;
+    const f = this.clutch('viral', 13);
+    if (f !== undefined) return f;
+    if (s.elapsed < 24 && s.comboLevel < 4) return this.plan('build') ?? this.plan('score');
+    const r = this.rng.next();
+    const mode: PlanMode = r < 0.14 ? 'longest' : r < 0.26 ? 'rarest' : 'viral';
+    return this.plan(mode) ?? this.plan('viral') ?? this.plan('score');
+  }
+
+  /**
+   * The last-second play. Returns undefined outside the finale window. Inside it: plan a huge word, keep its
+   * letters, play fillers that finish in time, then spell the big word and hold it until the final second.
+   */
+  private clutch(fill: PlanMode, armAt: number): WordPlan | null | undefined {
+    const s = this.session;
+    const F = this.finale;
+    const left = s.timeLeft;
+    if (F.done) return null;
+    if (left > armAt) return undefined;
+    if (!F.armed) {
+      F.armed = true;
+      F.releaseLeft = 0.5 + this.rng.next() * 0.3;
+      this.reserve = null;
+      const big = this.plan('finale', { budget: 4.2, comboLevel: Math.max(s.comboLevel, 4), comboTimer: 99 });
+      if (big) {
+        this.reserve = letterCounts(big.word).counts;
+        F.est = big.tApproach + big.tDrag;
+      }
+    }
+    const startLeft = F.releaseLeft + 1.4 + F.est + 0.3;
+    if (left - startLeft > 1.0) {
+      // A filler that finishes before the finale keeps the heat alive; a quick short word if nothing else fits.
+      const filler = this.plan(fill, { timeLeft: left - startLeft }) ?? this.plan('build', { timeLeft: left - startLeft });
+      if (filler) return filler;
+    }
+    this.reserve = null;
+    const budget = left - F.releaseLeft - 0.9 - 0.25;
+    const fin = budget > 0.8 ? this.plan('finale', { budget }) : null;
+    if (fin) {
+      F.active = true;
+      return fin;
+    }
+    return this.plan('score');
+  }
+
+  // ---------- States ----------
+
+  private startThink(t: number, quick: boolean): void {
+    const plan = this.decide();
+    const from = { x: this.cursor.x, y: this.cursor.y };
+    let dur: number;
+    let to: Pt;
+    if (plan) {
+      dur = this.finale.active ? 0.18 + this.rng.next() * 0.1 : (quick ? 0.12 : plan.tThink) + this.rng.next() * this.prof.jitter;
+      const first = this.body(plan.ids[0]);
+      const fp = first ? this.pos(first) : from;
+      // Eyes on the word: the cursor drifts a little toward where it will start.
+      to = { x: from.x + (fp.x - from.x) * 0.3 + (this.rng.next() - 0.5) * 4, y: from.y + (fp.y - from.y) * 0.3 + (this.rng.next() - 0.5) * 4 };
+    } else {
+      dur = 0.3 + this.rng.next() * 0.2;
+      to = this.wanderPoint(from);
+    }
+    this.st = { k: 'think', t0: t, until: t + dur, from, to, plan };
+  }
+
+  private think(t: number, st: Extract<State, { k: 'think' }>): void {
+    const k = minJerk((t - st.t0) / Math.max(0.05, st.until - st.t0));
+    this.moveTo({ x: st.from.x + (st.to.x - st.from.x) * k, y: st.from.y + (st.to.y - st.from.y) * k }, t);
+    if (t < st.until) return;
+    const plan = st.plan;
+    if (!plan) return this.startThink(t, false);
+    // The bowl moved while we were thinking: re-fit the word to where the letters will be when we arrive.
+    const firstNow = this.body(plan.ids[0]);
+    const h = approachTime(this.prof, firstNow ? dist(this.cursor, this.pos(firstNow)) : 30);
+    const v = this.view(h);
+    const re = this.planner.reassign(plan.word, v.letters, v.obstacles, this.cursor);
+    if (!re) {
+      this.avoid.add(plan.word.toLowerCase());
+      return this.startThink(t, true);
+    }
+    Object.assign(plan, { ids: re.ids, waypoints: re.waypoints });
+    const first = this.body(plan.ids[0]);
+    if (!first) return this.startThink(t, true);
+    const d = dist(this.cursor, this.pos(first));
+    let tDrag = 0;
+    for (const l of re.legs) tDrag += legTime(this.prof, l);
+    const T = approachTime(this.prof, d);
+    if (!this.finale.active && T + tDrag + this.prof.hold + 0.15 > this.session.timeLeft) return this.startThink(t, true);
+    this.st = { k: 'approach', t0: t, T, from: { x: this.cursor.x, y: this.cursor.y }, bow: (this.rng.next() - 0.5) * 0.22, plan };
+  }
+
+  private approach(t: number, st: Extract<State, { k: 'approach' }>): void {
+    const b = this.body(st.plan.ids[0]);
+    if (!b) return this.startThink(t, true);
+    const target = this.pos(b);
+    const s = (t - st.t0) / st.T;
+    const e = minJerk(s);
+    const dx = target.x - st.from.x, dy = target.y - st.from.y;
+    const L = Math.hypot(dx, dy) || 1;
+    const off = st.bow * L * Math.sin(Math.PI * e);
+    this.moveTo({ x: st.from.x + dx * e + (-dy / L) * off, y: st.from.y + dy * e + (dx / L) * off }, t);
+    if (s < 1) return;
+
+    // On the letter: final check with the live bowl, then press.
+    const v = this.view(0);
+    const re = this.planner.reassign(st.plan.word, v.letters, v.obstacles, target, [b.id]);
+    if (!re) {
+      this.avoid.add(st.plan.word.toLowerCase());
+      return this.startThink(t, true);
+    }
+    if (!this.input.press(target, false, t * 1000)) return this.startThink(t, true);
+    this.cursor.down = true;
+    if (this.session.selection[0]?.id !== b.id) {
+      // Landed on a different letter: let go (a single letter is just a cancel) and look again.
+      this.letGo(t);
+      return;
+    }
+    Object.assign(st.plan, { ids: re.ids, waypoints: re.waypoints });
+    this.startLeg(t, st.plan, 0, null, st.plan.waypoints[0] ?? null);
+  }
+
+  private startLeg(t: number, plan: WordPlan, leg: number, from: Pt | null, wp: Pt | null): void {
+    const a = from ?? this.letterPos(plan.ids[leg]);
+    const b = this.letterPos(plan.ids[leg + 1]);
+    if (!a || !b) return this.abort(t);
+    const len = wp ? dist(a, wp) + dist(wp, b) : dist(a, b);
+    const m0 = leg === 0 && !from ? 0 : from ? 0.3 : 0.6;
+    this.st = { k: 'drag', plan, leg, t0: t, T: legTime(this.prof, len), from, wp, m0, tension: 1, stuckSince: null, lastT: t, replans: 0 };
+  }
+
+  private letterPos(id: number): Pt | null {
+    const b = this.body(id);
+    return b ? this.pos(b) : null;
+  }
+
+  /** Number of leading selected letters that match the plan. */
+  private matched(plan: WordPlan): number {
+    const sel = this.session.selection;
+    let m = 0;
+    while (m < sel.length && m < plan.ids.length && sel[m].id === plan.ids[m]) m++;
+    return m;
+  }
+
+  private drag(t: number, st: Extract<State, { k: 'drag' }>): void {
+    const { plan, leg } = st;
+    const sel = this.session.selection;
+    if (!this.session.selecting) return this.abort(t);
+    const m = this.matched(plan);
+    if (sel.length > m) {
+      // Picked up a letter we didn't mean to. Undo it the way a person would: back onto the previous letter.
+      if (sel.length === m + 1 && m >= 1) {
+        this.stats.slips++;
+        this.st = { k: 'correct', plan, good: m, t0: t, from: { x: this.cursor.x, y: this.cursor.y } };
+        return;
+      }
+      return this.abort(t);
+    }
+    if (m < leg + 1) {
+      if (m < 1) return this.abort(t);
+      return this.startLeg(t, plan, m - 1, { x: this.cursor.x, y: this.cursor.y }, null);
+    }
+
+    const last = leg + 2 >= plan.ids.length;
+    const tgt = this.body(plan.ids[leg + 1]);
+    if (!tgt) return this.abort(t);
+    const a = st.from ?? this.letterPos(plan.ids[leg]);
+    if (!a) return this.abort(t);
+    const b = this.pos(tgt);
+    const ctrl = st.wp ? [a, st.wp, b] : [a, b];
+    const prev = leg > 0 && !st.from ? this.letterPos(plan.ids[leg - 1]) : null;
+    const nextLetter = !last ? this.letterPos(plan.ids[leg + 2]) : null;
+    const after = (!last && plan.waypoints[leg + 1]) || nextLetter;
+    const s = (t - st.t0) / st.T;
+    const u = hermite(s, st.m0, last ? 0 : 0.6);
+    const dtFrame = t - st.lastT;
+    st.lastT = t;
+
+    // Keep the path clear of every letter we must not touch, using where they are right now.
+    const obs = new Obstacles(this.session.world.bodies.map((o) => ({ id: o.id, x: o.rx, y: o.ry })));
+    const selIds = new Set(sel.map((x) => x.id));
+    const backId = sel.length >= 2 ? sel[sel.length - 2].id : -1;
+    const skip = (id: number) => (id === backId ? BACKTRACK_CLEARANCE : selIds.has(id) || id === tgt.id ? 0 : undefined);
+    let path: CurvePath | null = null;
+    for (const k of [1, 0.5, 0]) {
+      if (k > st.tension) continue;
+      const c = new CurvePath(ctrl, prev, after, k);
+      if (obs.polylineClear(c.from(u), LIVE_CLEARANCE, skip)) {
+        path = c;
+        st.tension = k;
+        break;
+      }
+    }
+    if (!path) {
+      const here = { x: this.cursor.x, y: this.cursor.y };
+      if (obs.segmentClear(here, b, LIVE_CLEARANCE + 0.3, skip)) return this.startLeg(t, plan, leg, here, null);
+      const w = obs.detour(here, b, LIVE_CLEARANCE + 0.4, skip);
+      if (w) return this.startLeg(t, plan, leg, here, w);
+      // That letter is cut off: pick other instances for the rest of the word, keeping what's selected.
+      if (st.replans < 3 && this.replanRest(t, plan, sel.map((x) => x.id))) return;
+      // Boxed in for now: wait for the soup to open a gap. The leg's clock pauses while we wait.
+      st.stuckSince ??= t;
+      st.t0 += dtFrame;
+      if (t - st.stuckSince > 0.7) return this.abort(t);
+      return;
+    }
+    st.stuckSince = null;
+    this.moveTo(path.at(u), t);
+    if (s < 1) return;
+    if (this.matched(plan) < leg + 2) return; // not picked up yet: let the next frame sort it out
+    if (last) {
+      this.st = { k: 'hold', plan, until: t + this.prof.hold * (0.8 + this.rng.next() * 0.5) };
+      return;
+    }
+    this.startLeg(t, plan, leg + 1, null, plan.waypoints[leg + 1] ?? null);
+  }
+
+  /** Re-plan the remaining letters from the current selection. Returns false when nothing works. */
+  private replanRest(t: number, plan: WordPlan, prefix: number[]): boolean {
+    const v = this.view(0);
+    const re = this.planner.reassign(plan.word, v.letters, v.obstacles, { x: this.cursor.x, y: this.cursor.y }, prefix);
+    if (!re) return false;
+    const replans = this.st.k === 'drag' ? this.st.replans + 1 : 1;
+    Object.assign(plan, { ids: re.ids, waypoints: re.waypoints });
+    const leg = prefix.length - 1;
+    this.startLeg(t, plan, leg, { x: this.cursor.x, y: this.cursor.y }, re.waypoints[leg] ?? null);
+    if (this.st.k === 'drag') this.st.replans = replans;
+    return true;
+  }
+
+  private correct(t: number, st: Extract<State, { k: 'correct' }>): void {
+    const sel = this.session.selection;
+    if (!this.session.selecting) return this.abort(t);
+    if (sel.length === st.good && this.matched(st.plan) === st.good) {
+      // Undone. The letter we brushed is still in the way, so re-plan the rest of the word around it.
+      if (this.replanRest(t, st.plan, sel.map((x) => x.id))) return;
+      return this.startLeg(t, st.plan, st.good - 1, { x: this.cursor.x, y: this.cursor.y }, null);
+    }
+    if (t - st.t0 > 1.0) return this.abort(t);
+    const back = this.letterPos(st.plan.ids[st.good - 1]);
+    if (!back) return this.abort(t);
+    const k = minJerk((t - st.t0) / 0.2);
+    this.moveTo({ x: st.from.x + (back.x - st.from.x) * k, y: st.from.y + (back.y - st.from.y) * k }, t);
+  }
+
+  private hold(t: number, st: Extract<State, { k: 'hold' }>): void {
+    const s = this.session;
+    if (!s.selecting) return this.abort(t);
+    if (this.finale.active) {
+      // The point is the last second. Only let go a moment early to save the heat when that's still in the final stretch.
+      const keepHeat = s.comboLevel >= 2 && s.comboTimer > 0 && s.comboTimer < 0.28 && s.timeLeft < 2.4;
+      if (s.timeLeft > this.finale.releaseLeft && !keepHeat && s.timeLeft > 0.3) return;
+    } else if (t < st.until) return;
+    this.letGo(t);
+  }
+
+  /** Release the button (serves whatever is selected) and follow through a little. */
+  private letGo(t: number): void {
+    const sel = this.session.selection;
+    let dir = { x: 0, y: 0 };
+    if (sel.length >= 2) {
+      const a = sel[sel.length - 2], b = sel[sel.length - 1];
+      const L = Math.hypot(b.rx - a.rx, b.ry - a.ry) || 1;
+      dir = { x: (b.rx - a.rx) / L, y: (b.ry - a.ry) / L };
+    }
+    this.input.release();
+    this.cursor.down = false;
+    this.avoid.clear();
+    if (this.finale.active) {
+      this.finale.done = true;
+      this.finale.active = false;
+    }
+    this.st = { k: 'follow', t0: t, from: { x: this.cursor.x, y: this.cursor.y }, dir };
+  }
+
+  private follow(t: number, st: Extract<State, { k: 'follow' }>): void {
+    const k = minJerk((t - st.t0) / 0.16);
+    this.moveTo({ x: st.from.x + st.dir.x * 2.2 * k, y: st.from.y + st.dir.y * 2.2 * k }, t);
+    if (k >= 1) this.startThink(t, false);
+  }
+
+  private abort(t: number): void {
+    this.stats.aborts++;
+    if (this.input.pressed) this.letGo(t);
+    else this.startThink(t, true);
+  }
+
+  // ---------- Cursor ----------
+
+  private moveTo(p: Pt, t: number): void {
+    this.cursor.x = p.x;
+    this.cursor.y = p.y;
+    if (this.input.pressed) this.input.move([p], t * 1000);
+  }
+
+  private wanderPoint(from: Pt): Pt {
+    const a = this.rng.next() * Math.PI * 2, r = 4 + this.rng.next() * 8;
+    let x = from.x + Math.cos(a) * r, y = from.y + Math.sin(a) * r;
+    const d = Math.hypot(x, y);
+    if (d > 100) {
+      x *= 100 / d;
+      y *= 100 / d;
+    }
+    return { x, y };
+  }
+
+  /** Gentle idle movement around `home`. */
+  private drift(t: number, home: Pt): void {
+    const w = this.wander;
+    if (!w || t >= w.t0 + w.T) {
+      const from = { x: this.cursor.x, y: this.cursor.y };
+      const pull = dist(from, home) > 14 ? 0.6 : 0;
+      const base = { x: from.x + (home.x - from.x) * pull, y: from.y + (home.y - from.y) * pull };
+      this.wander = { t0: t, T: 0.7 + this.rng.next() * 0.8, from, to: this.wanderPoint(base) };
+      return;
+    }
+    const k = minJerk((t - w.t0) / w.T);
+    this.moveTo({ x: w.from.x + (w.to.x - w.from.x) * k, y: w.from.y + (w.to.y - w.from.y) * k }, t);
+  }
+}
+
+const now = () => (typeof performance !== 'undefined' ? performance.now() : Date.now());

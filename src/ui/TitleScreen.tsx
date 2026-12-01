@@ -19,11 +19,16 @@ interface Props {
   dictState: 'loading' | 'ready' | 'error';
   record: DailyRecord | null;
   onStart: () => void;
+  starting: boolean;
+  onUnranked?: () => void;
+  onOnline: (screen: 'leaderboard' | 'account') => void;
+  pending: boolean;
+  restoring: boolean;
+  onRetryRanked: () => void;
   onViewResult: () => void;
   onMenu: (tab: 'settings' | 'help') => void;
   onRetry: () => void;
   onLayout: (l: SceneLayout) => void;
-  toast: (msg: string) => void;
 }
 
 export function rectOf(el: Element): Rect {
@@ -87,7 +92,6 @@ export function TitleScreen(p: Props) {
   });
 
   const played = !!p.record;
-  const soon = () => p.toast('COMING SOON');
 
   return (
     <div className="screen title" ref={rootRef}>
@@ -145,8 +149,8 @@ export function TitleScreen(p: Props) {
               Retry loading
             </button>
           ) : (
-            <button className="btn btn-primary" onClick={p.onStart} aria-disabled={p.dictState !== 'ready'} disabled={p.dictState !== 'ready'}>
-              {p.dictState === 'loading' ? (
+            <button className="btn btn-primary" onClick={p.onStart} disabled={p.dictState !== 'ready' || p.starting}>
+              {p.starting ? 'Opening online bowl…' : p.dictState === 'loading' ? (
                 'Heating the stove…'
               ) : (
                 <>
@@ -157,18 +161,16 @@ export function TitleScreen(p: Props) {
           )}
           {played && (
             <button className="btn" onClick={p.onViewResult}>
-              Today's result: {p.record!.summary.score.toLocaleString()}
+              Local result: {p.record!.summary.score.toLocaleString()}
             </button>
           )}
         </div>
 
         <div className="modes" data-keep>
-          {['Endless', 'Archive', 'Friends', 'Leaderboard'].map((m) => (
-            <button key={m} className="btn" aria-disabled="true" onClick={soon}>
-              {m}
-              <span className="soon">SOON</span>
-            </button>
-          ))}
+          <button className="btn" onClick={() => p.onOnline('leaderboard')}>Leaderboard</button>
+          <button className="btn" onClick={() => p.onOnline('account')}>Account</button>
+          {p.onUnranked && <button className="btn" onClick={p.onUnranked} disabled={p.dictState !== 'ready'}>Practice</button>}
+          {p.pending && <button className="btn" disabled={p.restoring || p.starting} onClick={p.onRetryRanked}>Retry ranked result</button>}
         </div>
 
         <div className="note" data-keep>
@@ -176,8 +178,12 @@ export function TitleScreen(p: Props) {
             ? "Couldn't load the dictionary. Check your connection."
             : played
               ? `NEXT BOWL IN ${formatCountdown(secondsUntilNextBowl())}`
-              : 'Your first game today is the official one.'}
+              : p.onUnranked ? 'Your first online bowl today counts for the leaderboard.' : 'Daily scores are saved on this device.'}
         </div>
+        <nav aria-label="Word Soup information" className="title-links" data-keep>
+          <a href="/about/">Slahie Studios</a>
+          <a href="/how-to-play/">Game guides</a>
+        </nav>
       </footer>
     </div>
   );

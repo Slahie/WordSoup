@@ -1,15 +1,26 @@
+import type { SessionEvent } from '../game/session';
 import { getSettings, subscribeSettings } from '../store/settings';
 
 // Original chiptune audio, synthesised live with Web Audio: no sample files.
 // Three buses (music, effects, ambient) with independent volume controls.
+// The same synth can also render into an OfflineAudioContext at explicit
+// timestamps, which is how Soup Studio puts the real game audio in recordings.
 
 const midi = (m: number) => 440 * Math.pow(2, (m - 69) / 12);
 const PENTA = [0, 2, 4, 7, 9, 12, 14, 16, 19, 21, 24, 26, 28, 31, 33, 36];
 
 type Wave = OscillatorType;
 
-class ChipAudio {
-  private ctx: AudioContext | null = null;
+export interface AudioMix {
+  music: number; // 0..1, same scale as the player settings
+  sfx: number;
+  ambient: number;
+}
+
+export class ChipAudio {
+  private ctx: BaseAudioContext | null = null;
+  /** Offline rendering: overrides the context clock (seconds; may be negative = before the window). */
+  private clock: number | null = null;
   private master!: GainNode;
   private musicBus!: GainNode;
   private sfxBus!: GainNode;
@@ -28,23 +39,53 @@ class ChipAudio {
     if (!this.ctx) {
       const Ctx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
       if (!Ctx) return;
-      const ctx = new Ctx();
-      this.ctx = ctx;
-      this.master = ctx.createGain();
-      this.master.connect(ctx.destination);
-      this.musicBus = ctx.createGain();
-      this.sfxBus = ctx.createGain();
-      this.ambBus = ctx.createGain();
-      for (const b of [this.musicBus, this.sfxBus, this.ambBus]) b.connect(this.master);
-      const len = ctx.sampleRate;
-      this.noiseBuf = ctx.createBuffer(1, len, ctx.sampleRate);
-      const data = this.noiseBuf.getChannelData(0);
-      for (let i = 0; i < len; i++) data[i] = Math.random() * 2 - 1;
+      this.init(new Ctx());
       this.applyVolumes();
       subscribeSettings(() => this.applyVolumes());
       window.setInterval(() => this.schedule(), 25);
     }
-    if (this.ctx.state === 'suspended') void this.ctx.resume();
+    const live = this.ctx as AudioContext;
+    if (live.state === 'suspended') void live.resume();
+  }
+
+  private init(ctx: BaseAudioContext): void {
+    this.ctx = ctx;
+    this.master = ctx.createGain();
+    this.master.connect(ctx.destination);
+    this.musicBus = ctx.createGain();
+    this.sfxBus = ctx.createGain();
+    this.ambBus = ctx.createGain();
+    for (const b of [this.musicBus, this.sfxBus, this.ambBus]) b.connect(this.master);
+    const len = ctx.sampleRate;
+    this.noiseBuf = ctx.createBuffer(1, len, ctx.sampleRate);
+    const data = this.noiseBuf.getChannelData(0);
+    for (let i = 0; i < len; i++) data[i] = Math.random() * 2 - 1;
+  }
+
+  /** A synth bound to an offline context with a fixed mix. Drive it with at() and advanceTo(). */
+  static offline(ctx: OfflineAudioContext, mix: AudioMix): ChipAudio {
+    const a = new ChipAudio();
+    a.init(ctx);
+    a.master.gain.value = 1;
+    a.musicBus.gain.value = mix.music * 0.55;
+    a.sfxBus.gain.value = mix.sfx;
+    a.ambBus.gain.value = mix.ambient;
+    return a;
+  }
+
+  /** Offline: run `fn` as if it happened at time t (seconds into the rendered window). */
+  at(t: number, fn: (a: ChipAudio) => void): void {
+    this.clock = t;
+    try {
+      fn(this);
+    } finally {
+      this.clock = null;
+    }
+  }
+
+  /** Offline: schedule music and bubbling up to time t. */
+  advanceTo(t: number): void {
+    this.schedule(t);
   }
 
   private applyVolumes(): void {
@@ -58,12 +99,17 @@ class ChipAudio {
   }
 
   private get now(): number {
-    return this.ctx ? this.ctx.currentTime : 0;
+    return this.clock ?? (this.ctx ? this.ctx.currentTime : 0);
+  }
+
+  /** For AudioParam automation, which rejects negative times. */
+  private get nowParam(): number {
+    return Math.max(0, this.now);
   }
 
   private tone(freq: number, t0: number, dur: number, opts: { type?: Wave; gain?: number; slide?: number; bus?: GainNode; filter?: number } = {}): void {
     const ctx = this.ctx;
-    if (!ctx) return;
+    if (!ctx || t0 < 0) return; // t0 < 0 only offline: before the rendered window
     const osc = ctx.createOscillator();
     const g = ctx.createGain();
     osc.type = opts.type ?? 'square';
@@ -85,11 +131,12 @@ class ChipAudio {
     g.connect(opts.bus ?? this.sfxBus);
     osc.start(t0);
     osc.stop(t0 + dur + 0.02);
+    release(osc, node, g);
   }
 
   private noise(t0: number, dur: number, gain: number, freq: number, type: BiquadFilterType, bus: GainNode): void {
     const ctx = this.ctx;
-    if (!ctx) return;
+    if (!ctx || t0 < 0) return;
     const src = ctx.createBufferSource();
     src.buffer = this.noiseBuf;
     const f = ctx.createBiquadFilter();
@@ -101,6 +148,7 @@ class ChipAudio {
     src.connect(f).connect(g).connect(bus);
     src.start(t0, Math.random() * 0.5);
     src.stop(t0 + dur + 0.02);
+    release(src, f, g);
   }
 
   // ---------- Effects ----------
@@ -193,7 +241,7 @@ class ChipAudio {
 
   setIntensity(i: number): void {
     this.intensity = i;
-    if (this.bed && this.ctx) this.bed.gain.gain.setTargetAtTime(0.035 + i * 0.025, this.now, 0.5);
+    if (this.bed && this.ctx) this.bed.gain.gain.setTargetAtTime(0.035 + i * 0.025, this.nowParam, 0.5);
   }
 
   startMusic(): void {
@@ -219,9 +267,9 @@ class ChipAudio {
     f.frequency.value = 280;
     const g = this.ctx.createGain();
     g.gain.value = 0.0001;
-    g.gain.setTargetAtTime(0.035 + this.intensity * 0.025, this.now, 0.6);
+    g.gain.setTargetAtTime(0.035 + this.intensity * 0.025, this.nowParam, 0.6);
     src.connect(f).connect(g).connect(this.ambBus);
-    src.start();
+    src.start(this.nowParam);
     this.bed = { src, gain: g };
   }
 
@@ -229,16 +277,17 @@ class ChipAudio {
     this.ambientOn = false;
     if (this.bed && this.ctx) {
       const { src, gain } = this.bed;
-      gain.gain.setTargetAtTime(0.0001, this.now, 0.2);
-      src.stop(this.now + 1);
+      gain.gain.setTargetAtTime(0.0001, this.nowParam, 0.2);
+      src.stop(this.nowParam + 1);
+      release(src, gain);
       this.bed = null;
     }
   }
 
-  private schedule(): void {
+  private schedule(until?: number): void {
     const ctx = this.ctx;
     if (!ctx) return;
-    const horizon = ctx.currentTime + 0.12;
+    const horizon = until ?? ctx.currentTime + 0.12;
 
     if (this.ambientOn) {
       while (this.nextBubble < horizon) {
@@ -276,4 +325,45 @@ class ChipAudio {
   }
 }
 
+/**
+ * Disconnect a voice once its source has stopped. Finished voices otherwise stay wired into the mix and keep
+ * being processed: harmless for a few notes, but a whole round's worth made offline rendering take ~20 s.
+ */
+function release(src: AudioScheduledSourceNode, ...chain: AudioNode[]): void {
+  src.onended = () => {
+    src.disconnect();
+    for (const n of chain) n.disconnect();
+  };
+}
+
 export const audio = new ChipAudio();
+
+/** The sound for each gameplay event. Shared by the game screen and Soup Studio recordings. */
+export function soundForEvent(a: ChipAudio, e: SessionEvent): void {
+  switch (e.type) {
+    case 'select':
+      a.select(e.index);
+      break;
+    case 'deselect':
+      a.deselect();
+      break;
+    case 'word':
+      a.word(e.found.word.length);
+      if (e.found.golden) a.golden();
+      else if (e.found.tier >= 2) a.rare();
+      if (e.comboUp) a.combo(e.comboLevel);
+      break;
+    case 'reject':
+      if (e.reason === 'short') a.short();
+      else a.reject();
+      break;
+    case 'phase':
+      a.phase(e.index);
+      a.setIntensity(e.index);
+      break;
+    case 'end':
+      a.timeUp();
+      a.stopMusic();
+      break;
+  }
+}

@@ -61,12 +61,7 @@ export class SoupRenderer {
     this.effects.drawUnder(ctx);
 
     // Interpolated pose = what the player sees (also used for picking).
-    const alpha = Math.min(1, session.alpha);
-    for (const b of world.bodies) {
-      b.rx = b.px + (b.x - b.px) * alpha;
-      b.ry = b.py + (b.y - b.py) * alpha;
-      b.ra = b.pa + (b.a - b.pa) * alpha;
-    }
+    session.syncRenderPose();
 
     const status = session.selecting ? session.wordStatus() : 'none';
     this.drawTrail(session.selection, opts.pointer, status);

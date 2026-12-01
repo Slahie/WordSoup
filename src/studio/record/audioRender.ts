@@ -1,0 +1,91 @@
+import { ChipAudio, soundForEvent, type AudioMix } from '../../audio/audio';
+import { FPS, type AudioCue } from '../sim';
+
+// The recording's soundtrack: the game's own chiptune synth, rendered offline
+// at the exact frame times of every gameplay event (no microphone, no screen
+// audio capture, perfectly in sync with the video).
+
+export const SAMPLE_RATE = 48000;
+
+// Notes are scheduled one window at a time while the offline render runs (suspend → schedule → resume).
+// Scheduling a whole round up front creates thousands of nodes that the browser processes for the entire
+// render, even before they start: that took ~20 s for a 98 s round; windowed, it takes a fraction of that.
+const WINDOW = 1; // seconds
+const LEAD = 0.25; // schedule this far past the next suspend point
+
+export async function renderAudio(cues: AudioCue[], startF: number, endF: number, mix: AudioMix): Promise<AudioBuffer> {
+  const dur = (endF - startF) / FPS;
+  const ctx = new OfflineAudioContext(2, Math.max(1, Math.ceil(dur * SAMPLE_RATE)), SAMPLE_RATE);
+  const synth = ChipAudio.offline(ctx, mix);
+  let i = 0;
+  const end = dur + 0.2;
+  /** Schedule every cue (and the music and bubbling) before time `limit`. */
+  const scheduleUntil = (limit: number) => {
+    for (; i < cues.length && cues[i].f < endF; i++) {
+      const cue = cues[i];
+      const t = (cue.f - startF) / FPS; // negative = before the clip: state changes only, no sound
+      if (t >= limit) return synth.advanceTo(Math.min(limit, end));
+      synth.advanceTo(Math.max(-1e6, t));
+      synth.at(t, (a) => play(a, cue));
+    }
+    synth.advanceTo(Math.min(limit, end));
+  };
+  scheduleUntil(WINDOW + LEAD);
+  for (let k = 1; k * WINDOW < dur; k++) {
+    void ctx.suspend(k * WINDOW).then(() => {
+      scheduleUntil((k + 1) * WINDOW + LEAD);
+      void ctx.resume();
+    });
+  }
+  return normalize(await ctx.startRendering());
+}
+
+function play(a: ChipAudio, cue: AudioCue): void {
+  const e = cue.e;
+  if (e.type !== 'ui') return soundForEvent(a, e);
+  switch (e.name) {
+    case 'ambient':
+      a.startAmbient();
+      a.setIntensity(0);
+      break;
+    case 'ready':
+      a.countdown(false);
+      break;
+    case 'cook':
+      a.countdown(true);
+      a.startMusic();
+      break;
+    case 'tick':
+      a.tick();
+      break;
+    case 'reveal':
+      a.reveal();
+      break;
+    case 'stop':
+      a.stopMusic();
+      a.stopAmbient();
+      break;
+  }
+}
+
+/**
+ * The game mixes quietly (it sits under whatever else is playing). Social video wants it louder: lift the
+ * whole clip so its peak lands at -1 dBFS, at most 4× (+12 dB). One gain for the clip, so dynamics are kept.
+ */
+function normalize(buf: AudioBuffer): AudioBuffer {
+  let peak = 0;
+  for (let c = 0; c < buf.numberOfChannels; c++) {
+    const d = buf.getChannelData(c);
+    for (let i = 0; i < d.length; i++) {
+      const v = Math.abs(d[i]);
+      if (v > peak) peak = v;
+    }
+  }
+  if (peak < 1e-4) return buf;
+  const g = Math.min(4, 0.891 / peak);
+  for (let c = 0; c < buf.numberOfChannels; c++) {
+    const d = buf.getChannelData(c);
+    for (let i = 0; i < d.length; i++) d[i] *= g;
+  }
+  return buf;
+}

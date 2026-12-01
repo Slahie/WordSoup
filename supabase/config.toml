@@ -1,0 +1,10 @@
+project_id = "wordsoup"
+
+[auth]
+site_url = "http://localhost:5173"
+additional_redirect_urls = ["http://localhost:5173/"]
+enable_anonymous_sign_ins = true
+enable_manual_linking = true
+
+[functions.wordsoup]
+verify_jwt = false

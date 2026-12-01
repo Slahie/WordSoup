@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { audio } from '../audio/audio';
 import { COMBO_WINDOW_SECONDS, GAME_SECONDS, GOLDEN_BONUS, GOLDEN_MAX, GOLDEN_MIN, basePoints } from '../game/rules';
+import { adsEnabled, allowAds, setAdPreference } from '../online/ads';
 import { updateSettings, useSettings, type Settings } from '../store/settings';
 
 export function Menu({ onClose, initialTab = 'settings' }: { onClose: () => void; initialTab?: 'settings' | 'help' }) {
@@ -73,6 +74,7 @@ function Slider({ k, label }: { k: 'music' | 'sfx' | 'ambient'; label: string })
 }
 
 function SettingsPanel() {
+  const [ads, setAds] = useState(allowAds);
   return (
     <div>
       <Slider k="music" label="Music" />
@@ -82,6 +84,13 @@ function SettingsPanel() {
       <Toggle k="scanlines" label="CRT scanlines" />
       <Toggle k="reducedMotion" label="Reduced motion" />
       <Toggle k="highContrast" label="High contrast" />
+      {adsEnabled && <label className="online-actions">
+        <input type="checkbox" checked={ads} onChange={(event) => {
+          setAds(event.target.checked);
+          setAdPreference(event.target.checked);
+        }} />
+        Allow ads after verified games
+      </label>}
       <p className="center-note" style={{ marginTop: 12 }}>
         Reduced motion calms steam, splashes and pop-ups. The soup itself moves the same for everyone.
       </p>
