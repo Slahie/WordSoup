@@ -5,11 +5,15 @@ const env = { ...loadEnv('production', process.cwd(), 'VITE_'), ...process.env }
 const path = 'dist/_headers';
 const publisher = env.VITE_ADS_PUBLISHER ?? '';
 const cmp = env.VITE_ADS_CMP_URL ?? '';
-if (/^http:\/\/(?:localhost|127\.0\.0\.1|\[::1\]):\d{1,5}\/?$/.test(env.VITE_SUPABASE_URL ?? '')) {
-  const localOrigin = new URL(env.VITE_SUPABASE_URL).origin;
-  const headers = await readFile(path, 'utf8');
-  await writeFile(path, headers.replace("connect-src 'self'", `connect-src 'self' ${localOrigin}`));
+const authUrl = env.VITE_SUPABASE_URL?.trim() ?? '';
+const hostedAuth = /^https:\/\/[a-z0-9-]+\.supabase\.co\/?$/.test(authUrl);
+const loopbackAuth = /^http:\/\/(?:localhost|127\.0\.0\.1|\[::1\]):\d{1,5}\/?$/.test(authUrl);
+if (authUrl && !hostedAuth && !loopbackAuth) {
+  throw new Error('Set VITE_SUPABASE_URL to the hosted project origin or local Supabase origin.');
 }
+const authOrigin = authUrl ? ` ${new URL(authUrl).origin}` : '';
+const headers = await readFile(path, 'utf8');
+await writeFile(path, headers.replace(' https://*.supabase.co', authOrigin));
 if (env.VITE_ADS_PROVIDER === 'google') {
   const publisherId = publisher.replace(/^ca-/, '');
   if (!/^ca-pub-\d{16}$/.test(publisher) || !new RegExp(`^https://fundingchoicesmessages\\.google\\.com/i/${publisherId}(?:\\?ers=1)?$`).test(cmp)) {

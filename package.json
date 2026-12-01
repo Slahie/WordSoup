@@ -42,5 +42,10 @@
     "vite": "^8.4.0",
     "wordlist-english": "^1.2.1",
     "wrangler": "4.170.0"
+  },
+  "overrides": {
+    "miniflare": {
+      "ws": "8.23.1"
+    }
   }
 }

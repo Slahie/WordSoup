@@ -3,6 +3,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { createInterface } from 'node:readline/promises';
 import { parseEnv } from 'node:util';
 import { loadEnv } from 'vite';
+import { checkProduction, isSupabasePublicKey } from './check-production.mjs';
 
 const args = process.argv.slice(2);
 const checkOnly = args.at(-1) === '--check';
@@ -34,7 +35,7 @@ async function deploy() {
   }
   const key = process.env.VITE_SUPABASE_PUBLIC_KEY || local.VITE_SUPABASE_PUBLIC_KEY || client.VITE_SUPABASE_PUBLIC_KEY;
   if (!key) fail(`Set VITE_SUPABASE_PUBLIC_KEY in ${setupPath}.`);
-  if (!/^sb_publishable_[\w-]+$/.test(key) && !isLegacyAnonKey(key, ref)) {
+  if (!isSupabasePublicKey(key, ref)) {
     fail('VITE_SUPABASE_PUBLIC_KEY must be a Supabase publishable key or the selected project’s legacy anon key.');
   }
 
@@ -73,6 +74,8 @@ async function deploy() {
     const host = `https://staging.${project}.pages.dev/`;
     const gate = await fetch(host, { redirect: 'manual', signal: AbortSignal.timeout(10_000) });
     if (!isAccessGate(gate)) fail('The staging URL did not challenge an unauthenticated visitor. Confirm the Access policy before uploading Word Soup.');
+  } else {
+    await checkProduction({ ...env, SUPABASE_PROJECT_REF: ref });
   }
 
   const phrase = stage ? 'DEPLOY PRIVATE STAGING' : 'LAUNCH WORDSOUP.IO';
@@ -107,16 +110,6 @@ function gitOutput(args) {
   const result = spawnSync('git', args, { encoding: 'utf8' });
   if (result.error || result.status !== 0) fail('Could not verify the local Git checkout.');
   return result.stdout.trim();
-}
-
-function isLegacyAnonKey(key, ref) {
-  try {
-    const [, payload] = key.split('.');
-    const claims = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8'));
-    return claims.role === 'anon' && claims.ref === ref;
-  } catch {
-    return false;
-  }
 }
 
 function isAccessGate(response) {

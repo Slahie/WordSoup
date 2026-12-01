@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { PGlite } from '@electric-sql/pglite';
 import { onRequest as pagesRequest } from '../functions/api/[[path]]';
+import { checkProduction } from './check-production.mjs';
 import { makeApi } from '../server/api';
 import { Dictionary } from '../src/game/dictionary';
 import { easternDateKey, secondsUntilNextBowl } from '../src/game/daily';
@@ -202,3 +203,35 @@ try {
 } finally {
   globalThis.fetch = fetchOriginal;
 }
+
+const productionConfig = {
+  SUPABASE_PROJECT_REF: 'abcdefghijklmnopqrst',
+  VITE_SUPABASE_URL: 'https://abcdefghijklmnopqrst.supabase.co',
+  VITE_SUPABASE_PUBLIC_KEY: 'sb_publishable_test_fixture',
+  VITE_TURNSTILE_SITE_KEY: '0x4AAAAAAAAAAAAAAAAAAAAA',
+  SUPABASE_ACCESS_TOKEN: 'test-management-token',
+};
+const protectedAuth = {
+  external_anonymous_users_enabled: true,
+  security_captcha_enabled: true,
+  security_captcha_provider: 'turnstile',
+  site_url: 'https://wordsoup.io/',
+  uri_allow_list: 'https://wordsoup.io/',
+};
+const provider = (auth = protectedAuth, name = 'wordsoup-production') => async (input: string | URL | Request) => {
+  const url = new URL(String(input));
+  if (url.pathname.endsWith('/config/auth')) return Response.json(auth);
+  return Response.json(url.hostname === 'api.supabase.com' ? { name } : {});
+};
+await checkProduction(productionConfig, provider());
+await assert.rejects(checkProduction(productionConfig, provider({
+  ...protectedAuth, security_captcha_enabled: false,
+})), /Turnstile CAPTCHA/);
+await assert.rejects(checkProduction(productionConfig, provider({
+  ...protectedAuth, uri_allow_list: 'https://wordsoup.io/**',
+})), /allowed redirects/);
+await assert.rejects(checkProduction(productionConfig, provider(protectedAuth, 'wordsoup-staging')), /separate/);
+await assert.rejects(checkProduction({
+  ...productionConfig, VITE_SUPABASE_PUBLIC_KEY: 'sb_secret_test_fixture',
+}, provider()), /publishable key/);
+console.log('Public launch checks reject disabled CAPTCHA, broad redirects, staging data and private browser keys.');

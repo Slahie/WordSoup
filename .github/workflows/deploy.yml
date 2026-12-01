@@ -45,6 +45,12 @@ jobs:
           node-version: 26
           cache: npm
       - run: npm ci --no-audit --no-fund
+      - name: Verify production sign-in protection
+        if: inputs.target == 'production'
+        env:
+          SUPABASE_PROJECT_REF: ${{ vars.SUPABASE_PROJECT_REF }}
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+        run: node scripts/check-production.mjs
       - run: npm test
       - run: npm run build:verifier
       - run: npx --no-install wrangler pages functions build functions --outdir .qa/pages-functions
