@@ -1,6 +1,6 @@
 # Word Soup production progress
 
-Slahie Studios approved the public launch of Word Soup at `https://wordsoup.io`. Private staging and the production Pages build are deployed. The custom domain is pending DNS configuration, and advertising is disabled.
+Slahie Studios approved the public launch of Word Soup at `https://wordsoup.io`. The canonical site is live over HTTPS. Private staging is deployed, and advertising is disabled.
 
 ## Repository audit
 
@@ -46,7 +46,7 @@ Slahie Studios approved the public launch of Word Soup at `https://wordsoup.io`.
 
 - Slahie Studios approved public launch on December 1, 2026. Production preflight verified the separate Supabase project, publishable key, Turnstile, anonymous sign-ins, the canonical Auth site URL and redirect, refresh-token rotation, and email confirmation. Manual identity linking is enabled. Production credentials are in the ignored `.env.deploy-production.local`.
 - The production migration `202612010001_wordsoup.sql` applied, the `wordsoup` verifier deployed, and Cloudflare Pages deployment `3a3f0ad3` uploaded after `npm test` passed. The production Pages hostname returned the site with CSP and `nosniff`, and the leaderboard returned HTTP 200. Signed-out admin access returned 401, a foreign-origin start returned 403, direct access to the verifier without its proxy secret returned 404, and anonymous signup without a CAPTCHA token returned `captcha_failed`.
-- Public DNS now delegates to `chan.ns.cloudflare.com` and `west.ns.cloudflare.com`. The custom hostname `wordsoup.io` is attached to Pages and initializing. Verification reported that its CNAME was missing. Replace the parking A record with a proxied CNAME pointing to `wordsoup.pages.dev`, then verify HTTPS, the `www` redirect, and production guest play with a real Turnstile challenge.
+- Public DNS delegates to Cloudflare. After the owner replaced the apex parking record with the Pages CNAME, `https://wordsoup.io` served the game with its CSP and the leaderboard returned HTTP 200. Plain HTTP redirected to HTTPS. The apex rejected signed-out admin and foreign-origin start requests. The live browser loaded the Turnstile script, with a successful guest sign-in still to verify. The `www` redirect is pending.
 - Production deploys now check the Supabase project and public key, Turnstile protection, the canonical Auth site URL, redirect restrictions, token rotation, and email confirmation. The browser's network policy allows the selected Supabase origin. These checks passed locally. Real production Auth, HTTPS, mail routing, and DNS are pending account setup.
 - Updated Wrangler's local Miniflare WebSocket dependency to `ws@8.23.1` for CVE-2026-140009. The updated dependency audit reported zero known vulnerabilities. The local test suite, four Chromium tests, and isolated Wrangler checks against the hosted staging proxy passed.
 
