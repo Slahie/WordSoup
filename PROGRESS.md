@@ -1,6 +1,6 @@
 # Word Soup production progress
 
-Publisher: Slahie Studios. Canonical game domain: `https://wordsoup.io`. Public release requires owner approval. No infrastructure, subscriptions, or advertisements have been activated.
+Slahie Studios approved the public launch of Word Soup at `https://wordsoup.io`. Private staging is deployed. The public deployment is pending, and advertising is disabled.
 
 ## Repository audit
 
@@ -44,8 +44,9 @@ Publisher: Slahie Studios. Canonical game domain: `https://wordsoup.io`. Public 
 
 ## Resume points
 
-- Slahie Studios approved public launch on December 1, 2026. The empty production Pages project `wordsoup` is ready in Cloudflare. No public game build has uploaded. The existing Supabase token is staging-scoped. Create the separate Free production Supabase project and use ignored `.env.deploy-production.local` for the production values.
-- `wordsoup.io` currently delegates to Namecheap and publishes Namecheap email forwarding MX records and an SPF record. Confirm whether aliases are active and prepare the forwarding migration before changing nameservers. The Page custom domain can be attached after Cloudflare's zone is active and the production checks pass.
+- Slahie Studios approved public launch on December 1, 2026. The production Pages project `wordsoup` and the Free Supabase project `wordsoup-production` are ready for configuration. The ignored `.env.deploy-production.local` contains the project ref, database password, publishable key, and production-scoped Supabase token. The publishable key and token read access were verified against production. The production Turnstile site key is pending.
+- Production Edge Function secrets and Cloudflare Pages production bindings were configured and verified. The Pages proxy secret is encrypted, and the verifier uses separate production proxy and seed secrets. Supabase Auth still needs `https://wordsoup.io/` as its site URL and allowed redirect, plus Turnstile and anonymous sign-ins.
+- The owner saved `chan.ns.cloudflare.com` and `west.ns.cloudflare.com` in Namecheap. Cloudflare is checking the switch and public DNS still returns Namecheap's nameservers. The apex and `www` can be connected after Cloudflare activates the zone. Namecheap's free mail forwarding depends on its DNS service, and any active aliases need a new routing provider.
 - Production deploys now check the Supabase project and public key, Turnstile protection, the canonical Auth site URL, redirect restrictions, token rotation, and email confirmation. The browser's network policy allows the selected Supabase origin. These checks passed locally. Real production Auth, HTTPS, mail routing, and DNS are pending account setup.
 - Updated Wrangler's local Miniflare WebSocket dependency to `ws@8.23.1` for CVE-2026-140009. The updated dependency audit reported zero known vulnerabilities. The local test suite, four Chromium tests, and isolated Wrangler checks against the hosted staging proxy passed.
 
@@ -55,9 +56,9 @@ Publisher: Slahie Studios. Canonical game domain: `https://wordsoup.io`. Public 
 - A hosted staging guest received a ranked ticket and could finish only after the 90-second window. The server verified a 30-point replay, returned the same result on retry, and updated the leaderboard and player profile. The sample player is `staging_smoke`. Direct verifier requests without the proxy secret and database RPC requests using the publishable key were denied.
 - Cloudflare's Worker runtime rejects Fetch's `redirect: 'error'` option. The Pages proxy now uses manual redirects and rejects upstream redirects. The fixed proxy passed a real Supabase integration check from local Wrangler for leaderboard, authenticated profile, rejected unauthenticated start, and cross-origin protection. `npm test` passed with the redirect regression check. The corrected proxy was uploaded with preview `f039aa37`.
 - An authenticated browser smoke test through Cloudflare Access is still open. Before public release, verify identity linking and recovery, hosted concurrency and replay latency across a representative sample. Apply the maintenance schedule, validate its first successful run, and provision the owner admin.
-- Slahie Studios has Free Cloudflare and Supabase accounts and is considering making the GitHub repository private. The private-repo path uses local Wrangler and Supabase deployment while GitHub Actions handles CI. Only stage first. Production launch still needs explicit approval.
+- Slahie Studios has Free Cloudflare and Supabase accounts and is considering making the GitHub repository private. The local Wrangler and Supabase deployment path works independently of repository visibility. The production launch changes are currently local Git commits.
 - The private-repo deploy command validates the expected Cloudflare branch and Access gate before staging. Local checks accepted a sample public key and rejected an incorrect Supabase ref, a backend secret used as a browser key, and a mock public staging URL without running migration or upload commands.
-- Slahie Studios needs to confirm `support@wordsoup.io`, approve the privacy and terms pages, and explicitly authorize the public launch. Existing bowl numbering starts November 29, 2026.
+- Confirm whether `support@wordsoup.io` can receive mail and review the privacy and terms pages before announcing the site. Existing bowl numbering starts November 29, 2026.
 - Local records stay on their original device and stay outside competitive history. Connecting an unused Google or email identity retains the guest UUID and verified results. Merging a guest into a different existing account needs a separate product decision.
 - Skill uses up to ten eligible bowls over 90 days, with at least three bowls and twenty verified players per eligible bowl. The nightly job refreshes ratings. Public boards serve the top 500 and may lag a completed result by up to a cache interval.
 - Pausing or hiding a ranked tab converts the run to unranked. A ranked result can be retried briefly after a connection drop. Deterministic verification establishes a valid path and score, while realistic synthetic gestures, shared-board rehearsal and multiple guest identities remain possible. Suspicious plays can be reviewed without automatic account bans.
