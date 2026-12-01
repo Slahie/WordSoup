@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { PGlite } from '@electric-sql/pglite';
+import { onRequest as pagesRequest } from '../functions/api/[[path]]';
 import { makeApi } from '../server/api';
 import { Dictionary } from '../src/game/dictionary';
 import { easternDateKey, secondsUntilNextBowl } from '../src/game/daily';
@@ -178,4 +179,26 @@ try {
   console.log('Passed deterministic scoring, fraud rejection, database grants, account continuity, rankings, moderation and concurrent retry checks.');
 } finally {
   await db.close();
+}
+
+const fetchOriginal = globalThis.fetch;
+try {
+  globalThis.fetch = async (_input, init) => {
+    assert.equal(init?.redirect, 'manual', 'Pages Functions support manual redirect handling.');
+    return Response.json({}, { status: 302, headers: { Location: 'https://redirect.invalid/' } });
+  };
+  const response = await pagesRequest({
+    request: new Request('https://staging.invalid/api/leaderboard'),
+    env: {
+      WORDSOUP_SUPABASE_URL: 'https://supabase.invalid',
+      WORDSOUP_PUBLIC_KEY: 'test-public-key',
+      WORDSOUP_PROXY_SECRET: 'test-proxy-secret',
+    },
+    waitUntil: () => {},
+  });
+  assert.equal(response.status, 503);
+  assert.equal(response.headers.get('Location'), null);
+  console.log('Pages proxy rejects upstream redirects without following or exposing them.');
+} finally {
+  globalThis.fetch = fetchOriginal;
 }

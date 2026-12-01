@@ -49,9 +49,10 @@ export async function onRequest({ request, env, waitUntil }: {
   }
   try {
     const res = await fetch(upstream, {
-      method: request.method, headers, body: request.body, redirect: 'error', signal: AbortSignal.timeout(22_000),
+      method: request.method, headers, body: request.body, redirect: 'manual', signal: AbortSignal.timeout(22_000),
     });
-    if (!res.headers.get('content-type')?.includes('application/json') || res.status >= 500) {
+    const allowedStatus = res.ok || (res.status >= 400 && res.status < 500);
+    if (!allowedStatus || !res.headers.get('content-type')?.includes('application/json')) {
       return error(503, 'unavailable', 'Online services are temporarily unavailable.');
     }
     const output = new Response(res.body, {
