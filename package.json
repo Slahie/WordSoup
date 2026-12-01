@@ -5,30 +5,47 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "tsc -p . && vite build && node scripts/check-public-build.mjs",
+    "build": "tsc -p . && vite build && node scripts/configure-build.mjs && node scripts/check-public-build.mjs",
     "preview": "vite preview",
     "studio": "tsc -p . && vite build --mode studio && vite preview --mode studio",
     "dict": "node scripts/build-dictionary.mjs",
-    "simcheck": "tsx scripts/sim-check.ts",
-    "studiocheck": "tsx scripts/studio-check.ts",
+    "simcheck": "node scripts/run-ts.mjs scripts/sim-check.ts",
+    "studiocheck": "node scripts/run-ts.mjs scripts/studio-check.ts",
     "typecheck": "tsc -p .",
-    "studioquality": "tsx scripts/studio-quality.ts"
+    "studioquality": "node scripts/run-ts.mjs scripts/studio-quality.ts",
+    "build:verifier": "node scripts/build-verifier.mjs",
+    "test": "npm run simcheck && npm run studiocheck && npm run rankedcheck && npm run build",
+    "rankedcheck": "node scripts/run-ts.mjs scripts/ranked-check.ts",
+    "e2e": "playwright test",
+    "render:social": "node scripts/render-social.mjs",
+    "deploy:local": "node scripts/deploy-local.mjs",
+    "dev:edge": "wrangler pages dev dist --ip 127.0.0.1 --port 8788 --compatibility-date 2026-11-29"
   },
   "dependencies": {
     "@fontsource/pixelify-sans": "^5.3.0",
     "@fontsource/press-start-2p": "^5.3.0",
+    "@supabase/supabase-js": "2.120.0",
     "mediabunny": "^1.66.5",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"
   },
   "devDependencies": {
+    "@electric-sql/pglite": "0.6.1",
+    "@playwright/test": "1.65.1",
     "@types/node": "^26.6.11",
     "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.3.0",
+    "esbuild": "0.28.2",
     "tsx": "^4.23.15",
     "typescript": "^7.0.2",
     "vite": "^8.4.0",
-    "wordlist-english": "^1.2.1"
+    "wordlist-english": "^1.2.1",
+    "wrangler": "4.170.0"
+  },
+  "overrides": {
+    "miniflare": {
+      "ws": "8.23.1"
+    }
   }
 }

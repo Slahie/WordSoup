@@ -9,6 +9,7 @@ export interface DailyRecord {
   bowl: number;
   summary: RunSummary;
   playedAt: string;
+  seed?: number;
   unfinished?: boolean; // the official attempt was started but never completed
 }
 
@@ -57,21 +58,21 @@ export interface RecordOutcome {
  * The official attempt counts from the moment it starts: leaving mid-game
  * can't be used to preview the bowl and then retry it.
  */
-export function markDailyStarted(dateKey: string, bowl: number, empty: RunSummary): void {
+export function markDailyStarted(dateKey: string, bowl: number, empty: RunSummary, seed?: number): void {
   if (empty.automated) return; // bot runs never touch player progress
   const p = load();
   if (p.daily[dateKey]) return;
-  p.daily[dateKey] = { dateKey, bowl, summary: empty, playedAt: new Date().toISOString(), unfinished: true };
+  p.daily[dateKey] = { dateKey, bowl, summary: empty, seed, playedAt: new Date().toISOString(), unfinished: true };
   save(p);
 }
 
 /** Saves the official result for a day. Returns null if that day already has a finished one. */
-export function recordDaily(dateKey: string, bowl: number, summary: RunSummary): RecordOutcome | null {
+export function recordDaily(dateKey: string, bowl: number, summary: RunSummary, seed?: number): RecordOutcome | null {
   if (summary.automated) return null; // bot runs never touch player progress
   const p = load();
   if (p.daily[dateKey] && !p.daily[dateKey].unfinished) return null;
   const previousBest = p.bestDaily;
-  p.daily[dateKey] = { dateKey, bowl, summary, playedAt: new Date().toISOString() };
+  p.daily[dateKey] = { dateKey, bowl, summary, seed, playedAt: new Date().toISOString() };
   p.bestDaily = Math.max(p.bestDaily, summary.score);
   if (p.streak.last === previousDateKey(dateKey)) p.streak.count += 1;
   else if (p.streak.last !== dateKey) p.streak.count = 1;

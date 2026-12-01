@@ -16,10 +16,16 @@ export default defineConfig(({ command, mode, isPreview }) => {
       react(),
       ...(studio ? [soupStudioAuth({ key: env.SOUP_STUDIO_KEY, protect: ['/src/studio/', '/assets/studio/'] })] : []),
     ],
-    define: { __SOUP_STUDIO__: JSON.stringify(studio) },
+    define: {
+      __SOUP_STUDIO__: JSON.stringify(studio),
+      ...(studioBuild ? {
+        'import.meta.env.VITE_SUPABASE_URL': JSON.stringify(''),
+        'import.meta.env.VITE_SUPABASE_PUBLIC_KEY': JSON.stringify(''),
+      } : {}),
+    },
     // host: true lets you open the dev server from a phone on the same network for touch playtesting.
     // (Soup Studio itself only unlocks from this computer.)
-    server: { host: true },
+    server: { host: true, proxy: { '/api': 'http://127.0.0.1:8788' } },
     preview: studioBuild ? { host: 'localhost', port: 4174, strictPort: true } : undefined,
     optimizeDeps: { include: ['mediabunny'] },
     build: studioBuild

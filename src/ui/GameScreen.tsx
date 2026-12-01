@@ -3,6 +3,7 @@ import { audio, soundForEvent } from '../audio/audio';
 import type { Dictionary } from '../game/dictionary';
 import { dailySeed } from '../game/daily';
 import { HUD_GAP_RATIO, SoupEngine, fitGameBowl } from '../game/engine';
+import type { ReplayEvent } from '../game/ranked';
 import { BOWL_CX, BOWL_CY, BUFFER_SIZE, COMBO_WINDOW_SECONDS, RIM_OUTER_RADIUS, comboMultiplier } from '../game/rules';
 import { GameSession, type RunSummary, type SessionEvent, type WordStatus } from '../game/session';
 import { getSettings, updateSettings, useSettings } from '../store/settings';
@@ -76,8 +77,10 @@ interface Props {
   mode: 'daily' | 'practice';
   dateKey: string;
   dict: Dictionary;
+  seed?: number;
+  ranked: boolean;
   onStarted: (empty: RunSummary) => void;
-  onFinish: (summary: RunSummary) => void;
+  onFinish: (summary: RunSummary, events?: ReplayEvent[]) => void;
   onQuit: (summary: RunSummary, started: boolean) => void;
   onLayout: (l: SceneLayout) => void;
 }
@@ -92,6 +95,8 @@ export function GameScreen(p: Props) {
   const rootRef = useRef<HTMLDivElement>(null);
   const wrapRef = useRef<HTMLDivElement>(null);
   const engineRef = useRef<SoupEngine | null>(null);
+  const rankInterrupted = useRef(false);
+  const [interrupted, setInterrupted] = useState(false);
   const hud = useMemo(() => new HudStore(p.dict), [p.dict]);
   const snap = useSyncExternalStore(hud.subscribe, hud.get);
   const [stage, setStage] = useState<'ready' | 'playing' | 'over'>('ready');
@@ -110,8 +115,8 @@ export function GameScreen(p: Props) {
   const shout = (b: BannerModel) => setBanner({ id: uid++, ...b });
 
   useEffect(() => {
-    const session = new GameSession({ mode: p.mode, seed: dailySeed(p.dateKey), dict: p.dict });
-    const eng = new SoupEngine(canvasRef.current!, session, getSettings);
+    const session = new GameSession({ mode: p.mode, seed: p.seed ?? dailySeed(p.dateKey), dict: p.dict });
+    const eng = new SoupEngine(canvasRef.current!, session, getSettings, p.ranked);
     engineRef.current = eng;
     eng.onFrame = (s) => hud.update(s);
     const timers: number[] = [];
@@ -137,7 +142,10 @@ export function GameScreen(p: Props) {
         case 'end':
           setStage('over');
           shout(TIMES_UP_BANNER);
-          timers.push(window.setTimeout(() => props.current.onFinish(session.summary()), RESULTS_DELAY_SECONDS * 1000));
+          timers.push(window.setTimeout(() => {
+            const trace = eng.ranked && !rankInterrupted.current && !eng.ranked.overflow ? eng.ranked.events : undefined;
+            props.current.onFinish(session.summary(), trace);
+          }, RESULTS_DELAY_SECONDS * 1000));
           break;
       }
     };
@@ -158,6 +166,11 @@ export function GameScreen(p: Props) {
 
     const onVis = () => {
       if (document.hidden && session.status === 'playing') {
+        if (eng.ranked) {
+          rankInterrupted.current = true;
+          setInterrupted(true);
+          eng.ranked.cancel();
+        }
         session.setPaused(true);
         setPaused(true);
       }
@@ -173,7 +186,7 @@ export function GameScreen(p: Props) {
       audio.stopAmbient();
       document.removeEventListener('visibilitychange', onVis);
     };
-  }, [p.mode, p.dateKey, p.dict, hud]);
+  }, [p.mode, p.dateKey, p.dict, p.seed, p.ranked, hud]);
 
   // Heat level-up: the bowl gives a little jolt (restart the CSS animation without remounting the canvas).
   useEffect(() => {
@@ -205,8 +218,14 @@ export function GameScreen(p: Props) {
   });
 
   const pause = () => {
-    const s = engineRef.current?.session;
+    const engine = engineRef.current;
+    const s = engine?.session;
     if (!s || s.status !== 'playing') return;
+    if (engine.ranked) {
+      rankInterrupted.current = true;
+      setInterrupted(true);
+      engine.ranked.cancel();
+    }
     s.setPaused(true);
     setPaused(true);
   };
@@ -240,6 +259,7 @@ export function GameScreen(p: Props) {
           <Icon name={settings.muted ? 'mute' : 'sound'} />
         </button>
       </div>
+      <div className="bowl-status" data-keep>{p.ranked && !interrupted ? 'Ranked bowl' : 'Unranked bowl'}</div>
 
       <div ref={wrapRef} className={`bowl-wrap ${settings.scanlines ? 'scan' : ''}`} style={{ width: css, height: css }}>
         <canvas
@@ -268,6 +288,7 @@ export function GameScreen(p: Props) {
           <div className="cover">
             <div className="panel">
               <h2>PAUSED</h2>
+              {p.ranked && interrupted && <p>This bowl will continue unranked.</p>}
               <button className="btn btn-primary" onClick={resume} autoFocus>
                 <Icon name="play" /> Resume
               </button>

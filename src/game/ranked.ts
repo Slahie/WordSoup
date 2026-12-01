@@ -1,0 +1,147 @@
+import { SelectionInput, type Pt } from './input';
+import { GAME_SECONDS, RULES_VERSION } from './rules';
+import { GameSession } from './session';
+import type { Dictionary } from './dictionary';
+
+export const REPLAY_VERSION = 1;
+export const RANKED_VERSION = RULES_VERSION * 1000 + REPLAY_VERSION;
+const RATE = 60;
+const LAST_TICK = GAME_SECONDS * RATE;
+const COORDINATE_SCALE = 100;
+const COORDINATE_LIMIT = 256 * COORDINATE_SCALE;
+const MAX_EVENTS = 40_000;
+const MAX_TRAVEL = 80_000 * COORDINATE_SCALE;
+
+// World coordinates in hundredths of an art pixel, ordered by fixed game tick.
+export type ReplayEvent = [tick: number, type: 0 | 1 | 2, x: number, y: number]
+  | [tick: number, type: 3 | 4];
+
+export class RankedInput {
+  readonly input: SelectionInput;
+  readonly events: ReplayEvent[] = [];
+  tick = 0;
+  overflow = false;
+  private remainder = 0;
+
+  constructor(readonly session: GameSession, private readonly record = true) {
+    this.input = new SelectionInput(session);
+    session.syncRenderPose();
+  }
+
+  advance(dt: number): void {
+    if (this.session.paused || this.session.status !== 'playing') return;
+    this.remainder += dt * RATE;
+    while (this.remainder >= 1 && this.tick < LAST_TICK) {
+      this.remainder -= 1;
+      this.step();
+    }
+  }
+
+  step(): void {
+    this.input.tick(this.tick * 1000 / RATE);
+    this.tick++;
+    this.session.update(this.tick === LAST_TICK ? GAME_SECONDS - this.session.elapsed : 1 / RATE);
+    this.session.syncRenderPose();
+  }
+
+  private remember(event: ReplayEvent): void {
+    if (!this.record) return;
+    if (this.events.length >= MAX_EVENTS) this.overflow = true;
+    else this.events.push(event);
+  }
+
+  private point(type: 0 | 1 | 2, p: Pt): [number, 0 | 1 | 2, number, number] {
+    const quantize = (value: number) => Math.max(-COORDINATE_LIMIT, Math.min(COORDINATE_LIMIT, Math.round(value * COORDINATE_SCALE)));
+    return [this.tick, type, quantize(p.x), quantize(p.y)];
+  }
+
+  press(p: Pt, touch: boolean): boolean {
+    const event = this.point(touch ? 1 : 0, p);
+    if (!this.input.press(toPoint(event), touch, this.tick * 1000 / RATE)) return false;
+    this.remember(event);
+    return true;
+  }
+
+  move(points: Pt[]): void {
+    if (!this.input.pressed || !this.session.canSelect()) return;
+    const events = points.map((p) => this.point(2, p));
+    for (const event of events) this.remember(event);
+    this.input.move(events.map(toPoint), this.tick * 1000 / RATE);
+  }
+
+  release(): void {
+    if (this.input.pressed && this.session.canSelect()) this.remember([this.tick, 3]);
+    this.input.release();
+  }
+
+  cancel(): void {
+    if (this.input.pressed && this.session.canSelect()) this.remember([this.tick, 4]);
+    this.input.cancel();
+  }
+}
+
+function toPoint(event: [number, 0 | 1 | 2, number, number]): Pt {
+  return { x: event[2] / COORDINATE_SCALE, y: event[3] / COORDINATE_SCALE };
+}
+
+export class InvalidReplay extends Error {}
+
+export function validateReplay(raw: unknown): ReplayEvent[] {
+  if (!Array.isArray(raw) || raw.length > MAX_EVENTS) throw new InvalidReplay('Invalid replay length.');
+  let lastTick = 0;
+  let travel = 0;
+  let active = false;
+  let x = 0, y = 0;
+  for (const event of raw) {
+    if (!Array.isArray(event) || !event.every(Number.isSafeInteger)) throw new InvalidReplay('Invalid input event.');
+    const [tick, type, nextX, nextY] = event;
+    if (tick < lastTick || tick >= LAST_TICK || type < 0 || type > 4 || event.length !== (type <= 2 ? 4 : 2)) {
+      throw new InvalidReplay('Invalid input order.');
+    }
+    lastTick = tick;
+    if (type <= 2 && (Math.abs(nextX) > COORDINATE_LIMIT || Math.abs(nextY) > COORDINATE_LIMIT)) {
+      throw new InvalidReplay('Input outside the board.');
+    }
+    if (type === 2) {
+      if (!active) throw new InvalidReplay('Move without a press.');
+      travel += Math.abs(nextX - x) + Math.abs(nextY - y);
+      if (travel > MAX_TRAVEL) throw new InvalidReplay('Replay exceeds the pointer travel budget.');
+    } else {
+      if ((type <= 1) === active) throw new InvalidReplay('Unexpected gesture transition.');
+      active = type <= 1;
+    }
+    x = nextX;
+    y = nextY;
+  }
+  return raw;
+}
+
+export function replayRanked(seed: number, dict: Dictionary, events: ReplayEvent[]) {
+  const session = new GameSession({ mode: 'daily', seed, dict });
+  const replay = new RankedInput(session, false);
+  session.start();
+  let index = 0;
+  let sameTickWords = 0;
+  const off = session.on((event) => {
+    if (event.type !== 'word') return;
+    const submit = session.log.at(-1);
+    const begin = session.log.at(-2);
+    if (submit?.t === begin?.t) sameTickWords++;
+  });
+  while (replay.tick < LAST_TICK) {
+    while (index < events.length && events[index][0] === replay.tick) {
+      const event = events[index++];
+      if (event[1] === 0 || event[1] === 1) {
+        if (!replay.press(toPoint(event), event[1] === 1)) throw new InvalidReplay('Press did not hit a tile.');
+      } else if (event[1] === 2) {
+        replay.move([toPoint(event)]);
+      } else if (event[1] === 3) replay.release();
+      else replay.cancel();
+    }
+    replay.step();
+  }
+  off();
+  if (session.status !== 'over') throw new InvalidReplay('The run did not finish.');
+  if (sameTickWords > 0) throw new InvalidReplay('A scored gesture had no elapsed time.');
+  return session.summary();
+}

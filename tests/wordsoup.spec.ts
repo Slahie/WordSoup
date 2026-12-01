@@ -1,0 +1,160 @@
+import { expect, test } from '@playwright/test';
+import { readFileSync, readdirSync } from 'node:fs';
+import { Dictionary } from '../src/game/dictionary';
+import { RankedInput, replayRanked, validateReplay } from '../src/game/ranked';
+import { BOWL_CX, BOWL_CY, BUFFER_SIZE } from '../src/game/rules';
+import { GameSession } from '../src/game/session';
+
+const player = 'aaaaaaaa-1111-4111-8111-111111111111';
+const ticket = 'bbbbbbbb-2222-4222-8222-222222222222';
+const seed = 3175672107;
+const base64 = (value: unknown) => Buffer.from(JSON.stringify(value)).toString('base64url');
+const testJwt = `${base64({ alg: 'HS256' })}.${base64({ sub: player, exp: 4102444800, role: 'authenticated' })}.test`;
+const account = { id: player, aud: 'authenticated', role: 'authenticated', is_anonymous: true, app_metadata: {}, user_metadata: {}, created_at: '2026-12-01T12:00:00Z' };
+const dictionary = Dictionary.parse(readFileSync(new URL('../public/data/words-v1.txt', import.meta.url), 'utf8'));
+
+test('Slahie Studios credits, canonical pages and production isolation', async ({ page, request }) => {
+  const adRequests: string[] = [];
+  page.on('request', (req) => { if (/googlesyndication|doubleclick|fundingchoices/.test(req.url())) adRequests.push(req.url()); });
+  await page.goto('/#studio');
+  await expect(page).toHaveTitle(/Slahie Studios/);
+  await expect(page.getByRole('link', { name: 'Slahie Studios' })).toBeVisible();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  expect(await page.evaluate(() => '__soup' in window)).toBe(false);
+  await page.getByRole('link', { name: 'Slahie Studios' }).click();
+  await expect(page.getByRole('heading', { name: 'About Word Soup' })).toBeVisible();
+  await expect(page.locator('link[rel=canonical]')).toHaveAttribute('href', 'https://wordsoup.io/about/');
+  for (const path of ['how-to-play', 'scoring', 'ranking', 'faq', 'privacy', 'terms', 'contact']) {
+    const response = await request.get(`/${path}/`);
+    expect(response.ok()).toBe(true);
+    expect(await response.text()).toContain(`https://wordsoup.io/${path}/`);
+  }
+  expect((await request.get('/social.png')).headers()['content-type']).toContain('image/png');
+  expect(adRequests).toEqual([]);
+});
+
+test('mobile layout and unreachable API allow an unranked game without signing in', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 640 });
+  let signUps = 0;
+  await page.route('https://auth.wordsoup.test/**', (route) => {
+    if (route.request().url().includes('/signup')) signUps++;
+    return route.abort();
+  });
+  await page.route('**/api/**', (route) => route.fulfill({ status: 503, json: { code: 'unavailable', error: 'Offline' } }));
+  await page.goto('/');
+  const start = page.getByRole('button', { name: 'Start cooking' });
+  await expect(start).toBeInViewport({ ratio: 1 });
+  await expect(page.getByRole('link', { name: 'Slahie Studios' })).toBeInViewport({ ratio: 1 });
+  await start.click();
+  await expect(page.getByText('Unranked bowl', { exact: true })).toBeVisible();
+  await expect(page.getByRole('timer')).toBeVisible();
+  expect(signUps).toBe(0);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
+});
+
+test('the private Studio locks its code and does not request ads or ranking APIs', async ({ page }) => {
+  const studio = 'http://127.0.0.1:4188';
+  const chunks = readdirSync(new URL('../.qa/studio/assets/studio/', import.meta.url)).filter((name) => name.endsWith('.js'));
+  expect(chunks.length).toBeGreaterThan(0);
+  const code = `${studio}/assets/studio/${chunks[0]}`;
+  expect((await page.request.get(code)).status()).toBe(403);
+  const unwanted: string[] = [];
+  page.on('request', (req) => { if (/\/api\/|googlesyndication|doubleclick|fundingchoices/.test(req.url())) unwanted.push(req.url()); });
+  await page.goto(`${studio}/#studio`);
+  await expect(page.getByRole('dialog', { name: /developer access/ })).toBeVisible();
+  await page.locator('input[type=password]').fill('studio-browser-test-fixture');
+  await page.getByRole('button', { name: 'Unlock', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Soup Studio' })).toBeVisible();
+  await expect(page.getByRole('dialog', { name: 'Soup Studio', exact: true }).getByText('Slahie Studios')).toBeVisible();
+  expect((await page.request.get(code)).status()).toBe(200);
+  await page.getByRole('button', { name: 'Lock', exact: true }).click();
+  expect((await page.request.get(code)).status()).toBe(403);
+  expect(unwanted).toEqual([]);
+});
+
+test('guest ranked result retries after a connection failure and shows the server score', async ({ page }) => {
+  let guests = 0, submissions = 0;
+  let online = true;
+  let recordedScore = 0;
+  const now = new Date('2026-12-01T19:00:00Z');
+  await page.clock.install({ time: now });
+  await page.clock.pauseAt(new Date(now.getTime() + 1000));
+  await page.route('https://auth.wordsoup.test/**', (route) => {
+    if (route.request().url().includes('/signup')) {
+      guests++;
+      return route.fulfill({ json: {
+        user: account, access_token: testJwt, refresh_token: 'test-refresh-token', expires_in: 3600, token_type: 'bearer',
+      } });
+    }
+    return route.fulfill({ json: account });
+  });
+  await page.route('**/api/**', async (route) => {
+    const url = new URL(route.request().url());
+    if (url.pathname.endsWith('/start')) return route.fulfill({ json: { id: ticket, seed, day: '2026-12-01', rules: 1001 } });
+    if (url.pathname.endsWith('/finish')) {
+      submissions++;
+      if (!online) return route.abort('internetdisconnected');
+      const body = route.request().postDataJSON();
+      expect(body.id).toBe(ticket);
+      expect(body.score).toBeUndefined();
+      const replay = replayRanked(seed, dictionary, validateReplay(body.events));
+      recordedScore = replay.score;
+      return route.fulfill({ json: { id: ticket, score: replay.score, rank: 1, players: 23, newBest: true, best: replay.score, climbed: 0 } });
+    }
+    if (url.pathname.endsWith('/profile')) return route.fulfill({ json: {
+      username: 'soup_taster', registered: false, games: 1, words: 1, best: recordedScore, division: null, rating: null, admin: false, history: [],
+    } });
+    return route.fulfill({ json: { rows: [{ rank: 1, username: 'soup_taster', value: recordedScore, division: null }], more: false } });
+  });
+  await page.goto('/');
+  const start = page.getByRole('button', { name: 'Start cooking' });
+  await expect(start).toBeVisible();
+  await start.evaluate((button: HTMLButtonElement) => button.click());
+  await expect(page.getByText('Ranked bowl', { exact: true })).toBeVisible();
+  await page.clock.runFor(1400);
+
+  const session = new GameSession({ mode: 'daily', seed, dict: dictionary });
+  const input = new RankedInput(session);
+  session.start();
+  const tiles = session.world.bodies;
+  let points: { x: number; y: number }[] = [];
+  outer: for (const a of tiles) for (const b of tiles) for (const c of tiles) {
+    if (a === b || b === c || c === a || !dictionary.has(a.ch + b.ch + c.ch)) continue;
+    if (Math.hypot(a.rx - b.rx, a.ry - b.ry) > 25 || Math.hypot(b.rx - c.rx, b.ry - c.ry) > 25) continue;
+    const path = [a, b, c].map((tile) => ({ x: tile.rx, y: tile.ry }));
+    if (!input.press(path[0], false)) continue;
+    input.move(path.slice(1));
+    if (session.wordStatus() === 'valid') { points = path; break outer; }
+    input.cancel();
+  }
+  expect(points).toHaveLength(3);
+  const canvas = page.getByRole('img', { name: 'Soup bowl', exact: false }).or(page.locator('canvas[aria-label^="Soup bowl"]'));
+  const bounds = (await canvas.boundingBox())!;
+  const screen = (point: { x: number; y: number }) => [
+    bounds.x + (point.x + BOWL_CX) * bounds.width / BUFFER_SIZE,
+    bounds.y + (point.y + BOWL_CY) * bounds.height / BUFFER_SIZE,
+  ] as const;
+  await page.mouse.move(...screen(points[0]));
+  await page.mouse.down();
+  await page.mouse.move(...screen(points[1]));
+  await page.mouse.move(...screen(points[2]));
+  await page.clock.runFor(100);
+  await page.mouse.up();
+
+  online = false;
+  await page.clock.runFor(92_500);
+  const retry = page.getByRole('button', { name: 'Retry verification' });
+  await expect(retry).toBeVisible();
+  online = true;
+  await retry.evaluate((button: HTMLButtonElement) => button.click());
+  await expect(page.getByText('#1 of 23')).toBeVisible();
+  await expect(page.getByText('New ranked personal best!')).toBeVisible();
+  expect(recordedScore).toBeGreaterThan(0);
+  expect(submissions).toBe(2);
+  await page.clock.resume();
+  await page.reload();
+  await page.getByRole('button', { name: 'Account' }).click();
+  await expect(page.getByText('soup_taster')).toBeVisible();
+  expect(guests).toBe(1);
+  await expect(page.getByRole('button', { name: 'Enable ads' })).toHaveCount(0);
+});

@@ -15,12 +15,12 @@ export interface ShareInfo {
   percentile: number | null; // only from real ranked data; null hides the line
 }
 
-const site = () => `${location.host}${location.pathname === '/' ? '' : location.pathname}`;
+const site = () => 'wordsoup.io';
 
 /** Text result. Never contains the Golden Word itself. */
 export function shareText(i: ShareInfo): string {
   const s = i.summary;
-  const lines = [`WORD SOUP ${formatBowlNumber(i.bowl)}${i.practice ? ' (PRACTICE)' : ''}`, ''];
+  const lines = [`WORD SOUP ${formatBowlNumber(i.bowl)}${i.practice ? ' (UNRANKED)' : ''}`, ''];
   if (i.percentile !== null) lines.push(`🏆 TOP ${Math.max(1, Math.round(100 - i.percentile))}%`);
   lines.push(`⭐ ${s.score.toLocaleString('en-US')} POINTS`);
   lines.push(`🔤 ${s.words.length} WORD${s.words.length === 1 ? '' : 'S'}`);

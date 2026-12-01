@@ -1,5 +1,6 @@
 import { BOWL_CX, BOWL_CY, BUFFER_SIZE, RARITY } from './rules';
 import { SelectionInput, type Pt } from './input';
+import { RankedInput } from './ranked';
 import type { GameSession, SessionEvent } from './session';
 import { SoupRenderer } from '../render/renderer';
 import { PAL } from '../render/palette';
@@ -14,6 +15,7 @@ import type { Settings } from '../store/settings';
 export class SoupEngine {
   readonly renderer = new SoupRenderer();
   readonly input: SelectionInput;
+  readonly ranked: RankedInput | null;
   onFrame: ((session: GameSession, dt: number) => void) | null = null;
   private ctx: CanvasRenderingContext2D;
   private raf = 0;
@@ -25,9 +27,11 @@ export class SoupEngine {
     private canvas: HTMLCanvasElement,
     public session: GameSession,
     private settings: () => Settings,
+    ranked = false,
   ) {
     this.ctx = canvas.getContext('2d')!;
-    this.input = new SelectionInput(session);
+    this.ranked = ranked ? new RankedInput(session) : null;
+    this.input = this.ranked?.input ?? new SelectionInput(session);
     this.offSession = bindSessionEffects(session, this.renderer, () => this.settings().reducedMotion);
     // Dev-only handle for automated playtests (stripped from production builds).
     if (import.meta.env.DEV) (window as unknown as { __soup: SoupEngine }).__soup = this;
@@ -59,8 +63,12 @@ export class SoupEngine {
     this.raf = requestAnimationFrame(this.frame);
     const dt = this.last ? Math.min(0.1, (now - this.last) / 1000) : 0;
     this.last = now;
-    this.input.tick(now); // resting on the previous letter for a moment commits the undo
-    this.session.update(dt);
+    if (this.ranked && this.session.status === 'playing') {
+      this.ranked.advance(dt);
+    } else {
+      this.input.tick(now); // resting on the previous letter for a moment commits the undo
+      this.session.update(dt);
+    }
     const s = this.settings();
     this.renderer.render(
       this.session,
@@ -97,7 +105,9 @@ export class SoupEngine {
   private onDown = (e: PointerEvent) => {
     if (this.pointerId !== null) return;
     if (e.pointerType === 'mouse' && e.button !== 0) return;
-    if (!this.input.press(this.toWorld(e.clientX, e.clientY), e.pointerType !== 'mouse', performance.now())) return;
+    const p = this.toWorld(e.clientX, e.clientY);
+    const touch = e.pointerType !== 'mouse';
+    if (!(this.ranked ? this.ranked.press(p, touch) : this.input.press(p, touch, performance.now()))) return;
     e.preventDefault();
     this.canvas.setPointerCapture(e.pointerId);
     this.pointerId = e.pointerId;
@@ -106,7 +116,9 @@ export class SoupEngine {
   private onMove = (e: PointerEvent) => {
     if (e.pointerId !== this.pointerId) return;
     const events = typeof e.getCoalescedEvents === 'function' ? e.getCoalescedEvents() : [];
-    this.input.move((events.length ? events : [e]).map((ev) => this.toWorld(ev.clientX, ev.clientY)), performance.now());
+    const points = (events.length ? events : [e]).map((ev) => this.toWorld(ev.clientX, ev.clientY));
+    if (this.ranked) this.ranked.move(points);
+    else this.input.move(points, performance.now());
   };
 
   private releaseCapture(e: PointerEvent): boolean {
@@ -117,17 +129,17 @@ export class SoupEngine {
   }
 
   private onUp = (e: PointerEvent) => {
-    if (this.releaseCapture(e)) this.input.release(); // a release on the previous letter undoes it first
+    if (this.releaseCapture(e)) (this.ranked ?? this.input).release();
   };
 
   private onCancel = (e: PointerEvent) => {
-    if (this.releaseCapture(e)) this.input.cancel();
+    if (this.releaseCapture(e)) (this.ranked ?? this.input).cancel();
   };
 
   private onLost = (e: PointerEvent) => {
     if (e.pointerId === this.pointerId) {
       this.pointerId = null;
-      this.input.cancel();
+      (this.ranked ?? this.input).cancel();
     }
   };
 }

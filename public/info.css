@@ -1,0 +1,38 @@
+:root {
+  color-scheme: dark;
+  font: 1rem/1.65 system-ui, sans-serif;
+  color: #fff1cd;
+  background: #181510;
+}
+body {
+  margin: 0 auto;
+  padding: 0 clamp(1rem, 4vw, 2.5rem);
+  max-width: 44rem;
+}
+a { color: #ffd573; text-underline-offset: 0.2em; }
+a:focus-visible { outline: 2px solid #ffd573; outline-offset: 4px; }
+.masthead {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: baseline;
+  padding: 1.5rem 0;
+  gap: 0.5rem 1rem;
+}
+.brand { font-size: 1.5rem; font-weight: 900; text-decoration: none; }
+main {
+  padding: clamp(1.25rem, 5vw, 3rem);
+  border: 3px solid #8e4b2a;
+  background: #281c15;
+  box-shadow: 5px 5px #0e0c09;
+}
+h1, h2 { line-height: 1.2; color: #ffd573; }
+h1 { margin: 0 0 1.5rem; font-size: clamp(2rem, 8vw, 3.25rem); }
+h2 { margin: 1.75rem 0 0.75rem; font-size: 1.2rem; }
+p { margin: 0 0 1rem; }
+main :last-child { margin-bottom: 0; }
+table { border-collapse: collapse; width: min(100%, 24rem); text-align: left; }
+th, td { padding: 0.35rem 0.75rem; border-bottom: 1px solid #795037; }
+footer { color: #d9c39e; padding: 1.5rem 0; }
+footer nav { display: flex; flex-wrap: wrap; gap: 0.4rem 0.85rem; margin-bottom: 0.75rem; }
+[aria-current="page"] { color: #fff1cd; font-weight: 700; }

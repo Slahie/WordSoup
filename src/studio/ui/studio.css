@@ -22,6 +22,12 @@
   z-index: 2;
   flex-wrap: wrap;
 }
+.studio-brand span {
+  display: block;
+  color: var(--muted);
+  font-size: 0.875rem;
+}
+
 .studio-logo {
   font-family: var(--pixel);
   font-size: 14px;

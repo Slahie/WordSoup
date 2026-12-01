@@ -2,6 +2,7 @@
 // The studio must only exist in the dev server and the private studio build.
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 const dir = new URL('../dist/', import.meta.url);
 const markers = ['__studio', 'Soup Studio', 'SOUP STUDIO', 'studio-gate', 'mediabunny', 'AUTOMATED GAMEPLAY', 'soup_studio'];
@@ -13,7 +14,7 @@ const walk = (d) => {
     else if (/\.(js|css|html)$/.test(e.name)) files.push(p);
   }
 };
-walk(dir.pathname.replace(/^\/([A-Za-z]:)/, '$1'));
+walk(fileURLToPath(dir));
 const hits = [];
 for (const f of files) {
   const text = readFileSync(f, 'utf8');

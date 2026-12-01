@@ -59,7 +59,10 @@ export default function Studio({ dict, onClose }: { dict: Dictionary | null; onC
   return (
     <div className="studio" role="dialog" aria-modal="true" aria-label="Soup Studio">
       <header className="studio-head">
-        <h1 className="studio-logo">SOUP STUDIO</h1>
+        <div className="studio-brand">
+          <h1 className="studio-logo">SOUP STUDIO</h1>
+          <span>Slahie Studios</span>
+        </div>
         <nav className="tabs studio-tabs" role="tablist">
           {tabs.map((t) => (
             <button key={t.id} className="btn" role="tab" aria-selected={tab === t.id} onClick={() => setTab(t.id)}>

@@ -2,23 +2,28 @@
 
 **The Daily Bowl** — 90 Seconds. How many words can you get?
 
+A browser game by **Slahie Studios**.
+
 A retro 8-bit browser word game. Press a pasta letter and drag across others to spell a word;
 the moment you start, the whole soup drops to 10% speed until you let go. Everyone gets the same
 bowl each day (reset at midnight Eastern), and the soup heats from SIMMER to BOIL to a ROLLING
 BOIL as the clock runs down.
 
-This build is the **core playable prototype** described in the spec's acceptance criteria
-(§24). Accounts, online leaderboards, cosmetics, achievements and the secondary modes are
-intentionally not built yet. Their buttons are on the title screen, marked SOON.
+Play locally without an account, or use the optional online backend for ranked Daily Bowls,
+guest profiles and account linking. See [DEPLOYMENT.md](DEPLOYMENT.md) for the local backend,
+private staging and owner-approved release. [PROGRESS.md](PROGRESS.md) records verification
+and the remaining launch work.
 
 ## Run it
 
 ```bash
-npm install
+npm ci
 npm run dev        # http://localhost:5173 (also reachable from a phone on the same Wi-Fi)
 npm run build      # type-check + public production build into dist/ (fails if any Soup Studio code leaks in)
 npm run simcheck   # headless physics & rules verification (see below)
 npm run studiocheck # headless Soup Studio bot / replay / highlight / integrity checks
+npm run rankedcheck # replay, API, SQL migration, ranking and access-control checks
+npm run e2e         # browser tests after installing Chromium with Playwright
 npm run studio     # private Soup Studio build, served on http://localhost:4174 only
 ```
 
@@ -35,8 +40,8 @@ npm run studio     # private Soup Studio build, served on http://localhost:4174 
   (glowing rim, embers, bubbles, tint, a jolt on each level-up). Purely visual: the letters
   move the same for everyone.
 - **Golden Word:** one hidden 6–9 letter word per bowl, +1000, revealed after the game.
-- The first Daily Bowl of the day is the official attempt (it counts from the moment it
-  starts); replays are practice and never overwrite it.
+- The first online Daily Bowl of the day reserves the ranked attempt. Finished runs are
+  verified from their drag paths. Replays and local runs stay unranked.
 
 ## Architecture
 
@@ -180,14 +185,14 @@ farm runs at full speed (about 4× real time on a typical machine). The videos a
 `npm run studioquality` prints the highlight-quality distribution per personality, for tuning the
 minimum-quality threshold.
 
-## Not built yet (by design)
+## Competitive play
 
-- **Online leaderboards / global rank / percentile / score histogram / Golden Word finder
-  count.** The results screen says "COMING SOON" rather than showing invented numbers.
-  Ranked play will need server-side verification: `session.log` already records every
-  begin/submit/cancel with its physics step index, plus the consumed letter IDs, for replay.
-- Accounts, XP and ranks, cosmetics, achievements, Endless, Cozy, Archive, Challenge a Friend.
-  The seeded engine makes Endless/Archive/Friends mostly a matter of choosing the seed.
+The server issues a shared ranked seed and a one-use daily attempt. A fixed-clock replay
+checks the player's pointer path against the moving tiles and uses the game rules to derive the score.
+The database exposes daily, weekly best, all-time best and skill leaderboards through the API.
+Skill compares results with players in the same bowls and uses recent eligible results.
+Create an account by linking an email address or Google identity to a guest profile.
+Offline records stay available locally.
 
 ## Open design questions
 
