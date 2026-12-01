@@ -51,7 +51,7 @@ npx wrangler login
 npx wrangler pages project create wordsoup-staging --production-branch withheld
 ```
 
-2. On `wordsoup-staging`, open **Settings → General → Access policy** and enable preview protection. In **Zero Trust → Access → Applications**, limit the policy to approved tester emails. The staging workflow uploads only the `staging` branch, which is a preview because its production branch is `withheld`. Use `https://staging.wordsoup-staging.pages.dev/` after the first upload. Confirm an anonymous browser sees the Access gate. [Cloudflare preview deployments](https://developers.cloudflare.com/pages/configuration/preview-deployments/)
+2. On `wordsoup-staging`, open **Settings → General → Preview access** and select **Restrict previews**. **Manage** opens the generated Cloudflare Access application in Zero Trust. Confirm it covers `*.wordsoup-staging.pages.dev` and limits access to approved testers or Cloudflare account members. The staging workflow uploads only the `staging` branch, which is a preview because its production branch is `withheld`. Use `https://staging.wordsoup-staging.pages.dev/` after the first upload. Confirm an anonymous browser sees the Access gate. [Cloudflare preview deployments](https://developers.cloudflare.com/pages/configuration/preview-deployments/)
 3. In **Pages → Project → Settings**, set the Functions compatibility date to `2026-11-29`, matching local Wrangler. In **Variables and Secrets**, enter these runtime bindings. For staging select **Preview**. For the public project select **Production**.
 
 | Runtime binding | Storage |
@@ -64,8 +64,8 @@ npx wrangler pages project create wordsoup-staging --production-branch withheld
 
 You can keep `Slahie/WordSoup` private and use GitHub Actions for CI. Private repositories on GitHub Free lack deployment environments and environment secrets. Use the local deployment path below and enter hosting credentials on your machine. To change visibility yourself, open the repository and choose **Settings → General → Danger Zone → Change repository visibility → Make private**. Existing public forks retain their visibility. [GitHub deployment environments](https://docs.github.com/en/actions/how-tos/deploy/configure-and-manage-deployments/manage-environments), [GitHub repository visibility](https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/managing-repository-settings/setting-repository-visibility)
 
-1. In Cloudflare **My Profile → API Tokens**, create an account-restricted token with **Account → Cloudflare Pages → Edit**, and copy the account ID. Place `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` in the ignored local file `.env.deploy-staging.local`. Add `SUPABASE_DB_PASSWORD` there if you want the CLI to read it from a file instead of prompting. Authenticate Supabase locally with `npx supabase login`, or use `SUPABASE_ACCESS_TOKEN` in the same ignored deployment file. Keep tokens and passwords out of GitHub and out of chat. [Cloudflare token setup](https://developers.cloudflare.com/pages/how-to/use-direct-upload-with-continuous-integration/), [Supabase CLI login](https://supabase.com/docs/reference/cli/introduction#supabase-login)
-2. Create the ignored `.env.staging.local` with `VITE_SUPABASE_PUBLIC_KEY` and `VITE_TURNSTILE_SITE_KEY`. Use the staging project's publishable key. The script derives `VITE_SUPABASE_URL` from the staging project ref you pass it.
+1. Use the ignored local file `.env.deploy-staging.local` for your staging values. Enter the Supabase project ID in `SUPABASE_PROJECT_REF`, the publishable key in `VITE_SUPABASE_PUBLIC_KEY`, and the database password in `SUPABASE_DB_PASSWORD`. The script derives the Supabase URL from the project ref. Optional public settings such as `VITE_TURNSTILE_SITE_KEY` can use the same file.
+2. In Cloudflare **API Tokens**, create an account-restricted token with **Account → Cloudflare Pages → Edit**. Enter `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` in the same file. Add a Supabase staging-scoped `SUPABASE_ACCESS_TOKEN` with read access to **Project settings**, **API keys**, **API key secrets**, and **Connection pooling**, and read/write access to **Edge Functions** and **Edge function secrets**. Connection pooling lets the CLI use the Free project's IPv4-compatible session pooler. Alternatively, authenticate Supabase locally with `npx supabase login`. Keep tokens and passwords out of GitHub and out of chat. [Cloudflare token setup](https://developers.cloudflare.com/pages/configuration/api/), [Supabase token scope](https://supabase.com/docs/guides/platform/personal-access-tokens), [Supabase database connections](https://supabase.com/docs/guides/database/connecting-to-postgres)
 3. Confirm a signed-out browser visiting `https://staging.wordsoup-staging.pages.dev/` is redirected to your Cloudflare Access sign-in. If the branch alias does not exist yet, use the temporary PowerShell commands below to create it. They upload one text page from an isolated directory with no application files or Pages Functions. Enable the Access policy first, then repeat the signed-out check.
 
 ```powershell
@@ -79,11 +79,11 @@ try {
 }
 ```
 
-4. From the repository root, run the commands below with the staging project ref from Supabase **Project Settings → General**. Substitute your Pages project name throughout this section if you chose a different name.
+4. From the repository root, run the commands below. With the project ref in the local file, the commands default to the `wordsoup-staging` Pages project. You can also pass the staging project ref and Pages project name as arguments if needed.
 
 ```sh
-npm run deploy:local -- staging YOUR_STAGING_PROJECT_REF wordsoup-staging --check
-npm run deploy:local -- staging YOUR_STAGING_PROJECT_REF wordsoup-staging
+npm run deploy:local -- staging --check
+npm run deploy:local -- staging
 ```
 
 The first command validates the local configuration. The second checks that the Pages production branch is `withheld` and the staging alias challenges an unauthenticated request. Enter `DEPLOY PRIVATE STAGING` at the prompt. The script tests and builds the site, applies migrations, deploys the verifier, and uploads the private preview. Check both the branch alias and the new deployment URL while signed out, then test identity, ranked play and moderation while signed in.

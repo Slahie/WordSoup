@@ -1,33 +1,45 @@
 import { spawnSync } from 'node:child_process';
+import { existsSync, readFileSync } from 'node:fs';
 import { createInterface } from 'node:readline/promises';
+import { parseEnv } from 'node:util';
 import { loadEnv } from 'vite';
 
-const [target, ref, projectArg, ...options] = process.argv.slice(2);
+const args = process.argv.slice(2);
+const checkOnly = args.at(-1) === '--check';
+if (checkOnly) args.pop();
+const [target, refArg, projectArg, ...options] = args;
 const stage = target === 'staging';
-const checkOnly = options.length === 1 && options[0] === '--check';
 const project = projectArg || (stage ? 'wordsoup-staging' : 'wordsoup');
 
 function fail(message) { throw new Error(message); }
 
 async function deploy() {
-  if ((!stage && target !== 'production') || !/^[a-z0-9]{20}$/.test(ref ?? '') ||
-      !/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(project) || (options.length && !checkOnly)) {
-    fail('Usage: npm run deploy:local -- <staging|production> <Supabase project ref> <Pages project> [--check]');
+  if ((!stage && target !== 'production') ||
+      !/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(project) || options.length) {
+    fail('Usage: npm run deploy:local -- <staging|production> [Supabase project ref] [Pages project] [--check]');
   }
-  const credentials = loadEnv(`deploy-${target}`, process.cwd(), ['CLOUDFLARE_', 'SUPABASE_']);
+  const setupPath = `.env.deploy-${target}.local`;
+  // Read deployment secrets literally so characters such as $ are preserved in passwords.
+  const setup = existsSync(setupPath) ? parseEnv(readFileSync(setupPath, 'utf8')) : {};
+  const local = Object.fromEntries(Object.entries(setup).filter(([name]) =>
+    /^(CLOUDFLARE|SUPABASE)_/.test(name) || ['VITE_SUPABASE_PUBLIC_KEY', 'VITE_TURNSTILE_SITE_KEY'].includes(name),
+  ));
+  const ref = refArg || process.env.SUPABASE_PROJECT_REF || local.SUPABASE_PROJECT_REF;
+  if (!/^[a-z0-9]{20}$/.test(ref ?? '')) fail(`Enter the Supabase project ref in ${setupPath}.`);
+
   const client = loadEnv(target, process.cwd(), 'VITE_');
   const url = `https://${ref}.supabase.co`;
   if (client.VITE_SUPABASE_URL && client.VITE_SUPABASE_URL.replace(/\/$/, '') !== url) {
     fail('The client Supabase URL points to a different project. Check the selected target environment.');
   }
-  if (!client.VITE_SUPABASE_PUBLIC_KEY) fail(`Set VITE_SUPABASE_PUBLIC_KEY in .env.${target}.local.`);
-  if (!/^sb_publishable_[\w-]+$/.test(client.VITE_SUPABASE_PUBLIC_KEY) &&
-      !isLegacyAnonKey(client.VITE_SUPABASE_PUBLIC_KEY, ref)) {
+  const key = process.env.VITE_SUPABASE_PUBLIC_KEY || local.VITE_SUPABASE_PUBLIC_KEY || client.VITE_SUPABASE_PUBLIC_KEY;
+  if (!key) fail(`Set VITE_SUPABASE_PUBLIC_KEY in ${setupPath}.`);
+  if (!/^sb_publishable_[\w-]+$/.test(key) && !isLegacyAnonKey(key, ref)) {
     fail('VITE_SUPABASE_PUBLIC_KEY must be a Supabase publishable key or the selected project’s legacy anon key.');
   }
 
   const env = {
-    ...process.env, ...credentials, ...client, VITE_SUPABASE_URL: url,
+    ...client, ...local, ...process.env, VITE_SUPABASE_URL: url, VITE_SUPABASE_PUBLIC_KEY: key,
     WORDSOUP_STAGING: String(stage), WRANGLER_SEND_METRICS: 'false',
   };
   if (stage || env.WORDSOUP_MONETIZATION_APPROVED !== 'true') env.VITE_ADS_PROVIDER = '';
@@ -77,9 +89,10 @@ async function deploy() {
   npm(['test'], buildEnv);
   npm(['run', 'build:verifier'], buildEnv);
   const databaseEnv = removeCredentials(/^CLOUDFLARE_/i);
-  npm(['exec', '--yes', '--', 'supabase', 'link', '--project-ref', ref], databaseEnv);
-  npm(['exec', '--yes', '--', 'supabase', 'db', 'push', '--linked'], databaseEnv);
-  npm(['exec', '--yes', '--', 'supabase', 'functions', 'deploy', 'wordsoup', '--project-ref', ref, '--use-api'], databaseEnv);
+  npm(['exec', '--yes', '--', 'supabase', 'link', ref], databaseEnv);
+  npm(['exec', '--yes', '--', 'supabase', 'db', 'push', `--remote=${ref}`, '--yes'], databaseEnv);
+  npm(['exec', '--yes', '--', 'supabase', 'functions', 'deploy', 'wordsoup',
+    `--remote=${ref}`, '--use-api', '--no-verify-jwt', '--yes'], databaseEnv);
   const pagesEnv = removeCredentials(/^SUPABASE_/i);
   npm(['exec', '--no', '--', 'wrangler', 'pages', 'deploy', 'dist', '--project-name', project, '--branch', branch], pagesEnv);
 }
