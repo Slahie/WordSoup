@@ -29,7 +29,7 @@ For a full local backend, install the Supabase CLI and run Docker Desktop or ano
 
 ## 2. Supabase and identity
 
-1. In Supabase, create `wordsoup-staging` and `wordsoup-production` projects on the Free plan. Prefer the region closest to your expected player base. Record each project reference, project URL, publishable key, and database password. Use different passwords and secrets for each environment.
+1. In Supabase, create `wordsoup-staging` on the Free plan. Create `wordsoup-production` when preparing for public release and a Free project slot is available. Prefer the region closest to your expected player base. Record each project reference, project URL, publishable key, and database password. Use different passwords and secrets for each environment. Supabase allows two active Free projects across organizations you own or administer. [Supabase billing plans](https://supabase.com/docs/guides/platform/billing-on-supabase)
 2. Open **Authentication → Providers / Sign In**. Enable Email and anonymous sign-ins. Enable manual identity linking. In **Authentication → URL Configuration**, set the production site URL and allowed redirect to `https://wordsoup.io/`. In staging use `https://staging.wordsoup-staging.pages.dev/` or the exact protected preview URL you choose. Avoid wildcard production redirects. [Supabase Auth configuration](https://supabase.com/docs/guides/auth/general-configuration)
 3. In Cloudflare **Turnstile → Add widget**, create separate widgets for the staging and production hostnames. Select Managed mode. In Supabase **Authentication → Attack Protection**, enable CAPTCHA with that environment's Turnstile secret. Put the widget's public site key in `VITE_TURNSTILE_SITE_KEY`. Test anonymous and email sign-in after the challenge. [Supabase anonymous sign-ins](https://supabase.com/docs/guides/auth/auth-anonymous)
 4. In Google Cloud **Google Auth Platform**, set the app branding to **Word Soup by Slahie Studios**, confirm the owner-controlled support email, configure **Audience**, and add staging testers. Under **Clients → Create client → Web application**, use the approved Word Soup origin. Add the corresponding callback `https://<project-ref>.supabase.co/auth/v1/callback` as an authorized redirect URI. Create distinct OAuth clients for production and staging if convenient. Copy the client ID and secret to **Supabase → Authentication → Providers → Google**. Keep nonce checks enabled. Review Google's publishing and branding prompts before enabling public Google login. [Supabase Google setup](https://supabase.com/docs/guides/auth/social-sign-in/auth-google)
@@ -44,12 +44,11 @@ insert into word_soup.admins(player_id) values ('OWNER-AUTH-USER-UUID');
 
 ## 3. Cloudflare Pages, GitHub, and private staging
 
-1. Open Cloudflare **Workers & Pages** and use Direct Upload projects. The CLI creates both projects without uploading a build.
+1. Open Cloudflare **Workers & Pages** and use a Direct Upload project for staging. The CLI creates the project without uploading a build.
 
 ```sh
 npx wrangler login
 npx wrangler pages project create wordsoup-staging --production-branch withheld
-npx wrangler pages project create wordsoup --production-branch main
 ```
 
 2. On `wordsoup-staging`, open **Settings → General → Access policy** and enable preview protection. In **Zero Trust → Access → Applications**, limit the policy to approved tester emails. The staging workflow uploads only the `staging` branch, which is a preview because its production branch is `withheld`. Use `https://staging.wordsoup-staging.pages.dev/` after the first upload. Confirm an anonymous browser sees the Access gate. [Cloudflare preview deployments](https://developers.cloudflare.com/pages/configuration/preview-deployments/)
@@ -61,7 +60,37 @@ npx wrangler pages project create wordsoup --production-branch main
 | `WORDSOUP_PUBLIC_KEY` | Plain variable, this environment's publishable key |
 | `WORDSOUP_PROXY_SECRET` | Encrypted secret, same value as in this environment's verifier |
 
-4. In Cloudflare **My Profile → API Tokens**, create a custom token with **Account → Cloudflare Pages → Edit** restricted to your account. Copy the account ID from the dashboard. In GitHub repository **Settings → Environments**, create `staging` and `production`. Restrict production deployment to `main` and add a required owner reviewer where your GitHub plan supports it. Add values per environment.
+### Private GitHub repository on GitHub Free
+
+You can keep `Slahie/WordSoup` private and use GitHub Actions for CI. Private repositories on GitHub Free lack deployment environments and environment secrets. Use the local deployment path below and enter hosting credentials on your machine. To change visibility yourself, open the repository and choose **Settings → General → Danger Zone → Change repository visibility → Make private**. Existing public forks retain their visibility. [GitHub deployment environments](https://docs.github.com/en/actions/how-tos/deploy/configure-and-manage-deployments/manage-environments), [GitHub repository visibility](https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/managing-repository-settings/setting-repository-visibility)
+
+1. In Cloudflare **My Profile → API Tokens**, create an account-restricted token with **Account → Cloudflare Pages → Edit**, and copy the account ID. Place `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` in the ignored local file `.env.deploy-staging.local`. Add `SUPABASE_DB_PASSWORD` there if you want the CLI to read it from a file instead of prompting. Authenticate Supabase locally with `npx supabase login`, or use `SUPABASE_ACCESS_TOKEN` in the same ignored deployment file. Keep tokens and passwords out of GitHub and out of chat. [Cloudflare token setup](https://developers.cloudflare.com/pages/how-to/use-direct-upload-with-continuous-integration/), [Supabase CLI login](https://supabase.com/docs/reference/cli/introduction#supabase-login)
+2. Create the ignored `.env.staging.local` with `VITE_SUPABASE_PUBLIC_KEY` and `VITE_TURNSTILE_SITE_KEY`. Use the staging project's publishable key. The script derives `VITE_SUPABASE_URL` from the staging project ref you pass it.
+3. Confirm a signed-out browser visiting `https://staging.wordsoup-staging.pages.dev/` is redirected to your Cloudflare Access sign-in. If the branch alias does not exist yet, use the temporary PowerShell commands below to create it. They upload one text page from an isolated directory with no application files or Pages Functions. Enable the Access policy first, then repeat the signed-out check.
+
+```powershell
+New-Item -ItemType Directory -Force .qa/access-check | Out-Null
+Set-Content -LiteralPath .qa/access-check/index.html -Encoding utf8 'Word Soup staging access check'
+Push-Location .qa/access-check
+try {
+  node ../../node_modules/wrangler/bin/wrangler.js pages deploy . --project-name wordsoup-staging --branch staging
+} finally {
+  Pop-Location
+}
+```
+
+4. From the repository root, run the commands below with the staging project ref from Supabase **Project Settings → General**. Substitute your Pages project name throughout this section if you chose a different name.
+
+```sh
+npm run deploy:local -- staging YOUR_STAGING_PROJECT_REF wordsoup-staging --check
+npm run deploy:local -- staging YOUR_STAGING_PROJECT_REF wordsoup-staging
+```
+
+The first command validates the local configuration. The second checks that the Pages production branch is `withheld` and the staging alias challenges an unauthenticated request. Enter `DEPLOY PRIVATE STAGING` at the prompt. The script tests and builds the site, applies migrations, deploys the verifier, and uploads the private preview. Check both the branch alias and the new deployment URL while signed out, then test identity, ranked play and moderation while signed in.
+
+### GitHub-hosted deployment on a plan that supports environments
+
+1. Create an account-restricted Pages API token and record the Cloudflare account ID. In GitHub **Settings → Environments**, create `staging` and `production`. Restrict production deployment to `main` and add a required owner reviewer where the plan and visibility support it. Add values per environment.
 
 | GitHub environment variables | GitHub environment secrets |
 | --- | --- |
@@ -71,7 +100,7 @@ npx wrangler pages project create wordsoup --production-branch main
 | `SUPABASE_CLI_VERSION` – optional tested CLI pin | |
 | `VITE_SUPABASE_URL`, `VITE_SUPABASE_PUBLIC_KEY`, `VITE_TURNSTILE_SITE_KEY` | |
 
-5. Protect `main` and require the **Verify Word Soup** CI job. In **Actions → Deploy Word Soup → Run workflow**, choose `staging` and enter `DEPLOY PRIVATE STAGING`. The workflow runs tests and builds, applies migrations, deploys the verifier, and uploads the site with Wrangler. Review provider statuses and test login, gameplay, moderation and fallback before approving any public deployment. [Cloudflare CI upload and token setup](https://developers.cloudflare.com/pages/how-to/use-direct-upload-with-continuous-integration/)
+2. Protect `main` and require the **Verify Word Soup** CI job where available. In **Actions → Deploy Word Soup → Run workflow**, choose `staging` and enter `DEPLOY PRIVATE STAGING` after verifying the Access policy. The workflow runs tests and builds, applies migrations, deploys the verifier, and uploads the site with Wrangler. Review provider statuses and test login, gameplay, moderation and fallback before approving any public deployment. [Cloudflare CI upload and token setup](https://developers.cloudflare.com/pages/how-to/use-direct-upload-with-continuous-integration/)
 
 ## 4. Namecheap DNS and canonical HTTPS
 
@@ -79,7 +108,7 @@ Complete after the owner authorizes the public launch. Keep Namecheap as the reg
 
 1. Add `wordsoup.io` to the Cloudflare account on the Free plan. Save existing Namecheap DNS records first. Compare Cloudflare's imported records with the original list and restore all needed MX, SPF, DKIM, DMARC, verification and service records.
 2. In Namecheap **Domain List → wordsoup.io → Manage → Nameservers**, select **Custom DNS**. Paste the two Cloudflare-assigned nameservers and save. If DNSSEC is already active, remove old DS records before changing nameservers, then enable Cloudflare DNSSEC and install the new DS once delegation is active. Confirm resolution and mail delivery before continuing. [Namecheap nameserver instructions](https://www.namecheap.com/support/knowledgebase/article.aspx/767/10/how-to-change-dns-for-a-domain/)
-3. Run **Deploy Word Soup** from `main`, choose `production`, enter `LAUNCH WORDSOUP.IO`, and approve the protected environment. Confirm the Pages deployment and record its ID. In **Workers & Pages → wordsoup → Custom domains**, add `wordsoup.io` and let Pages create the DNS record. Wait for status **Active** and a valid HTTPS certificate. [Cloudflare Pages custom domains](https://developers.cloudflare.com/pages/configuration/custom-domains/)
+3. Create the production Pages project with `npx wrangler pages project create wordsoup --production-branch main` and configure its production bindings. On GitHub Free with a private repo, put production secrets in `.env.deploy-production.local` and production public client variables in `.env.production.local`. From a clean `main` checkout, run `npm run deploy:local -- production YOUR_PRODUCTION_PROJECT_REF wordsoup` and enter `LAUNCH WORDSOUP.IO` after approval. If using GitHub environments, run **Deploy Word Soup** from `main`, choose `production`, enter the same confirmation, and approve the protected environment where supported. Confirm the Pages deployment and record its ID. In **Workers & Pages → wordsoup → Custom domains**, add `wordsoup.io` and let Pages create the DNS record. Wait for status **Active** and a valid HTTPS certificate. [Cloudflare Pages custom domains](https://developers.cloudflare.com/pages/configuration/custom-domains/)
 4. In Cloudflare **DNS → Records**, add a **proxied** `www` CNAME pointing to `wordsoup.io`. In **Rules → Redirect Rules → Create Single Redirect**, match hostname `www.wordsoup.io`, select Dynamic target `concat("https://wordsoup.io", http.request.uri.path)`, enable **Preserve query string**, and select **301**. Add a Bulk Redirect from the production `wordsoup.pages.dev` hostname to the canonical hostname, with subpath and query preservation.
 5. In **SSL/TLS**, use **Full (strict)** and enable **Always Use HTTPS**. In **Security**, keep Cloudflare's default DDoS protection enabled. Use the Free plan's rate-limit rule for suspicious bursts to `/api/start` and `/api/finish` if traffic measurements show it is needed. In **Rules → Compression Rules**, confirm Brotli/Gzip delivery on the game origin. The repository supplies immutable asset and dictionary caching. Never add a blanket cache rule for `/api/*`.
 6. Verify `https://wordsoup.io/`, HTTP upgrade, `www` and `pages.dev` redirect behavior with paths and queries, `/robots.txt`, `/sitemap.xml`, `/social.png`, API security headers and asset compression. Reserve `support@wordsoup.io` and verify receipt and reply delivery before relying on it publicly. Cloudflare Email Routing can handle inbound forwarding. A sender or mailbox is still required for replies.
@@ -111,4 +140,4 @@ The modeled 100,000-player floor assumes no MAU overage. At 300,000 MAU, Supabas
 1. Review the legal pages with Slahie Studios. Replace any unverified contact information and add disclosures appropriate for the chosen provider and audience before ads go live.
 2. In Google AdSense **Sites**, add and verify `wordsoup.io`. Keep Auto ads off so the game controls every placement. Apply separately for H5 Games Ads if you plan to use post-game interstitials. In **Privacy & messaging**, configure and publish a Google-certified TCF consent message for this site. Obtain the provider's bootstrap URL and correct publisher and placement IDs.
 3. Test Google render and consent behavior in a protected build with `VITE_ADS_TEST=true`. Use test IDs or provider test mode, and ensure browser requests stop if consent is declined. Set `VITE_ADS_PROVIDER=google`, `VITE_ADS_PUBLISHER`, `VITE_ADS_CMP_URL`, `VITE_ADS_DESKTOP_SLOT`, and `VITE_ADS_MOBILE_SLOT`. The build emits the matching `ads.txt` entry. Verify the CSP and inspect AdSense and consent diagnostics.
-4. After explicit monetization approval, set the same variables in the GitHub **production** environment and set `WORDSOUP_MONETIZATION_APPROVED=true`. Only set `VITE_ADS_INTERSTITIAL=true` after H5 approval and verification of its lifecycle on mobile and desktop. The adapter uses eligible ranked results and waits for the provider callback before starting the next screen. Studio and Playwright runs skip ad bundles at runtime. Verify the approved build before any announcement. [AdSense H5 application](https://support.google.com/adsense/answer/1705831), [Google H5 ad placement](https://support.google.com/adsense/answer/9955214), [Google-certified consent](https://support.google.com/adsense/answer/13554116)
+4. After explicit monetization approval, set the same variables in the GitHub **production** environment or the local `.env.production.local`. Set `WORDSOUP_MONETIZATION_APPROVED=true` in the GitHub environment variables or in the terminal session that runs the local production deploy. Only set `VITE_ADS_INTERSTITIAL=true` after H5 approval and verification of its lifecycle on mobile and desktop. The adapter uses eligible ranked results and waits for the provider callback before starting the next screen. Studio and Playwright runs skip ad bundles at runtime. Verify the approved build before any announcement. [AdSense H5 application](https://support.google.com/adsense/answer/1705831), [Google H5 ad placement](https://support.google.com/adsense/answer/9955214), [Google-certified consent](https://support.google.com/adsense/answer/13554116)

@@ -45,6 +45,8 @@ Publisher: Slahie Studios. Canonical game domain: `https://wordsoup.io`. Public 
 ## Resume points
 
 - Set up the Free projects and private Access policy per `DEPLOYMENT.md`. Deploy privately and verify permissions, identity linking and recovery, concurrency, and the full replay latency distribution in the hosted runtime. Apply the maintenance schedule, validate its first successful run, provision the owner admin, and confirm staging anonymity is blocked.
+- Slahie Studios has Free Cloudflare and Supabase accounts and is considering making the GitHub repository private. The private-repo path uses local Wrangler and Supabase deployment while GitHub Actions handles CI. Only stage first. Production launch still needs explicit approval.
+- The private-repo deploy command validates the expected Cloudflare branch and Access gate before staging. Local checks accepted a sample public key and rejected an incorrect Supabase ref, a backend secret used as a browser key, and a mock public staging URL without running migration or upload commands.
 - Slahie Studios needs to confirm `support@wordsoup.io`, approve the privacy and terms pages, and explicitly authorize the public launch. Existing bowl numbering starts November 29, 2026.
 - Local records stay on their original device and stay outside competitive history. Connecting an unused Google or email identity retains the guest UUID and verified results. Merging a guest into a different existing account needs a separate product decision.
 - Skill uses up to ten eligible bowls over 90 days, with at least three bowls and twenty verified players per eligible bowl. The nightly job refreshes ratings. Public boards serve the top 500 and may lag a completed result by up to a cache interval.
