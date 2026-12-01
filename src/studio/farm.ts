@@ -255,11 +255,8 @@ export class Farm {
     return {
       cursor: s.cursor,
       scanlines: s.scanlines,
-      disclosure: s.disclosure,
       hook: clip && s.hookOverlay ? captionsForClip(rec, clip)[0]?.hook ?? null : null,
       callouts: clip && s.callouts ? clip.moments.flatMap((m) => (m.kind === 'word' ? m.words : [])) : [],
-      zoom: clip && s.zoom ? clip.zoom : null,
-      zoomAmount: 0.1,
     };
   }
 

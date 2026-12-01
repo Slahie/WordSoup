@@ -1,3 +1,4 @@
+import { bowlNumber, easternDateKey, formatBowlNumber } from '../../game/daily';
 import type { Dictionary } from '../../game/dictionary';
 import { bindSessionEffects, rarityName } from '../../game/engine';
 import { BUFFER_SIZE, comboMultiplier } from '../../game/rules';
@@ -12,42 +13,38 @@ import { VIEW_H, VIEW_W, worldToCss, type GameLayout } from './layout';
 
 // Builds each recording frame from the real game renderers: the kitchen
 // (renderKitchen), the soup (SoupRenderer, driven by the replayed session and
-// its real session effects), the HUD, a cursor, and the end card. Developer UI
-// never touches this canvas, so it can never appear in footage.
+// its real session effects), the HUD, a cursor, and the end card. The footage
+// looks like an ordinary screen recording of a practice game: no zoom, no
+// labels, a standard mouse pointer. Developer UI (including the live view's
+// "automated gameplay" tag) never touches this canvas, so it can never appear
+// in footage.
 
 export interface FrameOptions {
   cursor: boolean;
   scanlines: boolean;
-  disclosure: boolean;
+  /** Opt-in overlays (off by default): burned-in hook text and word call-outs. */
   hook: string | null;
   callouts: WordMoment[];
-  zoom: { f0: number; f1: number; x: number; y: number } | null;
-  zoomAmount: number;
 }
 
 const PIXEL = '"Press Start 2P", monospace';
 const BODY = '"Pixelify Sans", "Courier New", monospace';
 
-// Classic arrow pointer, drawn as pixel art. O = outline, W = fill.
-const ARROW = [
-  'O...........', 'OO..........', 'OWO.........', 'OWWO........', 'OWWWO.......', 'OWWWWO......', 'OWWWWWO.....', 'OWWWWWWO....',
-  'OWWWWWWWO...', 'OWWWWWWWWO..', 'OWWWWWWWWWO.', 'OWWWWWWOOOOO', 'OWWWOWWO....', 'OWWOOWWO....', 'OWO..OWWO...', 'OO...OWWO...',
-  'O.....OWWO..', '......OWWO..', '.......OO...',
-];
+// The standard arrow pointer (tip at 0,0), in screen pixels at 100% scaling. Drawn at 150%, a common
+// Windows display scale, so it reads like the system cursor in a 1080p screen capture.
+const ARROW: [number, number][] = [[0, 0], [0, 16.5], [4.1, 12.6], [6.9, 18.9], [9.6, 17.8], [6.9, 11.8], [12.1, 11.8]];
+const ARROW_SCALE = 1.5;
 
 export class Compositor {
   readonly canvas: HTMLCanvasElement;
   readonly renderer = new SoupRenderer();
   readonly hud: HudState;
   private ctx: CanvasRenderingContext2D;
-  private scene: HTMLCanvasElement;
-  private sctx: CanvasRenderingContext2D;
   private kitchen: HTMLCanvasElement;
   private off: () => void;
   private t = 0;
-  private pressAt = -Infinity;
-  private pressPt = { x: 0, y: 0 };
-  private wasDown = false;
+  /** Bot bowls use random seeds, like practice: the end card is titled the way a practice game's results are. */
+  private bowl = bowlNumber(easternDateKey());
   readonly width: number;
   readonly height: number;
 
@@ -59,8 +56,6 @@ export class Compositor {
     if (this.canvas.width !== this.width) this.canvas.width = this.width;
     if (this.canvas.height !== this.height) this.canvas.height = this.height;
     this.ctx = this.canvas.getContext('2d', { alpha: false })!;
-    this.scene = makeCanvas(this.width, this.height);
-    this.sctx = this.scene.getContext('2d', { alpha: false })!;
     this.kitchen = kitchenFor(L);
     this.hud = new HudState(L);
     const s = replay.session;
@@ -90,19 +85,12 @@ export class Compositor {
     const s = r.session;
     this.hud.tick(s, this.t);
     this.renderer.render(s, { highContrast: false, reducedMotion: false, pointer: r.input.trailPointer, heat: s.comboLevel }, DT);
-    const c = r.cursorAt(f);
-    if (c.down && !this.wasDown) {
-      this.pressAt = this.t;
-      this.pressPt = { x: c.x, y: c.y };
-    }
-    this.wasDown = c.down;
   }
 
   /** Draw the current frame into `canvas`. */
   draw(o: FrameOptions): void {
     const L = this.L, dpr = L.dpr, f = this.replay.frame, t = this.t;
-    const z = zoomAt(o, f);
-    const g = z > 1.0005 ? this.sctx : this.ctx;
+    const g = this.ctx;
 
     g.setTransform(1, 0, 0, 1, 0, 0);
     g.imageSmoothingEnabled = false;
@@ -120,70 +108,42 @@ export class Compositor {
     const s = this.replay.session;
     this.hud.draw(g, s, this.dict, t);
     this.hud.drawBowlOverlays(g, t);
-    if (o.cursor) this.drawCursor(g, f, t);
     const rec = this.replay.record;
     const cardF = rec.endFrame + Math.round(RESULTS_DELAY_SECONDS * FPS);
-    if (rec.endFrame >= 0 && f >= cardF) drawEndCard(g, rec.summary, (f - cardF) / FPS);
-
-    const out = this.ctx;
-    if (g !== out) {
-      // Subtle camera zoom toward the action (highlight clips only). Smoothed, since it's a non-integer scale.
-      out.setTransform(1, 0, 0, 1, 0, 0);
-      out.imageSmoothingEnabled = true;
-      out.imageSmoothingQuality = 'high';
-      const focus = o.zoom ? worldToCss(L, o.zoom.x, o.zoom.y) : { x: VIEW_W / 2, y: VIEW_H / 2 };
-      const fx = (L.bowlCircle.cx + (focus.x - L.bowlCircle.cx) * 0.6) * dpr;
-      const fy = (L.bowlCircle.cy + (focus.y - L.bowlCircle.cy) * 0.6) * dpr;
-      const sw = this.width / z, sh = this.height / z;
-      const sx = Math.min(this.width - sw, Math.max(0, fx - sw / 2));
-      // Keep the whole game column in view (bowl rim down to the word being spelled): never crop the HUD.
-      const colTop = (L.bowl.y - 6) * dpr, colBottom = (L.below.y + L.below.h + 6) * dpr;
-      let sy = fy - sh / 2;
-      if (colBottom - colTop <= sh) sy = Math.min(colTop, Math.max(colBottom - sh, sy));
-      sy = Math.min(this.height - sh, Math.max(0, sy));
-      out.drawImage(this.scene, sx, sy, sw, sh, 0, 0, this.width, this.height);
-    }
-    out.setTransform(dpr, 0, 0, dpr, 0, 0);
-    if (o.hook) drawHook(out, o.hook);
+    if (rec.endFrame >= 0 && f >= cardF) drawEndCard(g, rec.summary, (f - cardF) / FPS, this.bowl);
+    g.setTransform(dpr, 0, 0, dpr, 0, 0);
+    if (o.hook) drawHook(g, o.hook);
     for (const w of o.callouts) {
       const d = (f - w.frame) / FPS;
-      if (d >= 0 && d < 2.8) drawCallout(out, w, d);
+      if (d >= 0 && d < 2.8) drawCallout(g, w, d);
     }
-    if (o.disclosure) drawDisclosure(out);
+    // The pointer is on top of everything, as the system cursor is in a screen capture.
+    if (o.cursor) this.drawCursor(g, f);
   }
 
-  private drawCursor(g: CanvasRenderingContext2D, f: number, t: number): void {
-    const L = this.L;
+  /** The system's standard arrow pointer: white with a black outline and a soft shadow. Pressing doesn't change it. */
+  private drawCursor(g: CanvasRenderingContext2D, f: number): void {
     const c = this.replay.cursorAt(f);
-    const p = worldToCss(L, c.x, c.y);
-    // Click ring: a short pixel ripple where the button went down.
-    const since = t - this.pressAt;
-    if (since >= 0 && since < 0.3) {
-      const q = worldToCss(L, this.pressPt.x, this.pressPt.y);
-      const k = Math.floor((since / 0.3) * 5) / 5;
-      g.globalAlpha = 0.9 * (1 - k);
-      g.strokeStyle = C.text;
-      g.lineWidth = 2;
-      const r = 6 + k * 14;
-      g.strokeRect(Math.round(q.x - r), Math.round(q.y - r), Math.round(r * 2), Math.round(r * 2));
-      g.globalAlpha = 1;
-    }
-    const px = 2;
-    const fill = c.down ? C.pasta : C.text;
-    const x0 = Math.round(p.x), y0 = Math.round(p.y);
-    g.globalAlpha = 0.45;
-    g.fillStyle = C.ink;
-    ARROW.forEach((row, y) => {
-      for (let x = 0; x < row.length; x++) if (row[x] !== '.') g.fillRect(x0 + x * px + 3, y0 + y * px + 3, px, px);
-    });
-    g.globalAlpha = 1;
-    ARROW.forEach((row, y) => {
-      for (let x = 0; x < row.length; x++) {
-        if (row[x] === '.') continue;
-        g.fillStyle = row[x] === 'O' ? C.ink : fill;
-        g.fillRect(x0 + x * px, y0 + y * px, px, px);
-      }
-    });
+    const p = worldToCss(this.L, c.x, c.y);
+    const dpr = this.L.dpr;
+    g.save();
+    g.translate(p.x, p.y);
+    g.scale(ARROW_SCALE, ARROW_SCALE);
+    g.beginPath();
+    ARROW.forEach(([x, y], i) => (i ? g.lineTo(x, y) : g.moveTo(x, y)));
+    g.closePath();
+    g.lineJoin = 'miter';
+    g.shadowColor = 'rgba(0, 0, 0, 0.4)';
+    g.shadowBlur = 3 * dpr;
+    g.shadowOffsetX = 1.5 * dpr;
+    g.shadowOffsetY = 1.5 * dpr;
+    g.fillStyle = '#ffffff';
+    g.fill();
+    g.shadowColor = 'transparent';
+    g.lineWidth = 1;
+    g.strokeStyle = '#000000';
+    g.stroke();
+    g.restore();
   }
 }
 
@@ -201,32 +161,26 @@ function kitchenFor(L: GameLayout): HTMLCanvasElement {
   return c;
 }
 
-function zoomAt(o: FrameOptions, f: number): number {
-  if (!o.zoom || o.zoomAmount <= 0) return 1;
-  const ramp = 0.45 * FPS;
-  const { f0, f1 } = o.zoom;
-  let k = 0;
-  if (f >= f0 && f <= f1) k = Math.min(1, (f - f0) / ramp, (f1 - f) / ramp);
-  const e = k * k * (3 - 2 * k);
-  return 1 + o.zoomAmount * e;
-}
-
 function scanlines(g: CanvasRenderingContext2D, x: number, y: number, w: number, h: number): void {
   g.fillStyle = 'rgba(0, 0, 0, 0.18)';
   for (let yy = y + 2; yy < y + h; yy += 3) g.fillRect(x, yy, w, 1);
 }
 
-/** Results card at the end of a round, in the style of the results screen. Every number is the real summary. */
-function drawEndCard(g: CanvasRenderingContext2D, s: import('../../game/session').RunSummary, d: number): void {
+/**
+ * Results card at the end of a round, in the style of the results screen, titled as a practice game's results
+ * are ("PRACTICE BOWL #n · NOT RANKED"). Every number is the real summary; nothing about the player (personal
+ * best, streak) is shown, since the bot has none.
+ */
+function drawEndCard(g: CanvasRenderingContext2D, s: import('../../game/session').RunSummary, d: number, bowl: number): void {
   const fade = Math.min(1, Math.floor((d / 0.25) * 3) / 3);
   g.globalAlpha = fade;
   g.fillStyle = 'rgba(12, 10, 7, 0.82)';
   g.fillRect(0, 0, VIEW_W, VIEW_H);
   const cx = VIEW_W / 2;
   let y = 196;
-  rawText(g, 'BOT BOWL', cx, y, `14px ${PIXEL}`, 'center', C.pasta, [[2, 2]], 0);
+  rawText(g, `PRACTICE BOWL ${formatBowlNumber(bowl)}`, cx, y, `14px ${PIXEL}`, 'center', C.pasta, [[2, 2]], 0);
   y += 22;
-  rawText(g, 'AUTOMATED GAMEPLAY · NOT RANKED', cx, y, `9px ${PIXEL}`, 'center', C.brothHi, [[2, 2]], 0);
+  rawText(g, 'NOT RANKED', cx, y, `9px ${PIXEL}`, 'center', C.brothHi, [[2, 2]], 0);
   y += 86;
   const k = Math.min(1, d / 1.5);
   const shown = Math.round(s.score * (1 - Math.pow(1 - k, 3)));
@@ -313,15 +267,6 @@ function drawCallout(g: CanvasRenderingContext2D, w: WordMoment, d: number): voi
   const tags = [`+${w.points.toLocaleString()}`, w.tier > 0 ? rarityName(w.tier) : '', w.comboLevel > 1 ? `×${comboMultiplier(w.comboLevel).toFixed(1)}` : ''].filter(Boolean).join(' · ');
   rawText(g, tags, 0, 34, `16px ${PIXEL}`, 'center', C.gold, [[3, 3], [-3, 3], [3, -3], [-3, -3]], 0);
   g.restore();
-}
-
-function drawDisclosure(g: CanvasRenderingContext2D): void {
-  g.font = `9px ${PIXEL}`;
-  const label = 'AUTOMATED GAMEPLAY';
-  const w = g.measureText(label).width + 20;
-  const box = { x: VIEW_W - w - 24, y: VIEW_H - 24 - 26, w, h: 26 };
-  drawPanel(g, box, C.line);
-  rawText(g, label, box.x + w / 2, box.y + 17, `9px ${PIXEL}`, 'center', C.muted, [], 0);
 }
 
 /** A small JPEG of the current output frame for the gallery. */

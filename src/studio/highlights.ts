@@ -37,10 +37,8 @@ export interface ClipPlan {
   endF: number;
   quality: number;
   moments: Moment[];
-  /** The headline moment (drives captions and the optional zoom). */
+  /** The headline moment (drives captions). */
   lead: Moment;
-  /** Zoom window: frames and focus point (world coordinates). */
-  zoom: { f0: number; f1: number; x: number; y: number } | null;
   includesEnding: boolean;
 }
 
@@ -145,16 +143,7 @@ export function planClips(rec: RoundRecord, moments: Moment[], o: ClipOptions): 
       }
       continue;
     }
-    const focusWords = m.words.length ? m.words : [];
-    const zoom = focusWords.length && m.kind !== 'final'
-      ? {
-          f0: Math.max(start, focusWords[focusWords.length - 1].beginFrame - Math.round(0.6 * FPS)),
-          f1: Math.min(end, m.endF + Math.round(1.3 * FPS)),
-          x: focusWords.reduce((s, w) => s + w.x, 0) / focusWords.length,
-          y: focusWords.reduce((s, w) => s + w.y, 0) / focusWords.length,
-        }
-      : null;
-    clips.push({ startF: start, endF: end, quality: m.quality, moments: [m], lead: m, zoom, includesEnding: ending });
+    clips.push({ startF: start, endF: end, quality: m.quality, moments: [m], lead: m, includesEnding: ending });
   }
   return clips;
 }

@@ -31,10 +31,15 @@ export function FarmPanel({ farm, snap, canvas }: { farm: Farm; snap: FarmSnapsh
           {!running && snap.rounds === 0 && snap.rendered === 0 && (
             <div className="studio-stage-note">
               <p>Press Start to watch the bot play here, live: the real game at {s.resolution === '1440p' ? '2560×1440' : '1920×1080'}, 16:9.</p>
-              <p>Studio controls are drawn outside this frame and never appear in footage.</p>
+              <p>Recordings look like normal gameplay. Studio controls and the bot label sit on top of this frame and never appear in footage.</p>
             </div>
           )}
           {running && <OnAir snap={snap} live={s.live} />}
+          {running && (
+            <div className="studio-bottag" title="Live view only: recordings have no label">
+              AUTOMATED GAMEPLAY
+            </div>
+          )}
           {running && snap.view === 'sim' && (
             <div className="studio-sim" aria-hidden="true">
               <b>{s.live ? 'NEXT BOWL…' : 'FARMING AT FULL SPEED'}</b>

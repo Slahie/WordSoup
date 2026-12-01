@@ -18,14 +18,13 @@ export function SettingsPanel({ disabled }: { disabled: boolean }) {
     <div className="studio-settings">
       <div className="panel">
         <Section title="In the footage">
-          <Toggle label="Show cursor" hint="Pixel-art pointer following the bot's mouse" value={s.cursor} disabled={disabled} onChange={(v) => setStudio({ cursor: v })} />
-          <Toggle label="Automated-gameplay label" hint="Small corner tag disclosing bot play (recommended when publishing)" value={s.disclosure} disabled={disabled} onChange={(v) => setStudio({ disclosure: v })} />
-          <Toggle label="CRT scanlines" hint="Off by default: fine lines can shimmer after platforms downscale the video" value={s.scanlines} disabled={disabled} onChange={(v) => setStudio({ scanlines: v })} />
+          <p className="studio-dim">Recordings look like a screen recording of a normal practice game: no labels, no zoom. The live view still marks bot play.</p>
+          <Toggle label="Show cursor" hint="The standard mouse pointer, as a screen recording shows it" value={s.cursor} disabled={disabled} onChange={(v) => setStudio({ cursor: v })} />
+          <Toggle label="CRT scanlines" hint="Like the game's scanlines setting. Off by default: fine lines can shimmer after platforms downscale the video" value={s.scanlines} disabled={disabled} onChange={(v) => setStudio({ scanlines: v })} />
         </Section>
         <Section title="Highlight clips">
-          <Toggle label="Subtle zoom on the big moment" value={s.zoom} disabled={disabled} onChange={(v) => setStudio({ zoom: v })} />
-          <Toggle label="Burn in hook text" hint="Off = hooks stay in the gallery as suggestions only" value={s.hookOverlay} disabled={disabled} onChange={(v) => setStudio({ hookOverlay: v })} />
-          <Toggle label="Burn in word call-outs" value={s.callouts} disabled={disabled} onChange={(v) => setStudio({ callouts: v })} />
+          <Toggle label="Burn in hook text" hint="Not part of normal gameplay. Off = hooks stay in the gallery as suggestions only" value={s.hookOverlay} disabled={disabled} onChange={(v) => setStudio({ hookOverlay: v })} />
+          <Toggle label="Burn in word call-outs" hint="Not part of normal gameplay" value={s.callouts} disabled={disabled} onChange={(v) => setStudio({ callouts: v })} />
           <Slider label="Context before" value={s.preSeconds} min={2} max={10} step={0.5} format={(v) => `${v}s`} disabled={disabled} onChange={(v) => setStudio({ preSeconds: v })} />
           <Slider label="Time after the serve" value={s.postSeconds} min={1.5} max={6} step={0.1} format={(v) => `${v.toFixed(1)}s`} disabled={disabled} onChange={(v) => setStudio({ postSeconds: v })} />
         </Section>

@@ -139,7 +139,7 @@ farm runs at full speed (about 4× real time on a typical machine). The videos a
 | `src/studio/bot/` | Dictionary index (26-letter count signatures, bitmasks), word planner (branch and bound over the whole dictionary, beam search over letter instances with collision-free drag paths), cursor motion (minimum-jerk reaches, Catmull-Rom drags with a speed dip at each letter), and seven personalities × five skill levels. The bot sees only what a player sees: never the hidden Golden Word or the upcoming replacement letters. |
 | `src/studio/sim.ts` | Plays a round headless at full speed (about 1 s), logging every input call. The game is deterministic, so the log replays to an identical round, which is verified on every render. |
 | `src/studio/highlights.ts`, `scoring.ts` | Rates each moment on length, rarity, points, heat, last-second timing and entertainment (golden word, food or funny words, rapid bursts), with configurable weights. Picks 10–45 s clip windows with context before and the full scoring animation after. Words already featured in saved clips score lower, to avoid repetitive footage. |
-| `src/studio/render/` | Builds each frame from the real renderers (`renderKitchen`, `SoupRenderer` with the real session effects) plus the HUD, positioned by measuring a hidden copy of the game screen's own markup and CSS. The HUD text comes from `src/ui/hudModel.ts`, shared with the React HUD. Also adds a pixel cursor and an end card with the real results. Developer UI never touches this canvas. |
+| `src/studio/render/` | Builds each frame from the real renderers (`renderKitchen`, `SoupRenderer` with the real session effects) plus the HUD, positioned by measuring a hidden copy of the game screen's own markup and CSS. The HUD text comes from `src/ui/hudModel.ts`, shared with the React HUD. Also adds the standard mouse pointer and an end card with the real results, titled like a practice game's ("PRACTICE BOWL #n · NOT RANKED"). No zoom and no labels: footage looks like a screen recording of normal play. Developer UI never touches this canvas. |
 | `src/studio/record/` | WebCodecs encoding through Mediabunny on a virtual 60 fps clock, so output stays perfectly smooth even when the tab is throttled. MP4 (H.264/AAC), falling back to WebM (VP9/Opus), then 30 fps, then real-time MediaRecorder. The soundtrack is the game's own synth rendered offline at exact frame times, scheduled one second at a time (a full round renders in well under a second). `monitor.ts` plays it through the speakers in sync with live view. |
 | `src/studio/farm.ts` | Continuous farming: session length, storage budget, clip cap (evicts the lowest-quality non-favourites; never favourites), wake lock, failure backoff. |
 | `src/studio/gallery/` | IndexedDB gallery (survives restarts) with filtering and sorting, per-video and bulk export (folder or ZIP, each video with a caption .txt), and WebM → MP4 conversion. |
@@ -148,8 +148,8 @@ farm runs at full speed (about 4× real time on a typical machine). The videos a
 ### Recording modes
 
 - **Raw desktop** (default): the full round, from READY to the results card, 1920×1080 or 2560×1440, at 60 fps.
-- **Highlight clips**: 10–45 s windows around the best moments, with an optional subtle zoom that never
-  crops the HUD, and optional burned-in hook text and word call-outs. Both overlays are off by default.
+- **Highlight clips**: 10–45 s windows around the best moments, cut from the same unzoomed footage, with
+  optional burned-in hook text and word call-outs. Both overlays are off by default.
 - **Facecam composition**: from the Facecam tab, for any saved gameplay video.
 
 ### Integrity
@@ -159,9 +159,10 @@ farm runs at full speed (about 4× real time on a typical machine). The videos a
   Any future leaderboard API must reject `automated` runs as well.
 - Bot bowls use random seeds that are checked against every Daily Bowl seed, so footage can never
   spoil a daily puzzle or its Golden Word.
-- Nothing is uploaded anywhere. Recordings carry a small "AUTOMATED GAMEPLAY" tag (Settings, on by
-  default), the end card says "AUTOMATED GAMEPLAY · NOT RANKED", and every suggested caption ends with a
-  disclosure line. Captions and hooks only use facts from the recorded round.
+- Nothing is uploaded anywhere. The footage itself carries no bot label (the live view shows an
+  "AUTOMATED GAMEPLAY" tag on top of the stage, never in the recording). The video files' metadata
+  comment, each export's caption .txt and every suggested caption still say the gameplay is automated,
+  for labelling the post when you publish. Captions and hooks only use facts from the recorded round.
 - The bot skips profanity and sexual or violent words (`familyFriendly` in `lexicon.ts`). They stay
   valid for players.
 
