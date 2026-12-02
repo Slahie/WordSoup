@@ -278,6 +278,8 @@ export function GameScreen(p: Props) {
   const versusText = p.versus && (p.versus.left
     ? `${p.versus.name} left · You win`
     : `VS ${p.versus.name} · ${p.versus.score.toLocaleString()}`);
+  const unrankedStatus = p.earning ? null : 'Unranked bowl';
+  const bowlStatus = versusText || (p.ranked && !interrupted ? 'Ranked bowl' : unrankedStatus);
   const heat = snap.combo;
   const showWord = snap.selecting && snap.word;
   const potentialText = potentialParts(snap.selecting, snap.potential, snap.status, snap.tier, snap.nextCombo);
@@ -303,9 +305,11 @@ export function GameScreen(p: Props) {
           <Icon name={settings.muted ? 'mute' : 'sound'} />
         </button>
       </div>
-      <div className={`bowl-status ${p.versus ? 'versus' : ''}`} data-keep aria-live={p.versus ? 'polite' : undefined}>
-        {versusText || (p.ranked && !interrupted ? 'Ranked bowl' : p.earning ? 'Practice · earns points' : 'Unranked bowl')}
-      </div>
+      {bowlStatus && (
+        <div className={`bowl-status ${p.versus ? 'versus' : ''}`} data-keep aria-live={p.versus ? 'polite' : undefined}>
+          {bowlStatus}
+        </div>
+      )}
 
       <div ref={wrapRef} className={`bowl-wrap ${settings.scanlines ? 'scan' : ''}`} style={{ width: css, height: css }}>
         <canvas

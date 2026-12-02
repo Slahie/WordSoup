@@ -259,7 +259,8 @@ test('practice bowls come from the server and earn verified lifetime points', as
   const practice = page.getByRole('button', { name: 'Practice', exact: true });
   await expect(practice).toBeEnabled();
   await practice.evaluate((button: HTMLButtonElement) => button.click());
-  await expect(page.getByText('Practice · earns points', { exact: true })).toBeVisible();
+  await expect(page.locator('.game .bowl-wrap canvas')).toBeVisible();
+  await expect(page.locator('.game .bowl-status')).toHaveCount(0);
   await page.clock.runFor(1400);
   await dragFirstWord(page, bonusSeed);
   await page.setViewportSize({ width: 1536, height: 740 });
