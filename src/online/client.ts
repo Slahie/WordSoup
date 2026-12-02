@@ -95,6 +95,31 @@ async function api<T>(route: string, options: { session?: Session; body?: object
   return data as T;
 }
 
+export const canPublishRun = (file: File) =>
+  onlineEnabled && file.size <= 6 * 1024 * 1024 && ['video/mp4', 'video/webm'].includes(file.type);
+
+export async function publishRunVideo(id: string, file: File): Promise<string> {
+  const session = await ensureGuest();
+  const reservation = await api<{ published: boolean }>('share-run', { session, body: { action: 'reserve', id, mime: file.type } });
+  if (!reservation.published) {
+    // Standard upload goes straight to the private bucket. The API only handles small JSON requests.
+    const upload = await fetch(`${url.replace(/\/$/, '')}/storage/v1/object/run-clips/${id}`, {
+      method: 'POST',
+      headers: { apikey: key, Authorization: `Bearer ${session.access_token}`, 'Content-Type': file.type },
+      body: file, signal: AbortSignal.timeout(120_000),
+    });
+    if (!upload.ok) {
+      // A retry can find an existing object if the first upload completed after a lost response.
+      const failure = await upload.json().catch(() => ({})) as { error?: string; statusCode?: string };
+      if (failure.error !== 'Duplicate' && failure.statusCode !== '409' && upload.status !== 409) {
+        throw new ApiError(upload.status, 'clip_upload', 'The upload failed. Try again or save the video.');
+      }
+    }
+  }
+  const result = await api<{ path: string }>('share-run', { session, body: { action: 'publish', id } });
+  return new URL(result.path, location.origin).href;
+}
+
 function trafficSource() {
   if (!document.referrer) return 'direct';
   const host = new URL(document.referrer).hostname.toLowerCase();

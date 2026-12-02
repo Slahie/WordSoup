@@ -7,6 +7,8 @@ import type { ReplayEvent } from '../game/ranked';
 import { PointsPanel, useBonusClaim } from './PointsPanel';
 import type { SceneLayout } from './Kitchen';
 import { rectOf } from './TitleScreen';
+import { RunShare } from './RunShare';
+import type { RunVideo } from './run-video';
 
 export interface OpponentState {
   name: string;
@@ -23,6 +25,7 @@ interface Props {
   opponent: OpponentState;
   rematchSent: boolean;
   events?: ReplayEvent[];
+  video?: RunVideo;
   ticket: Promise<BonusTicket | null>;
   scale: number;
   onRematch: () => void;
@@ -92,6 +95,7 @@ export function VersusResults(p: Props) {
         <PointsPanel {...points} />
 
         <div className="buttons">
+          <RunShare video={p.video} />
           {!them.left && (
             <button className="btn btn-primary" disabled={p.rematchSent || outcome === 'waiting'} onClick={() => { audio.click(); p.onRematch(); }}>
               {p.rematchSent ? `Waiting for ${them.name}…` : them.wantsRematch ? 'Accept rematch' : 'Rematch'}

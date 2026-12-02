@@ -65,6 +65,24 @@ const api = makeApi({
     return Response.json(tokens[token] ?? {}, { status: tokens[token] ? 200 : 401 });
   }
   assert.equal(headers.get('apikey'), 'service');
+  if (address.pathname.startsWith('/storage/v1/object/authenticated/run-clips/')) {
+    const id = address.pathname.split('/').at(-1);
+    assert.equal(headers.get('range'), 'bytes=0-11');
+    const { rows } = await db.query("select 1 from storage.objects where bucket_id = 'run-clips' and name = $1", [id]);
+    return new Response(rows.length ? new Uint8Array([0, 0, 0, 12, 102, 116, 121, 112, 105, 115, 111, 109]) : null,
+      { status: rows.length ? 206 : 404 });
+  }
+  if (address.pathname.startsWith('/storage/v1/object/sign/run-clips/')) {
+    const { expiresIn } = JSON.parse(String(init?.body));
+    assert.ok(expiresIn <= 3600 && expiresIn > 0);
+    return Response.json({ signedURL: address.pathname.replace('/storage/v1', '') + '?token=test-video' });
+  }
+  if (address.pathname === '/storage/v1/object/run-clips' && init?.method === 'DELETE') {
+    const { prefixes } = JSON.parse(String(init.body));
+    // The mock emulates Storage API deletion for the local SQL fixture.
+    await db.query("delete from storage.objects where bucket_id = 'run-clips' and name = any($1)", [prefixes]);
+    return Response.json([]);
+  }
   const params = JSON.parse(String(init?.body));
   // Call the migration functions by their PostgREST argument names.
   const name = address.pathname.split('/').at(-1)!;
@@ -92,10 +110,18 @@ try {
   assert.equal(secondsUntilNextBowl(new Date('2026-03-08T05:00:00Z')), 23 * 3600);
   assert.equal(secondsUntilNextBowl(new Date('2026-11-01T04:00:00Z')), 25 * 3600);
   await db.exec(`create role anon; create role authenticated; create role service_role;
-    create schema auth; create table auth.users (id uuid primary key);`);
+    create schema auth; create table auth.users (id uuid primary key);
+    create function auth.uid() returns uuid language sql stable as
+      $$ select nullif(current_setting('request.jwt.claim.sub', true), '')::uuid $$;
+    create schema storage;
+    create table storage.buckets (id text primary key, name text, public boolean, file_size_limit bigint, allowed_mime_types text[]);
+    create table storage.objects (bucket_id text, name text, metadata jsonb, primary key (bucket_id, name));
+    alter table storage.objects enable row level security;
+    grant usage on schema storage to anon, authenticated;
+    grant insert on storage.objects to anon, authenticated;`);
   for (const id of Object.values(players)) await db.query('insert into auth.users values ($1)', [id]);
   const backfill = readFileSync(new URL('../supabase/migrations/202612020002_backfill_lifetime.sql', import.meta.url), 'utf8');
-  for (const migration of ['202612010001_wordsoup.sql', '202612020001_lifetime_points.sql']) {
+  for (const migration of ['202612010001_wordsoup.sql', '202612020001_lifetime_points.sql', '202612020003_run_clips.sql']) {
     await db.exec(readFileSync(new URL(`../supabase/migrations/${migration}`, import.meta.url), 'utf8'));
   }
   await db.exec('set role authenticated');
@@ -108,6 +134,37 @@ try {
 
   assert.equal((await request('profile', 'a', undefined, false)).status, 404);
   assert.equal((await request('profile')).status, 401);
+
+  const clipId = 'dddddddd-4444-4444-8444-444444444444';
+  const reserve = { action: 'reserve', id: clipId, mime: 'video/mp4' };
+  const publish = { action: 'publish', id: clipId };
+  const watch = `watch?id=${clipId}`;
+  const { rows: [bucket] } = await db.query<{ public: boolean }>("select public from storage.buckets where id = 'run-clips'");
+  assert.equal(bucket.public, false);
+  assert.equal((await request('share-run', undefined, reserve)).status, 401);
+  assert.equal((await request('share-run', 'a', { ...reserve, mime: 'text/html' })).status, 400);
+  assert.equal((await request('share-run', 'a', reserve)).status, 200);
+  assert.equal((await request(watch)).status, 404);
+  assert.equal((await request('share-run', 'a', publish)).status, 400);
+  assert.equal((await request('share-run', 'b', publish)).status, 404);
+  await db.exec(`set role authenticated; set request.jwt.claim.sub = '${players.b}'`);
+  const insertClip = () => db.query(
+    "insert into storage.objects values ('run-clips', $1, '{\"size\":12,\"mimetype\":\"video/mp4\"}')", [clipId]);
+  await assert.rejects(insertClip(), /row-level security/);
+  await db.exec(`set request.jwt.claim.sub = '${players.a}'`);
+  await assert.rejects(db.query('select public.ws_clip_watch($1)', [clipId]), /permission denied/);
+  await insertClip();
+  await db.exec('reset role; reset request.jwt.claim.sub');
+  assert.deepEqual(await (await request('share-run', 'a', publish)).json(), { path: `/watch/?v=${clipId}` });
+  assert.deepEqual(await (await request('share-run', 'a', reserve)).json(), { published: true, mime: 'video/mp4' });
+  const playback = await request(watch);
+  assert.equal(playback.headers.get('cache-control'), 'no-store');
+  assert.match((await playback.json()).url, /\/storage\/v1\/object\/sign\/run-clips\/.+\?token=test-video$/);
+  await db.query("update word_soup.run_clips set expires_at = now() - interval '1 minute' where id = $1", [clipId]);
+  assert.equal((await request(watch)).status, 404);
+  assert.equal((await request('share-run', 'a', { ...reserve, id: crypto.randomUUID() })).status, 200);
+  assert.equal((await db.query('select 1 from storage.objects where name = $1', [clipId])).rows.length, 0);
+  assert.equal((await db.query('select 1 from word_soup.run_clips where id = $1', [clipId])).rows.length, 0);
   assert.equal((await request('admin', 'a')).status, 403);
   const ticketRequest = { version: RANKED_VERSION, source: 'social' };
   const concurrentStarts = await Promise.all([request('start', 'a', ticketRequest), request('start', 'a', ticketRequest)]);

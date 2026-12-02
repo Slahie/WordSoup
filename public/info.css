@@ -121,6 +121,8 @@ ul, ol { padding-left: 1.4rem; }
 li::marker { color: var(--broth-hi); }
 strong, b { font-weight: 600; color: var(--pasta); }
 main :last-child { margin-bottom: 0; }
+.watch-player { width: min(100%, 24rem); height: auto; aspect-ratio: 1; background: var(--bg); }
+.watch-player:not([hidden]) { display: block; margin-inline: auto; }
 
 a { color: var(--gold); text-underline-offset: 0.22em; text-decoration-thickness: 2px; }
 a:hover { color: var(--text); }

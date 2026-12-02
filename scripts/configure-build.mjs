@@ -14,7 +14,8 @@ if (authUrl && !hostedAuth && !loopbackAuth) {
 // Pin the network policy to the selected project: HTTPS for the API and auth, WSS for multiplayer (Realtime).
 const authOrigin = authUrl ? ` ${new URL(authUrl).origin} ${new URL(authUrl).origin.replace(/^http/, 'ws')}` : '';
 const headers = await readFile(path, 'utf8');
-await writeFile(path, headers.replace(' https://*.supabase.co wss://*.supabase.co', authOrigin));
+await writeFile(path, headers.replace(' https://*.supabase.co wss://*.supabase.co', authOrigin)
+  .replace("media-src 'self' blob:;", `media-src 'self' blob:${authUrl ? ` ${new URL(authUrl).origin}` : ''};`));
 if (env.VITE_ADS_PROVIDER === 'google') {
   const publisherId = publisher.replace(/^ca-/, '');
   if (!/^ca-pub-\d{16}$/.test(publisher) || !new RegExp(`^https://fundingchoicesmessages\\.google\\.com/i/${publisherId}(?:\\?ers=1)?$`).test(cmp)) {

@@ -4,7 +4,7 @@ interface Env {
   WORDSOUP_PROXY_SECRET?: string;
 }
 
-const routes = new Set(['leaderboard', 'profile', 'admin', 'start', 'finish', 'bonus', 'bonusfinish', 'around', 'username', 'moderate', 'error']);
+const routes = new Set(['leaderboard', 'profile', 'admin', 'start', 'finish', 'bonus', 'bonusfinish', 'around', 'username', 'moderate', 'error', 'share-run', 'watch']);
 const error = (status: number, code: string, message: string) => Response.json({ code, error: message }, {
   status, headers: { 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' },
 });

@@ -21,6 +21,7 @@ import { ResultsScreen } from './ui/ResultsScreen';
 import { TitleScreen } from './ui/TitleScreen';
 import { VersusResults, type OpponentState } from './ui/VersusResults';
 import { versusResult, type Match } from './online/match';
+import type { RunVideo } from './ui/run-video';
 
 // Developer-only content studio. __SOUP_STUDIO__ is false in public builds, so this import is compiled out.
 const StudioGate = __SOUP_STUDIO__ ? lazy(() => import('./studio-gate/StudioGate')) : null;
@@ -32,9 +33,9 @@ type Screen =
   | { name: 'title' }
   | { name: 'game'; mode: Mode; key: number; day: string; ticket?: Ticket; seed?: number; bonus?: BonusTicket }
   | { name: 'results'; mode: Mode; day: string; summary: RunSummary; outcome: RecordOutcome | null;
-      fresh: boolean; ticket?: Ticket; seed?: number; rankingNote?: string; bonus?: BonusTicket; events?: ReplayEvent[] }
+      fresh: boolean; ticket?: Ticket; seed?: number; rankingNote?: string; bonus?: BonusTicket; events?: ReplayEvent[]; video?: RunVideo }
   | { name: 'versus'; key: number; seed: number; round: number }
-  | { name: 'versus-results'; round: number; summary: RunSummary; events?: ReplayEvent[] };
+  | { name: 'versus-results'; round: number; summary: RunSummary; events?: ReplayEvent[]; video?: RunVideo };
 
 const freshOpponent = (name: string): OpponentState => ({ name, score: 0, words: 0, final: null, left: false, wantsRematch: false });
 
@@ -217,11 +218,11 @@ export default function App() {
     } finally { setRestoring(false); }
   };
 
-  const finish = (game: Extract<Screen, { name: 'game' }>, summary: RunSummary, events?: ReplayEvent[]) => {
+  const finish = (game: Extract<Screen, { name: 'game' }>, summary: RunSummary, events?: ReplayEvent[], video?: RunVideo) => {
     const { day, mode, ticket, seed, bonus } = game;
     const outcome = mode === 'daily' ? recordDaily(day, bowlNumber(day), summary, seed) : null;
     if (ticket && events) preserveResult(ticket, events);
-    setScreen({ name: 'results', mode, day, summary, outcome, fresh: true, seed, ticket: events ? ticket : undefined,
+    setScreen({ name: 'results', mode, day, summary, outcome, fresh: true, seed, video, ticket: events ? ticket : undefined,
       bonus: bonus?.id && events ? bonus : undefined, events: bonus?.id ? events : undefined,
       rankingNote: ticket && !events ? 'This run was interrupted. The score is saved on this device.' : undefined });
   };
@@ -263,7 +264,7 @@ export default function App() {
           ranked={Boolean(screen.ticket)}
           earning={Boolean(screen.bonus?.id)}
           onStarted={(empty) => screen.mode === 'daily' && markDailyStarted(screen.day, bowlNumber(screen.day), empty, screen.seed)}
-          onFinish={(summary, events) => finish(screen, summary, events)}
+          onFinish={(summary, events, video) => finish(screen, summary, events, video)}
           onQuit={(summary, started) => {
             if (screen.mode === 'daily' && started) finish(screen, summary);
             else setScreen({ name: 'title' });
@@ -285,9 +286,9 @@ export default function App() {
           versus={{ name: opponent.name, score: opponent.score, left: opponent.left }}
           onScore={(score, words) => match.sendScore(score, words)}
           onStarted={() => {}}
-          onFinish={(summary, events) => {
+          onFinish={(summary, events, video) => {
             match.sendFinal(versusResult(summary));
-            setScreen({ name: 'versus-results', round: screen.round, summary, events });
+            setScreen({ name: 'versus-results', round: screen.round, summary, events, video });
           }}
           onQuit={() => {
             leaveMatch();
@@ -304,6 +305,7 @@ export default function App() {
           opponent={opponent}
           rematchSent={rematchSent}
           events={screen.events}
+          video={screen.video}
           ticket={versusTicket.current}
           scale={scale}
           onRematch={() => { setRematchSent(true); match?.requestRematch(); }}
@@ -330,6 +332,7 @@ export default function App() {
           starting={starting}
           bonus={screen.bonus}
           events={screen.events}
+          video={screen.video}
           onLeaderboard={() => setOnline('leaderboard')}
           onMenu={() => setScreen({ name: 'title' })}
           onLayout={onLayout}

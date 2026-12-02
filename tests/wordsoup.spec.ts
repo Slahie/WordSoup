@@ -288,12 +288,29 @@ test('practice bowls come from the server and earn verified lifetime points', as
   const bonusId = 'cccccccc-3333-4333-8333-333333333333';
   const bonusSeed = 2894711235;
   let verified = 0;
+  let clipId = '';
+  let clipType = '';
+  let clip: Buffer | null = null;
+  const mediaHost = 'https://clips.supabase.co';
   const now = new Date('2026-12-01T19:00:00Z');
   await page.clock.install({ time: now });
   await page.clock.pauseAt(new Date(now.getTime() + 1000));
-  await page.route('https://auth.wordsoup.test/**', (route) => route.request().url().includes('/signup')
-    ? route.fulfill({ json: { user: account, access_token: testJwt, refresh_token: 'r', expires_in: 3600, token_type: 'bearer' } })
-    : route.fulfill({ json: account }));
+  await page.route('https://auth.wordsoup.test/**', (route) => {
+    const req = route.request();
+    if (req.url().endsWith(`/storage/v1/object/run-clips/${clipId}`)) {
+      expect(req.method()).toBe('POST');
+      expect(req.headers()['authorization']).toBe(`Bearer ${testJwt}`);
+      expect(req.headers()['content-type']).toBe(clipType);
+      clip = req.postDataBuffer();
+      expect(clip?.length).toBeGreaterThan(12);
+      if (clipType === 'video/mp4') expect(clip?.subarray(4, 8).toString()).toBe('ftyp');
+      else expect(clip?.subarray(0, 4).toString('hex')).toBe('1a45dfa3');
+      return route.fulfill({ json: { Key: `run-clips/${clipId}` } });
+    }
+    return req.url().includes('/signup')
+      ? route.fulfill({ json: { user: account, access_token: testJwt, refresh_token: 'r', expires_in: 3600, token_type: 'bearer' } })
+      : route.fulfill({ json: account });
+  });
   await page.route('**/api/**', async (route) => {
     const url = new URL(route.request().url());
     if (url.pathname.endsWith('/bonus')) {
@@ -314,6 +331,24 @@ test('practice bowls come from the server and earn verified lifetime points', as
         [40, 'kale_yeah', 10400], [41, 'umami_ok', 10210], [42, 'me', 10056], [43, 'pastaqueen', 9900], [44, 'noodle', 8700]]
         .map(([rank, username, value]) => ({ rank, pos: rank, username, value, points: value, me: username === 'me' }));
       return route.fulfill({ json: { place: 42, players: 180, value: 10056, rows } });
+    }
+    if (url.pathname.endsWith('/share-run')) {
+      const body = route.request().postDataJSON();
+      expect(route.request().headers()['authorization']).toBe(`Bearer ${testJwt}`);
+      if (body.action === 'reserve') {
+        expect(body.mime).toMatch(/^video\/(mp4|webm)$/);
+        clipId = body.id;
+        clipType = body.mime;
+        return route.fulfill({ json: { published: false } });
+      }
+      expect(body).toEqual({ action: 'publish', id: clipId });
+      expect(clip).toBeTruthy();
+      return route.fulfill({ json: { path: `/watch/?v=${clipId}` } });
+    }
+    if (url.pathname.endsWith('/watch')) {
+      expect(url.searchParams.get('id')).toBe(clipId);
+      expect(route.request().headers()['authorization']).toBeUndefined();
+      return route.fulfill({ json: { url: `${mediaHost}/storage/v1/object/sign/run-clips/${clipId}?token=qa` } });
     }
     return route.fulfill({ status: 503, json: { code: 'unavailable', error: 'Offline' } });
   });
@@ -350,4 +385,19 @@ test('practice bowls come from the server and earn verified lifetime points', as
   await page.setViewportSize({ width: 844, height: 390 });
   await page.getByText('#42', { exact: true }).scrollIntoViewIfNeeded();
   await page.screenshot({ path: 'test-results/results-landscape.png' });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.clock.resume();
+  await page.getByRole('button', { name: 'Share result' }).click();
+  const share = page.getByRole('dialog', { name: 'Share result' });
+  await expect(share.getByRole('link', { name: 'Save video' })).toHaveAttribute('download', /^word-soup-run\.(mp4|webm)$/);
+  expect(clipId).toBe('');
+  await share.getByRole('button', { name: 'Publish watch link' }).click();
+  const publicLink = share.getByRole('textbox', { name: 'Public watch link' });
+  await expect(publicLink).toHaveValue(/\/watch\/\?v=[0-9a-f-]{36}$/);
+  await page.screenshot({ path: 'test-results/run-share.png' });
+  await page.route(`${mediaHost}/**`, (route) => route.fulfill({ body: clip!, contentType: clipType }));
+  await page.goto(await publicLink.inputValue());
+  const player = page.locator('video');
+  await expect(player).toBeVisible();
+  await expect.poll(() => player.evaluate((el: HTMLVideoElement) => el.videoWidth)).toBe(384);
 });

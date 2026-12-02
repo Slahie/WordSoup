@@ -14,7 +14,9 @@ import { useSettings } from '../store/settings';
 import { useNow, type Viewport } from './hooks';
 import type { SceneLayout } from './Kitchen';
 import { PastaWord, pastaWordWidth } from './PastaWord';
-import { copyText, makeShareCard, shareImage, shareText, type ShareInfo } from './share';
+import { makeShareCard, shareImage, shareText, type ShareInfo } from './share';
+import { RunShare } from './RunShare';
+import type { RunVideo } from './run-video';
 import { rectOf } from './TitleScreen';
 import { ResultAds } from './ResultAds';
 
@@ -35,6 +37,7 @@ interface Props {
   starting: boolean;
   bonus?: BonusTicket;
   events?: ReplayEvent[];
+  video?: RunVideo;
   onLeaderboard: () => void;
   onMenu: () => void;
   onLayout: (l: SceneLayout) => void;
@@ -217,16 +220,7 @@ export function ResultsScreen(p: Props) {
         )}
 
         <div className="buttons">
-          <button
-            className="btn btn-primary"
-            onClick={async () => {
-              audio.click();
-              const ok = await copyText(shareText(info));
-              p.toast(ok ? 'RESULT COPIED!' : 'COPY FAILED');
-            }}
-          >
-            Share result
-          </button>
+          <RunShare video={p.video} resultText={shareText(info)} />
           <button
             className="btn"
             disabled={busy}

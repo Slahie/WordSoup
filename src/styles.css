@@ -956,7 +956,7 @@ button {
   gap: 12px;
   justify-content: center;
 }
-.results .buttons .btn {
+.results .buttons > .btn {
   flex: 1 1 200px;
 }
 .toast {
@@ -1190,6 +1190,19 @@ button {
   box-shadow: inset 3px 0 0 var(--gold);
 }
 .dialog-loading { color: var(--muted); }
+.run-share .buttons { justify-content: start; }
+.run-share .buttons > .btn { flex: 1 1 105px; text-align: center; }
+.run-share .btn { text-decoration: none; }
+.run-share-links { display: flex; gap: 0.5rem 1rem; flex-wrap: wrap; margin: 0.7rem 0; }
+.run-share-links a { padding: 0.35rem 0; }
+.run-share-url {
+  width: 100%;
+  padding: 0.65rem;
+  color: var(--text);
+  background: var(--ink);
+  border: 2px solid var(--line);
+  font: inherit;
+}
 .board-tabs { flex-wrap: nowrap; overflow-x: auto; padding: 6px 4px 10px; margin: 0 -4px; scrollbar-width: thin; }
 .board-tabs .btn { flex: none; font-size: 9px; }
 .online-metrics div { background: #ffffff06; box-shadow: inset 0 0 0 2px #3b3124; border: none; padding: 0.55rem 0.65rem; }

@@ -14,6 +14,8 @@ export interface ApiConfig {
 }
 
 type Identity = { id: string; is_anonymous?: boolean };
+type Clip = { published: boolean; mime: 'video/mp4' | 'video/webm' };
+const clipBucket = 'run-clips';
 const MAX_BODY = 1_200_000;
 const uuid = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i;
 const encode = (value: string) => new TextEncoder().encode(value);
@@ -113,6 +115,52 @@ export function makeApi(config: ApiConfig, requestUpstream = fetch) {
     }
   }
 
+  async function storage(path: string, method = 'GET', body?: object, range?: string): Promise<Response> {
+    return requestUpstream(`${url}/storage/v1/object${path}`, {
+      method, headers: {
+        ...service, ...(body ? { 'Content-Type': 'application/json' } : {}), ...(range ? { Range: range } : {}),
+      },
+      body: body && JSON.stringify(body), signal: AbortSignal.timeout(4500), redirect: 'error',
+    });
+  }
+
+  async function shareRun(body: Record<string, unknown>, owner: string): Promise<Response> {
+    if (typeof body.id !== 'string' || !uuid.test(body.id)) throw new HttpError(400, 'clip_id', 'Invalid video ID.');
+    const id = body.id.toLowerCase();
+    const params = { p_id: id, p_owner: owner };
+    if (body.action === 'reserve') {
+      if (body.mime !== 'video/mp4' && body.mime !== 'video/webm') {
+        throw new HttpError(400, 'clip_type', 'Choose an MP4 or WebM video.');
+      }
+      const expired = await rpc<string[]>('clip_expired', {});
+      if (expired.length) {
+        const removed = await storage(`/${clipBucket}`, 'DELETE', { prefixes: expired });
+        if (removed.ok) await rpc('clip_purge', { p_ids: expired });
+      }
+      const clip = await rpc<Clip | null>('clip_reserve', { ...params, p_mime: body.mime });
+      if (!clip) throw new HttpError(429, 'clip_limit', 'Watch links are at their limit. You can still share or save your video.');
+      return response(clip);
+    }
+    if (body.action !== 'publish') throw new HttpError(400, 'clip_action', 'Invalid share action.');
+    const clip = await rpc<Clip | null>('clip_pending', params);
+    if (!clip) throw new HttpError(404, 'clip_missing', 'This upload expired. You can still save your video.');
+    if (!clip.published) {
+      const sample = await storage(`/authenticated/${clipBucket}/${id}`, 'GET', undefined, 'bytes=0-11');
+      if (sample.status !== 206) {
+        await sample.body?.cancel();
+        throw new HttpError(400, 'clip_upload', 'The video upload is incomplete. Try again.');
+      }
+      const bytes = new Uint8Array(await sample.arrayBuffer());
+      const valid = clip.mime === 'video/mp4'
+        ? String.fromCharCode(...bytes.subarray(4, 8)) === 'ftyp'
+        : bytes[0] === 0x1a && bytes[1] === 0x45 && bytes[2] === 0xdf && bytes[3] === 0xa3;
+      if (!valid || !await rpc<boolean>('clip_publish', params)) {
+        throw new HttpError(400, 'clip_upload', 'The uploaded video could not be opened.');
+      }
+    }
+    return response({ path: `/watch/?v=${id}` });
+  }
+
   return async (request: Request): Promise<Response> => {
     if (request.headers.get('x-wordsoup-proxy') !== config.proxySecret) return response({ code: 'missing', error: 'Route unavailable.' }, 404);
     const parsed = new URL(request.url);
@@ -120,6 +168,21 @@ export function makeApi(config: ApiConfig, requestUpstream = fetch) {
     const day = easternDateKey();
     const ip = request.headers.get('x-wordsoup-client')?.slice(0, 64) ?? 'unknown';
     try {
+      if (route === 'watch' && request.method === 'GET') {
+        const id = parsed.searchParams.get('id');
+        if (!id || !uuid.test(id)) throw new HttpError(404, 'clip_missing', 'This watch link is unavailable.');
+        const ipBucket = hex(await sign(`ip:${day}:${ip}`)).slice(0, 32);
+        await limit(`ip:watch:${ipBucket}`, 60, 60);
+        const expiresIn = await rpc<number | null>('clip_watch', { p_id: id });
+        if (!expiresIn) throw new HttpError(404, 'clip_missing', 'This watch link is unavailable or expired.');
+        const signed = await storage(`/sign/${clipBucket}/${id.toLowerCase()}`, 'POST', { expiresIn });
+        if (!signed.ok) throw new HttpError(404, 'clip_missing', 'This video is unavailable.');
+        const { signedURL } = await signed.json() as { signedURL?: string };
+        if (!signedURL?.startsWith(`/object/sign/${clipBucket}/${id.toLowerCase()}?token=`)) {
+          throw new HttpError(503, 'clip_storage', 'Video playback is temporarily unavailable.');
+        }
+        return response({ url: `${url}/storage/v1${signedURL}` });
+      }
       if (route === 'leaderboard' && request.method === 'GET') {
         const period = parsed.searchParams.get('period') ?? 'daily';
         const page = Number(parsed.searchParams.get('page') ?? 0);
@@ -131,7 +194,7 @@ export function makeApi(config: ApiConfig, requestUpstream = fetch) {
       }
 
       const isRead = (route === 'profile' || route === 'admin' || route === 'around') && request.method === 'GET';
-      const isWrite = ['start', 'finish', 'bonus', 'bonusfinish', 'username', 'moderate', 'error'].includes(route ?? '') && request.method === 'POST';
+      const isWrite = ['start', 'finish', 'bonus', 'bonusfinish', 'username', 'moderate', 'error', 'share-run'].includes(route ?? '') && request.method === 'POST';
       if (!isRead && !isWrite) throw new HttpError(404, 'missing', 'Route unavailable.');
 
       const ipBucket = hex(await sign(`ip:${day}:${ip}`)).slice(0, 32);
@@ -156,6 +219,7 @@ export function makeApi(config: ApiConfig, requestUpstream = fetch) {
         return response(admin);
       }
       const body = await readBody(request);
+      if (route === 'share-run') return await shareRun(body, user.id);
       if (route === 'start') {
         if (body.version !== VERSION) throw new HttpError(409, 'version', 'Reload Word Soup before playing ranked.');
         const seed = new DataView(await sign(`daily:${day}:${RULES_VERSION}`)).getUint32(0);

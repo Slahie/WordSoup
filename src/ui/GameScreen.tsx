@@ -15,6 +15,7 @@ import {
 import { Icon } from './Icon';
 import type { SceneLayout } from './Kitchen';
 import { rectOf } from './TitleScreen';
+import { recordRun, type RunVideo } from './run-video';
 
 interface HudSnap {
   score: number;
@@ -82,7 +83,7 @@ interface Props {
   /** Record a replay so an extra bowl can earn verified lifetime points. */
   earning?: boolean;
   onStarted: (empty: RunSummary) => void;
-  onFinish: (summary: RunSummary, events?: ReplayEvent[]) => void;
+  onFinish: (summary: RunSummary, events?: ReplayEvent[], video?: RunVideo) => void;
   onQuit: (summary: RunSummary, started: boolean) => void;
   onLayout: (l: SceneLayout) => void;
   /** Live 1v1 opponent. The clock can't be paused in a match. */
@@ -147,7 +148,12 @@ export function GameScreen(p: Props) {
     const session = new GameSession({ mode: p.mode, seed: p.seed ?? dailySeed(p.dateKey), dict: p.dict });
     const eng = new SoupEngine(canvasRef.current!, session, getSettings, p.ranked || !!p.earning);
     engineRef.current = eng;
-    eng.onFrame = (s) => hud.update(s);
+    let recording: ReturnType<typeof recordRun>;
+    let video: RunVideo | undefined;
+    eng.onFrame = (s) => {
+      hud.update(s);
+      if (s.status === 'playing') recording?.frame(s.paused);
+    };
     const timers: number[] = [];
 
     const onEvent = (e: SessionEvent) => {
@@ -170,12 +176,13 @@ export function GameScreen(p: Props) {
           shout(phaseBanner(e.index));
           break;
         case 'end':
+          video = recording?.stop();
           setStage('over');
           setForfeit(false);
           shout(TIMES_UP_BANNER);
           timers.push(window.setTimeout(() => {
             const trace = eng.ranked && !rankInterrupted.current && !eng.ranked.overflow ? eng.ranked.events : undefined;
-            props.current.onFinish(session.summary(), trace);
+            props.current.onFinish(session.summary(), trace, video);
           }, RESULTS_DELAY_SECONDS * 1000));
           break;
       }
@@ -188,6 +195,7 @@ export function GameScreen(p: Props) {
     shout(READY_BANNER);
     timers.push(window.setTimeout(() => {
       session.start();
+      recording = recordRun(eng.renderer.buffer);
       props.current.onStarted(session.summary());
       audio.countdown(true);
       audio.startMusic();
@@ -204,6 +212,7 @@ export function GameScreen(p: Props) {
           setInterrupted(true);
         }
         session.setPaused(true);
+        recording?.frame(true);
         setPaused(true);
       }
     };
@@ -212,6 +221,7 @@ export function GameScreen(p: Props) {
     return () => {
       timers.forEach(clearTimeout);
       off();
+      if (!video) recording?.stop(true);
       eng.stop();
       engineRef.current = null;
       audio.stopMusic();
