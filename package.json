@@ -16,6 +16,7 @@
     "build:verifier": "node scripts/build-verifier.mjs",
     "test": "npm run simcheck && npm run studiocheck && npm run rankedcheck && npm run build",
     "rankedcheck": "node scripts/run-ts.mjs scripts/ranked-check.ts",
+    "versuscheck": "node scripts/run-ts.mjs scripts/versus-check.ts",
     "e2e": "playwright test",
     "render:social": "node scripts/render-social.mjs",
     "deploy:local": "node scripts/deploy-local.mjs",

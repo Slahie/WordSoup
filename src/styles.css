@@ -214,17 +214,26 @@ button {
 /* ---------- Title screen ---------- */
 
 /* Three zones: title pinned to the top, buttons to the bottom, the bowl fills the middle. */
-.title-links {
-  display: flex;
-  justify-content: center;
-  flex-wrap: wrap;
-  gap: 0.25rem 1rem;
+.title-credit {
+  margin: 0;
+  width: 100%;
+  text-align: center;
   font-size: 0.875rem;
+  color: var(--muted);
+  text-shadow: 2px 2px 0 var(--ink);
 }
 
-.title-links a {
-  color: var(--text);
-  text-underline-offset: 0.2em;
+/* Daily bowl number: small, tucked under the top-left corner button. */
+.bowl-tag {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 2px;
+  font-family: var(--pixel);
+  font-size: 8px;
+  color: var(--muted);
+  text-shadow: 1px 1px 0 var(--ink);
+  pointer-events: none;
+  white-space: nowrap;
 }
 
 .bowl-status {
@@ -319,13 +328,6 @@ button {
   align-items: center;
   gap: 12px;
   padding-bottom: 16px;
-}
-.title .sub {
-  font-family: var(--pixel);
-  font-size: clamp(12px, 1.4vw, 17px);
-  color: var(--pasta);
-  margin: 2px 0 0;
-  text-shadow: 2px 2px 0 var(--ink);
 }
 .title .tag {
   font-size: clamp(15px, 4.2vw, 24px);
@@ -955,3 +957,36 @@ button {
   display: flex;
   align-items: center;
 }
+
+/* ---------- Multiplayer 1v1 ---------- */
+
+.board-bowl { margin-top: 0.75rem; }
+.bowl-status.versus { color: var(--gold); }
+.versus-actions { display: flex; flex-wrap: wrap; gap: 0.6rem; margin: 1rem 0; }
+.versus-join input {
+  width: 9rem;
+  font-family: var(--pixel);
+  font-size: 14px;
+  letter-spacing: 0.2em;
+  text-transform: uppercase;
+}
+.versus-code {
+  font-family: var(--pixel);
+  font-size: clamp(22px, 7vw, 34px);
+  letter-spacing: 0.25em;
+  color: var(--gold);
+  text-shadow: 3px 3px 0 var(--ink);
+  margin: 0.5rem 0 0.75rem;
+  user-select: all;
+}
+.versus-wait { color: var(--pasta); }
+.versus-status { color: var(--broth-hi); }
+.versus-outcome { text-align: center; }
+.versus-outcome .big { font-family: var(--pixel); font-size: clamp(16px, 4.5vw, 24px); }
+.versus-outcome.win .big { color: var(--gold); }
+.versus-outcome.lose .big { color: var(--broth-hi); }
+.versus-outcome p { margin: 0.6rem 0 0; }
+.versus-table { width: 100%; border-collapse: collapse; }
+.versus-table th, .versus-table td { padding: 0.35rem 0.4rem; border-bottom: 1px solid var(--line); text-align: right; }
+.versus-table th[scope=row], .versus-table thead th:first-child { text-align: left; color: var(--muted); font-weight: normal; }
+.versus-table thead th { color: var(--pasta); overflow-wrap: anywhere; }

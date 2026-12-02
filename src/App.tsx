@@ -18,17 +18,24 @@ import { KitchenBackground, sameLayout, type SceneLayout } from './ui/Kitchen';
 import { Menu } from './ui/Menu';
 import { ResultsScreen } from './ui/ResultsScreen';
 import { TitleScreen } from './ui/TitleScreen';
+import { VersusResults, type OpponentState } from './ui/VersusResults';
+import { versusResult, type Match } from './online/match';
 
 // Developer-only content studio. __SOUP_STUDIO__ is false in public builds, so this import is compiled out.
 const StudioGate = __SOUP_STUDIO__ ? lazy(() => import('./studio-gate/StudioGate')) : null;
 const OnlineDialog = lazy(() => import('./ui/OnlineDialog'));
+const MultiplayerDialog = lazy(() => import('./ui/MultiplayerDialog'));
 
 type Mode = 'daily' | 'practice';
 type Screen =
   | { name: 'title' }
   | { name: 'game'; mode: Mode; key: number; day: string; ticket?: Ticket; seed?: number }
   | { name: 'results'; mode: Mode; day: string; summary: RunSummary; outcome: RecordOutcome | null;
-      fresh: boolean; ticket?: Ticket; seed?: number; rankingNote?: string };
+      fresh: boolean; ticket?: Ticket; seed?: number; rankingNote?: string }
+  | { name: 'versus'; key: number; seed: number; round: number }
+  | { name: 'versus-results'; round: number; summary: RunSummary };
+
+const freshOpponent = (name: string): OpponentState => ({ name, score: 0, words: 0, final: null, left: false, wantsRematch: false });
 
 /** Pixel size shared by every screen (matches the gameplay bowl), so the kitchen never changes resolution. */
 function pixelScale(vp: Viewport): number {
@@ -50,6 +57,10 @@ export default function App() {
   const [starting, setStarting] = useState(false);
   const startRequest = useRef<AbortController | null>(null);
   const [restoring, setRestoring] = useState(false);
+  const [lobbyOpen, setLobbyOpen] = useState(false);
+  const [match, setMatch] = useState<Match | null>(null);
+  const [opponent, setOpponent] = useState<OpponentState | null>(null);
+  const [rematchSent, setRematchSent] = useState(false);
   const bowl = bowlNumber(dateKey);
 
   const loadDict = useCallback(() => {
@@ -91,6 +102,43 @@ export default function App() {
     }
     setStudioOpen(open);
   }, []);
+
+  // 1v1: follow the opponent for the life of the match.
+  useEffect(() => {
+    if (!match) return;
+    const off = match.on((e) => {
+      switch (e.type) {
+        case 'start':
+          audio.unlock();
+          setRematchSent(false);
+          setOpponent(freshOpponent(match.opponent?.name ?? 'Opponent'));
+          setScreen({ name: 'versus', key: Date.now(), seed: e.seed, round: e.round });
+          break;
+        case 'score':
+          setOpponent((o) => o && { ...o, score: e.score, words: e.words });
+          break;
+        case 'final':
+          setOpponent((o) => o && { ...o, final: e.result, score: e.result.score, words: e.result.words });
+          break;
+        case 'rematch':
+          setOpponent((o) => o && { ...o, wantsRematch: true });
+          break;
+        case 'left':
+          setOpponent((o) => o && { ...o, left: true, wantsRematch: false });
+          break;
+      }
+    });
+    return () => { off(); };
+  }, [match]);
+  useEffect(() => () => match?.leave(), [match]);
+
+  const leaveMatch = () => {
+    match?.leave();
+    setMatch(null);
+    setOpponent(null);
+    setRematchSent(false);
+    setScreen({ name: 'title' });
+  };
 
   const record = getDailyRecord(dateKey);
 
@@ -156,7 +204,7 @@ export default function App() {
           dictState={dictState}
           record={record}
           onStart={() => { void start(); }}
-          onViewResult={() => record && setScreen({ name: 'results', mode: 'daily', day: dateKey, summary: record.summary, seed: record.seed, outcome: null, fresh: false })}
+          onMultiplayer={onlineEnabled ? () => { audio.unlock(); audio.click(); setLobbyOpen(true); } : undefined}
           starting={starting}
           onUnranked={onlineEnabled ? () => play('practice', dateKey, undefined, record?.seed) : undefined}
           onOnline={setOnline}
@@ -188,6 +236,43 @@ export default function App() {
         />
       )}
 
+      {!studioOpen && screen.name === 'versus' && dict && match && opponent && (
+        <GameScreen
+          key={screen.key}
+          vp={vp}
+          mode="practice"
+          dateKey={dateKey}
+          dict={dict}
+          seed={screen.seed}
+          ranked={false}
+          versus={{ name: opponent.name, score: opponent.score, left: opponent.left }}
+          onScore={(score, words) => match.sendScore(score, words)}
+          onStarted={() => {}}
+          onFinish={(summary) => {
+            match.sendFinal(versusResult(summary));
+            setScreen({ name: 'versus-results', round: screen.round, summary });
+          }}
+          onQuit={() => {
+            leaveMatch();
+            showToast('You left the match.');
+          }}
+          onLayout={onLayout}
+        />
+      )}
+
+      {!studioOpen && screen.name === 'versus-results' && opponent && (
+        <VersusResults
+          round={screen.round}
+          summary={screen.summary}
+          opponent={opponent}
+          rematchSent={rematchSent}
+          scale={scale}
+          onRematch={() => { setRematchSent(true); match?.requestRematch(); }}
+          onMenu={leaveMatch}
+          onLayout={onLayout}
+        />
+      )}
+
       {!studioOpen && screen.name === 'results' && (
         <ResultsScreen
           vp={vp}
@@ -212,7 +297,19 @@ export default function App() {
 
       {menu && !studioOpen && <Menu initialTab={menu} onClose={() => setMenu(null)} />}
       {online && !studioOpen && <Suspense fallback={null}>
-        <OnlineDialog screen={online} onClose={() => setOnline(null)} />
+        <OnlineDialog screen={online} bowl={bowl} onClose={() => setOnline(null)} />
+      </Suspense>}
+      {lobbyOpen && !studioOpen && <Suspense fallback={null}>
+        <MultiplayerDialog
+          onClose={() => setLobbyOpen(false)}
+          onStart={(m, seed) => {
+            setLobbyOpen(false);
+            setMatch(m);
+            setRematchSent(false);
+            setOpponent(freshOpponent(m.opponent?.name ?? 'Opponent'));
+            setScreen({ name: 'versus', key: Date.now(), seed, round: m.round });
+          }}
+        />
       </Suspense>}
       {StudioGate && (
         <Suspense fallback={null}>

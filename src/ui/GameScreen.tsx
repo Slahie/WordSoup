@@ -83,6 +83,9 @@ interface Props {
   onFinish: (summary: RunSummary, events?: ReplayEvent[]) => void;
   onQuit: (summary: RunSummary, started: boolean) => void;
   onLayout: (l: SceneLayout) => void;
+  /** Live 1v1 opponent. The clock can't be paused in a match. */
+  versus?: { name: string; score: number; left: boolean };
+  onScore?: (score: number, words: number) => void;
 }
 
 /** Height of everything under the bowl: gap, HUD bar, word line and padding. */
@@ -101,6 +104,7 @@ export function GameScreen(p: Props) {
   const snap = useSyncExternalStore(hud.subscribe, hud.get);
   const [stage, setStage] = useState<'ready' | 'playing' | 'over'>('ready');
   const [paused, setPaused] = useState(false);
+  const [forfeit, setForfeit] = useState(false);
   const [popups, setPopups] = useState<Popup[]>([]);
   const [banner, setBanner] = useState<Banner | null>(null);
   const [feedback, setFeedback] = useState<Feedback | null>(null);
@@ -127,6 +131,7 @@ export function GameScreen(p: Props) {
       if (fb) say(fb.text, fb.kind);
       switch (e.type) {
         case 'word': {
+          props.current.onScore?.(session.score, session.found.length);
           if (e.comboUp) setJolt((j) => j + 1);
           const cx = e.removed.reduce((s, b) => s + b.rx, 0) / e.removed.length;
           const cy = e.removed.reduce((s, b) => s + b.ry, 0) / e.removed.length;
@@ -141,6 +146,7 @@ export function GameScreen(p: Props) {
           break;
         case 'end':
           setStage('over');
+          setForfeit(false);
           shout(TIMES_UP_BANNER);
           timers.push(window.setTimeout(() => {
             const trace = eng.ranked && !rankInterrupted.current && !eng.ranked.overflow ? eng.ranked.events : undefined;
@@ -165,6 +171,7 @@ export function GameScreen(p: Props) {
     }, READY_SECONDS * 1000));
 
     const onVis = () => {
+      if (props.current.versus) return; // a 1v1 clock keeps running
       if (document.hidden && session.status === 'playing') {
         if (eng.ranked) {
           rankInterrupted.current = true;
@@ -201,7 +208,8 @@ export function GameScreen(p: Props) {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== 'Escape') return;
-      if (paused) resume();
+      if (p.versus) setForfeit((f) => !f && stage === 'playing');
+      else if (paused) resume();
       else pause();
     };
     window.addEventListener('keydown', onKey);
@@ -241,6 +249,9 @@ export function GameScreen(p: Props) {
     p.onQuit(s.summary(), started);
   };
 
+  const versusText = p.versus && (p.versus.left
+    ? `${p.versus.name} left · You win`
+    : `VS ${p.versus.name} · ${p.versus.score.toLocaleString()}`);
   const heat = snap.combo;
   const showWord = snap.selecting && snap.word;
   const potentialText = potentialParts(snap.selecting, snap.potential, snap.status, snap.tier, snap.nextCombo);
@@ -250,16 +261,24 @@ export function GameScreen(p: Props) {
   return (
     <div className="screen game" ref={rootRef}>
       <div className="corner left" data-keep>
-        <button className="btn btn-icon" aria-label="Pause" onClick={pause} disabled={stage !== 'playing'}>
-          <Icon name="pause" />
-        </button>
+        {p.versus ? (
+          <button className="btn btn-icon" aria-label="Leave match" onClick={() => setForfeit(true)} disabled={stage !== 'playing'}>
+            <Icon name="pause" />
+          </button>
+        ) : (
+          <button className="btn btn-icon" aria-label="Pause" onClick={pause} disabled={stage !== 'playing'}>
+            <Icon name="pause" />
+          </button>
+        )}
       </div>
       <div className="corner right" data-keep>
         <button className="btn btn-icon" aria-label={settings.muted ? 'Unmute' : 'Mute'} onClick={() => updateSettings({ muted: !settings.muted })}>
           <Icon name={settings.muted ? 'mute' : 'sound'} />
         </button>
       </div>
-      <div className="bowl-status" data-keep>{p.ranked && !interrupted ? 'Ranked bowl' : 'Unranked bowl'}</div>
+      <div className={`bowl-status ${p.versus ? 'versus' : ''}`} data-keep aria-live={p.versus ? 'polite' : undefined}>
+        {versusText || (p.ranked && !interrupted ? 'Ranked bowl' : 'Unranked bowl')}
+      </div>
 
       <div ref={wrapRef} className={`bowl-wrap ${settings.scanlines ? 'scan' : ''}`} style={{ width: css, height: css }}>
         <canvas
@@ -282,6 +301,20 @@ export function GameScreen(p: Props) {
           <div key={banner.id} className={`banner ${banner.big ? 'big' : ''} ${banner.stay ? 'stay' : ''} ${banner.top ? 'top' : ''}`} onAnimationEnd={() => !banner.stay && setBanner(null)}>
             {banner.text}
             {banner.sub && <small>{banner.sub}</small>}
+          </div>
+        )}
+        {forfeit && stage === 'playing' && (
+          <div className="cover">
+            <div className="panel">
+              <h2>LEAVE MATCH?</h2>
+              <p>The clock keeps running. Leaving forfeits the match.</p>
+              <button className="btn btn-primary" onClick={() => setForfeit(false)} autoFocus>
+                <Icon name="play" /> Keep playing
+              </button>
+              <button className="btn" onClick={quit}>
+                Forfeit
+              </button>
+            </div>
           </div>
         )}
         {paused && (

@@ -91,9 +91,6 @@ function SettingsPanel() {
         }} />
         Allow ads after verified games
       </label>}
-      <p className="center-note" style={{ marginTop: 12 }}>
-        Reduced motion calms steam, splashes and pop-ups. The soup itself moves the same for everyone.
-      </p>
     </div>
   );
 }

@@ -25,7 +25,7 @@ interface Props {
   pending: boolean;
   restoring: boolean;
   onRetryRanked: () => void;
-  onViewResult: () => void;
+  onMultiplayer?: () => void;
   onMenu: (tab: 'settings' | 'help') => void;
   onRetry: () => void;
   onLayout: (l: SceneLayout) => void;
@@ -106,6 +106,9 @@ export function TitleScreen(p: Props) {
         >
           <Icon name={settings.muted ? 'mute' : 'sound'} />
         </button>
+        <span className="bowl-tag" title={`Daily Bowl ${formatBowlNumber(p.bowl)}`} aria-label={`Daily Bowl ${formatBowlNumber(p.bowl)}`} data-keep>
+          {formatBowlNumber(p.bowl)}
+        </span>
       </div>
       <div className="corner right" data-keep>
         <button className="btn btn-icon" aria-label="How to play" onClick={() => p.onMenu('help')}>
@@ -121,9 +124,6 @@ export function TitleScreen(p: Props) {
         <div className="logo" data-keep>
           <PastaWord text="WORD SOUP" scale={logoScale} animate label="Word Soup" />
         </div>
-        <p className="sub" data-keep>
-          THE DAILY BOWL {formatBowlNumber(p.bowl)}
-        </p>
         <p className="tag" data-keep>
           90 Seconds. How many words can you get?
         </p>
@@ -159,9 +159,9 @@ export function TitleScreen(p: Props) {
               )}
             </button>
           )}
-          {played && (
-            <button className="btn" onClick={p.onViewResult}>
-              Local result: {p.record!.summary.score.toLocaleString()}
+          {p.onMultiplayer && (
+            <button className="btn" onClick={p.onMultiplayer} disabled={p.dictState !== 'ready' || p.starting}>
+              Multiplayer
             </button>
           )}
         </div>
@@ -180,10 +180,7 @@ export function TitleScreen(p: Props) {
               ? `NEXT BOWL IN ${formatCountdown(secondsUntilNextBowl())}`
               : p.onUnranked ? 'Your first online bowl today counts for the leaderboard.' : 'Daily scores are saved on this device.'}
         </div>
-        <nav aria-label="Word Soup information" className="title-links" data-keep>
-          <span>Slahie Studios</span>
-          <a href="/how-to-play/">Game guides</a>
-        </nav>
+        <p className="title-credit" data-keep>Slahie Studios</p>
       </footer>
     </div>
   );

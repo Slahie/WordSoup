@@ -5,13 +5,14 @@ import {
   type AdminReport, type Board, type Period, type PlayerProfile,
 } from '../online/client';
 import { captchaToken } from '../online/captcha';
+import { formatBowlNumber } from '../game/daily';
 
 const periods: [Period, string][] = [['daily', 'Daily'], ['weekly', 'Weekly'], ['all', 'All time'], ['skill', 'Skill']];
 const message = (error: unknown) => error instanceof Error ? error.message : 'Online play is temporarily unavailable.';
 const format = (value: number) => value.toLocaleString();
 const displayName = (name: string) => name.startsWith('guest_') ? `Guest ${name.slice(-7).toUpperCase()}` : name;
 
-export default function OnlineDialog({ screen, onClose }: { screen: 'leaderboard' | 'account'; onClose: () => void }) {
+export default function OnlineDialog({ screen, bowl, onClose }: { screen: 'leaderboard' | 'account'; bowl: number; onClose: () => void }) {
   const ref = useRef<HTMLDialogElement>(null);
   useEffect(() => {
     const dialog = ref.current;
@@ -25,12 +26,12 @@ export default function OnlineDialog({ screen, onClose }: { screen: 'leaderboard
         <button type="button" className="btn" onClick={onClose}>Close</button>
       </header>
       {!onlineEnabled ? <p>Online play is unavailable. You can still play on this device.</p>
-        : screen === 'leaderboard' ? <Leaderboard /> : <Account />}
+        : screen === 'leaderboard' ? <Leaderboard bowl={bowl} /> : <Account />}
     </dialog>
   );
 }
 
-function Leaderboard() {
+function Leaderboard({ bowl }: { bowl: number }) {
   const [period, setPeriod] = useState<Period>('daily');
   const [page, setPage] = useState(0);
   const [board, setBoard] = useState<Board | null>(null);
@@ -50,6 +51,7 @@ function Leaderboard() {
       {periods.map(([id, label]) => <button key={id} className="btn" aria-pressed={period === id}
         onClick={() => { setPeriod(id); setPage(0); }}>{label}</button>)}
     </div>
+    {period === 'daily' && <h3 className="board-bowl">Daily Bowl {formatBowlNumber(bowl)}</h3>}
     {failure ? <div role="status"><p>{failure}</p><button className="btn" onClick={() => setRetry(retry + 1)}>Try again</button></div>
       : !board ? <p role="status">Loading scores…</p>
       : board.rows.length === 0 ? <p>No verified results for this period yet.</p>

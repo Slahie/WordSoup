@@ -13,7 +13,11 @@ export interface ShareInfo {
   streak: number;
   practice: boolean;
   percentile: number | null; // only from real ranked data; null hides the line
+  rank: { place: number; players: number } | null; // verified daily placement; null hides the line
 }
+
+const placeText = (r: { place: number; players: number }) =>
+  `#${r.place.toLocaleString('en-US')} OF ${r.players.toLocaleString('en-US')}`;
 
 const site = () => 'wordsoup.io';
 
@@ -21,7 +25,10 @@ const site = () => 'wordsoup.io';
 export function shareText(i: ShareInfo): string {
   const s = i.summary;
   const lines = [`WORD SOUP ${formatBowlNumber(i.bowl)}${i.practice ? ' (UNRANKED)' : ''}`, ''];
-  if (i.percentile !== null) lines.push(`🏆 TOP ${Math.max(1, Math.round(100 - i.percentile))}%`);
+  if (i.rank) {
+    const top = i.percentile !== null ? ` · TOP ${Math.max(1, Math.round(100 - i.percentile))}%` : '';
+    lines.push(`🏆 RANK ${placeText(i.rank)}${top}`);
+  }
   lines.push(`⭐ ${s.score.toLocaleString('en-US')} POINTS`);
   lines.push(`🔤 ${s.words.length} WORD${s.words.length === 1 ? '' : 'S'}`);
   lines.push(`🔥 ${s.maxCombo.toFixed(1)}× COMBO`);
@@ -134,6 +141,7 @@ export async function makeShareCard(i: ShareInfo): Promise<Blob> {
     text(t, L, y, 16, color);
     y += 34;
   };
+  if (i.rank) row(`RANK ${placeText(i.rank)}`, PAL.gold);
   if (i.percentile !== null) row(`TOP ${Math.max(1, Math.round(100 - i.percentile))}%`, PAL.gold);
   row(`${s.words.length} WORDS`);
   row(`${s.maxCombo.toFixed(1)}x COMBO`, PAL.brothHi);

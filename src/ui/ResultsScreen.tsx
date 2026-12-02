@@ -61,7 +61,8 @@ export function ResultsScreen(p: Props) {
   const practice = p.mode === 'practice';
   const top = rank ? Math.ceil(rank.rank * 100 / rank.players) : null;
   const info: ShareInfo = { bowl: p.bowl, summary: rank ? { ...s, score: rank.score } : s,
-    streak: p.streak, practice: !rank, percentile: top !== null && rank && rank.players >= 20 ? 100 - top : null };
+    streak: p.streak, practice: !rank, percentile: top !== null && rank && rank.players >= 20 ? 100 - top : null,
+    rank: rank ? { place: rank.rank, players: rank.players } : null };
 
   const verify = useCallback(async () => {
     if (!p.ticket || verifying.current) return;

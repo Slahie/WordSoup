@@ -48,11 +48,33 @@ test('mobile layout and unreachable API allow an unranked game without signing i
   const start = page.getByRole('button', { name: 'Start cooking' });
   await expect(start).toBeInViewport({ ratio: 1 });
   await expect(page.getByText('Slahie Studios', { exact: true })).toBeInViewport({ ratio: 1 });
+  await expect(page.getByRole('link', { name: 'Game guides' })).toHaveCount(0);
+  await expect(page.getByText(/Local result/)).toHaveCount(0);
+  await expect(page.getByText(/THE DAILY BOWL/)).toHaveCount(0);
+  await expect(page.locator('.bowl-tag')).toHaveText(/^#\d{3}$/);
+  await page.screenshot({ path: 'test-results/title-320.png' });
   await start.click();
   await expect(page.getByText('Unranked bowl', { exact: true })).toBeVisible();
   await expect(page.getByRole('timer')).toBeVisible();
   expect(signUps).toBe(0);
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
+});
+
+test('multiplayer lobby offers random, hosted and code matches', async ({ page }) => {
+  await page.route('https://auth.wordsoup.test/**', (route) => route.abort());
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Multiplayer', exact: true }).click();
+  const lobby = page.getByRole('dialog', { name: 'Multiplayer 1v1' });
+  await expect(lobby.getByRole('button', { name: 'Find a random match' })).toBeVisible();
+  await expect(lobby.getByRole('button', { name: 'Host a lobby' })).toBeVisible();
+  const code = lobby.getByLabel('Join a friend’s lobby');
+  await code.fill('ab-c');
+  await expect(code).toHaveValue('ABC');
+  await lobby.getByRole('button', { name: 'Join', exact: true }).click();
+  await expect(lobby.getByText('Enter the 5-character lobby code.')).toBeVisible();
+  await page.screenshot({ path: 'test-results/multiplayer-lobby.png' });
+  await lobby.getByRole('button', { name: 'Close' }).click();
+  await expect(lobby).toHaveCount(0);
 });
 
 test('email verification accepts a code and disabled Google sign-in is explained', async ({ page }) => {
