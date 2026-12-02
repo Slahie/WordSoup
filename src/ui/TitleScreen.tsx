@@ -181,7 +181,7 @@ export function TitleScreen(p: Props) {
               : p.onUnranked ? 'Your first online bowl today counts for the leaderboard.' : 'Daily scores are saved on this device.'}
         </div>
         <nav aria-label="Word Soup information" className="title-links" data-keep>
-          <a href="/about/">Slahie Studios</a>
+          <span>Slahie Studios</span>
           <a href="/how-to-play/">Game guides</a>
         </nav>
       </footer>

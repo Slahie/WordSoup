@@ -6,7 +6,7 @@ import { fitGameBowl } from './game/engine';
 import type { RunSummary } from './game/session';
 import type { ReplayEvent } from './game/ranked';
 import {
-  ApiError, authClient, hasPendingResult, onlineEnabled, preserveResult, reportError, sendPending, startRanked, type Ticket,
+  ApiError, hasPendingResult, onlineEnabled, preserveResult, reportError, sendPending, startRanked, type Ticket,
 } from './online/client';
 import {
   currentStreak, getDailyRecord, markDailyStarted, personalBest, recordDaily, type RecordOutcome,
@@ -66,7 +66,6 @@ export default function App() {
   useEffect(() => {
     const params = new URLSearchParams(location.search);
     if (onlineEnabled && (params.has('code') || params.has('error'))) {
-      void authClient().catch(() => {});
       setOnline('account');
     }
   }, []);

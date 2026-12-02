@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import type { Session } from '@supabase/supabase-js';
 import {
-  authClient, currentSession, ensureGuest, getAdmin, getBoard, getProfile, moderate, onlineEnabled, setUsername,
+  authClient, currentSession, ensureGuest, getAdmin, getBoard, getProfile, googleSignInAvailable, moderate, onlineEnabled, setUsername,
   type AdminReport, type Board, type Period, type PlayerProfile,
 } from '../online/client';
 import { captchaToken } from '../online/captcha';
@@ -82,14 +82,25 @@ function Account() {
   const [ready, setReady] = useState(false);
   const [admin, setAdmin] = useState(false);
   const [existing, setExisting] = useState(false);
+  const [googleAvailable, setGoogleAvailable] = useState<boolean | null>(null);
 
   useEffect(() => {
     let active = true;
-    const error = new URL(location.href).searchParams.get('error');
-    if (error) setStatus('Account linking did not finish. Try another sign-in method.');
-    currentSession().then((value) => { if (active) setSession(value); })
+    const params = new URLSearchParams(location.search);
+    const failed = params.has('error');
+    const returning = failed || params.has('code');
+    currentSession().then((value) => {
+      if (!active) return;
+      setSession(value);
+      if (returning) {
+        setStatus(!failed && value && !value.user.is_anonymous
+          ? 'Signed in to Word Soup.'
+          : 'Sign-in did not finish. Request a new email or try signing in again in this browser.');
+      }
+    })
       .catch((error: unknown) => { if (active) setStatus(message(error)); })
       .finally(() => { if (active) setReady(true); });
+    googleSignInAvailable().catch(() => false).then((available) => { if (active) setGoogleAvailable(available); });
     return () => { active = false; };
   }, []);
 
@@ -119,13 +130,15 @@ function Account() {
     await run(async () => {
       const { auth } = await authClient();
       if (pending) {
-        const result = await auth.verifyOtp({ type: pending, email, token: otp });
+        const result = await auth.verifyOtp({ type: pending, email, token: otp.trim() });
         if (result.error) throw result.error;
-        setSession(result.data.session ?? await currentSession());
+        const verified = result.data.session ?? await currentSession();
+        if (!verified || verified.user.is_anonymous) throw new Error('Sign-in did not finish. Try requesting a new code.');
+        setSession(verified);
         setPending(null);
         setOtp('');
         setReload((value) => value + 1);
-        setStatus('Email verified.');
+        setStatus('Email verified. You’re signed in to Word Soup.');
         return;
       }
       const link = !!session?.user.is_anonymous && !existing;
@@ -136,7 +149,7 @@ function Account() {
         } });
       if (result.error) throw result.error;
       setPending(link ? 'email_change' : 'email');
-      setStatus('Check your inbox for the sign-in link or code.');
+      setStatus('Enter the code from your email. If the email has a sign-in link, open it in this browser.');
     });
   }
 
@@ -194,16 +207,21 @@ function Account() {
       <h3>{existing ? 'Sign in to an existing account' : session ? 'Keep your guest progress' : 'Sign in or create an account'}</h3>
       {session && <p>{existing ? 'This browser will switch to the existing account and show that account’s progress.'
         : 'Connect an unused email address or Google account to keep your existing online progress.'}</p>}
-      <button className="btn" disabled={busy} onClick={google}>{session && !existing ? 'Connect Google' : 'Continue with Google'}</button>
+      <button className="btn" disabled={busy || googleAvailable !== true} onClick={google}>{session && !existing ? 'Connect Google' : 'Continue with Google'}</button>
+      {googleAvailable === false && <p>Google sign-in is currently unavailable.</p>}
       <form className="online-form" onSubmit={(event) => { void emailAction(event); }}>
         <label htmlFor="account-email">Email address</label>
         <input id="account-email" type="email" autoComplete="email" required readOnly={Boolean(pending)}
           value={email} onChange={(event) => setEmail(event.target.value)} />
         {pending && <><label htmlFor="email-code">Email code</label>
-          <input id="email-code" inputMode="numeric" autoComplete="one-time-code" value={otp}
+          <input id="email-code" inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]+" value={otp}
             onChange={(event) => setOtp(event.target.value)} required /></>}
-        <button className="btn" disabled={busy}>{pending ? 'Verify code' : 'Send an email link'}</button>
-        {pending && <button type="button" className="btn" disabled={busy} onClick={() => setPending(null)}>Change email</button>}
+        <button className="btn" disabled={busy}>{pending ? 'Verify code' : 'Send sign-in email'}</button>
+        {pending && <button type="button" className="btn" disabled={busy} onClick={() => {
+          setPending(null);
+          setOtp('');
+          setStatus('');
+        }}>Change email</button>}
       </form>
       {session && <button className="btn" disabled={busy || Boolean(pending)} onClick={() => setExisting(!existing)}>
         {existing ? 'Keep this guest' : 'Use an existing account'}

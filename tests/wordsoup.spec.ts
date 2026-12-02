@@ -18,16 +18,19 @@ test('Slahie Studios credits, canonical pages and production isolation', async (
   page.on('request', (req) => { if (/googlesyndication|doubleclick|fundingchoices/.test(req.url())) adRequests.push(req.url()); });
   await page.goto('/#studio');
   await expect(page).toHaveTitle(/Slahie Studios/);
-  await expect(page.getByRole('link', { name: 'Slahie Studios' })).toBeVisible();
+  await expect(page.getByText('Slahie Studios', { exact: true })).toBeVisible();
+  await expect(page.locator('a[href="/about/"]')).toHaveCount(0);
   await expect(page.getByRole('dialog')).toHaveCount(0);
   expect(await page.evaluate(() => '__soup' in window)).toBe(false);
-  await page.getByRole('link', { name: 'Slahie Studios' }).click();
+  await page.goto('/about/');
   await expect(page.getByRole('heading', { name: 'About Word Soup' })).toBeVisible();
   await expect(page.locator('link[rel=canonical]')).toHaveAttribute('href', 'https://wordsoup.io/about/');
   for (const path of ['how-to-play', 'scoring', 'ranking', 'faq', 'privacy', 'terms', 'contact']) {
     const response = await request.get(`/${path}/`);
     expect(response.ok()).toBe(true);
-    expect(await response.text()).toContain(`https://wordsoup.io/${path}/`);
+    const html = await response.text();
+    expect(html).toContain(`https://wordsoup.io/${path}/`);
+    expect(html).not.toContain('href="/about/"');
   }
   expect((await request.get('/social.png')).headers()['content-type']).toContain('image/png');
   expect(adRequests).toEqual([]);
@@ -44,12 +47,46 @@ test('mobile layout and unreachable API allow an unranked game without signing i
   await page.goto('/');
   const start = page.getByRole('button', { name: 'Start cooking' });
   await expect(start).toBeInViewport({ ratio: 1 });
-  await expect(page.getByRole('link', { name: 'Slahie Studios' })).toBeInViewport({ ratio: 1 });
+  await expect(page.getByText('Slahie Studios', { exact: true })).toBeInViewport({ ratio: 1 });
   await start.click();
   await expect(page.getByText('Unranked bowl', { exact: true })).toBeVisible();
   await expect(page.getByRole('timer')).toBeVisible();
   expect(signUps).toBe(0);
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
+});
+
+test('email verification accepts a code and disabled Google sign-in is explained', async ({ page }) => {
+  const email = 'player@example.test';
+  const code = '12345678';
+  const registered = { ...account, is_anonymous: false, email };
+  await page.route('https://auth.wordsoup.test/auth/v1/**', (route) => {
+    const path = new URL(route.request().url()).pathname;
+    if (path.endsWith('/settings')) return route.fulfill({ json: { external: { google: false } } });
+    if (path.endsWith('/otp')) {
+      expect(route.request().postDataJSON()).toMatchObject({ email, create_user: true });
+      return route.fulfill({ json: {} });
+    }
+    if (path.endsWith('/verify')) {
+      expect(route.request().postDataJSON()).toMatchObject({ email, token: code, type: 'email' });
+      return route.fulfill({ json: {
+        user: registered, access_token: testJwt, refresh_token: 'test-refresh-token', expires_in: 3600, token_type: 'bearer',
+      } });
+    }
+    return route.abort();
+  });
+  await page.route('**/api/profile**', (route) => route.fulfill({ json: {
+    username: 'soup_taster', registered: true, games: 0, words: 0, best: 0, division: null, rating: null, admin: false, history: [],
+  } }));
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Account', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Continue with Google' })).toBeDisabled();
+  await expect(page.getByText('Google sign-in is currently unavailable.')).toBeVisible();
+  await page.getByLabel('Email address').fill(email);
+  await page.getByRole('button', { name: 'Send sign-in email' }).click();
+  await page.getByLabel('Email code').fill(code);
+  await page.getByRole('button', { name: 'Verify code' }).click();
+  await expect(page.getByText('Email verified. You’re signed in to Word Soup.')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Sign out' })).toBeVisible();
 });
 
 test('the private Studio locks its code and does not request ads or ranking APIs', async ({ page }) => {

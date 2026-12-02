@@ -48,6 +48,15 @@ export async function currentSession(): Promise<Session | null> {
   return data.session;
 }
 
+export async function googleSignInAvailable(): Promise<boolean> {
+  const response = await fetch(`${url.replace(/\/$/, '')}/auth/v1/settings`, {
+    headers: { apikey: key }, signal: AbortSignal.timeout(8000),
+  });
+  if (!response.ok) return false;
+  const settings = await response.json();
+  return settings.external?.google === true;
+}
+
 export async function ensureGuest(): Promise<Session> {
   guest ??= (async () => {
     const existing = await currentSession();
