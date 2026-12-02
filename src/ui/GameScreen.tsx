@@ -97,6 +97,7 @@ const SIDE_PANEL = 250;
 const TOUCH_HEADER = 96;
 const TOUCH_BOTTOM_BLOCK = 176;
 const TOUCH_PREVIEW_SIZE = 64;
+const TOUCH_PREVIEW_SOURCE = 22; // art pixels across, including nearby letters
 const isPortraitTouch = (vp: Viewport) => vp.coarsePointer && vp.w < 560 && vp.w < vp.h;
 export const isLandscapePhone = (vp: Viewport) => vp.w > vp.h && vp.h < 560 && vp.w >= 560;
 /** The gameplay bowl's size for this viewport; every screen shares its pixel scale. */
@@ -126,13 +127,13 @@ function drawTouchPreview(canvas: HTMLCanvasElement, engine: SoupEngine) {
   if (!point) return;
   const ctx = canvas.getContext('2d')!;
   const size = TOUCH_PREVIEW_SIZE;
-  // Show 16 art pixels at 4x so the letter under the finger is readable.
-  const x = Math.round(point.x + BOWL_CX) - 8;
-  const y = Math.round(point.y + BOWL_CY) - 8;
+  const source = TOUCH_PREVIEW_SOURCE;
+  const x = Math.round(point.x + BOWL_CX) - source / 2;
+  const y = Math.round(point.y + BOWL_CY) - source / 2;
   ctx.imageSmoothingEnabled = false;
   ctx.fillStyle = PAL.bg;
   ctx.fillRect(0, 0, size, size);
-  ctx.drawImage(engine.renderer.buffer, x, y, 16, 16, 0, 0, size, size);
+  ctx.drawImage(engine.renderer.buffer, x, y, source, source, 0, 0, size, size);
   ctx.fillStyle = PAL.gold;
   ctx.fillRect(size / 2 - 1, 0, 2, 4);
   ctx.fillRect(size / 2 - 1, size - 4, 2, 4);
