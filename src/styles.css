@@ -146,11 +146,14 @@ button {
   --edge: var(--line);
 }
 
+.btn-primary,
+.run-share .save-video {
+  font-size: 16px;
+}
 .btn-primary {
   --edge: var(--pasta);
   --face: var(--broth);
   --drop: #3a160a;
-  font-size: 16px;
   padding: 16px 24px 15px;
   box-shadow:
     0 -4px 0 0 var(--edge),
@@ -1206,6 +1209,7 @@ button {
 .run-share .buttons { justify-content: start; }
 .run-share .buttons > .btn { flex: 1 1 105px; text-align: center; }
 .run-share .btn { text-decoration: none; }
+.run-share .save-video { display: grid; place-items: center; }
 .run-share-links { display: flex; gap: 0.5rem 1rem; flex-wrap: wrap; margin: 0.7rem 0; }
 .run-share-links a { padding: 0.35rem 0; }
 .run-share-url {

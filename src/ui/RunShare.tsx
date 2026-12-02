@@ -74,7 +74,7 @@ export function RunShare({ video, resultText }: { video?: RunVideo; resultText?:
         <h3>Run video</h3>
         <div className="buttons">
           {shareFiles && <button className="btn btn-primary" onClick={() => void share({ files: [file] })}>Share video</button>}
-          {download && <a className="btn" href={download} download={file.name}>Save video</a>}
+          {download && <a className="btn save-video" href={download} download={file.name}>Save video</a>}
         </div>
         <p>{shareFiles ? 'Choose an app from the share menu, or save the video to upload it yourself.' : 'Save the video, then attach it in your social app.'}</p>
         <div className="run-share-links" aria-label="Social apps">
