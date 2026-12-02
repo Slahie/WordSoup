@@ -4,14 +4,31 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Your Word Soup verification code</title>
+  <style>
+    @font-face {
+      font-family: 'Press Start 2P';
+      src: url('https://wordsoup.io/fonts/press-start-2p.woff2') format('woff2');
+      font-weight: 400;
+    }
+    @font-face {
+      font-family: 'Pixelify Sans';
+      src: url('https://wordsoup.io/fonts/pixelify-sans-400.woff2') format('woff2');
+      font-weight: 400;
+    }
+    @font-face {
+      font-family: 'Pixelify Sans';
+      src: url('https://wordsoup.io/fonts/pixelify-sans-600.woff2') format('woff2');
+      font-weight: 600;
+    }
+  </style>
 </head>
-<body style="margin:0;padding:24px 12px;background:#f9efd7;color:#29190e;font-family:Arial,sans-serif;line-height:1.5">
-  <div style="max-width:480px;margin:0 auto;padding:28px 24px;background:#fffaf0;border:1px solid #e4c999;border-radius:12px">
-    <p style="margin:0 0 12px;color:#934012;font-size:22px;font-weight:bold">Word Soup</p>
-    <h1 style="margin:0 0 12px;font-size:24px;line-height:1.25">Your verification code</h1>
+<body style="margin:0;padding:24px 12px;background:#f9efd7;color:#29190e">
+  <div style="max-width:480px;margin:0 auto;padding:28px 24px;background:#fffaf0;border:1px solid #e4c999;border-radius:12px;font:400 18px/1.5 'Pixelify Sans','Courier New',monospace">
+    <p style="margin:0 0 14px;color:#934012;font:400 22px/1.6 'Press Start 2P','Courier New',monospace">Word Soup</p>
+    <h1 style="margin:0 0 12px;font-size:26px;font-weight:600;line-height:1.25">Your verification code</h1>
     <p style="margin:0 0 16px">Enter this code in Word Soup to finish verifying your email address.</p>
-    <p style="margin:0 0 20px;padding:14px 18px;background:#f9efd7;font-family:Consolas,monospace;font-size:26px;font-weight:bold;letter-spacing:3px">{{ .Token }}</p>
-    <p style="margin:0 0 20px"><a href="{{ .ConfirmationURL }}" style="display:inline-block;padding:10px 16px;border-radius:6px;background:#934012;color:#fffaf0;font-weight:bold;text-decoration:none">Continue to Word Soup</a></p>
+    <p style="margin:0 0 20px;padding:14px 12px;background:#f9efd7;font:400 20px/1.5 'Press Start 2P',Consolas,'Courier New',monospace;letter-spacing:2px">{{ .Token }}</p>
+    <p style="margin:0 0 20px"><a href="{{ .ConfirmationURL }}" style="display:inline-block;padding:10px 16px;border-radius:6px;background:#934012;color:#fffaf0;font:600 18px/1.4 'Pixelify Sans','Courier New',monospace;text-decoration:none">Continue to Word Soup</a></p>
     <p style="margin:0 0 20px">If you didn’t request this code, you can ignore this email.</p>
     <p style="margin:0;color:#6a4932;font-size:14px">Word Soup by Slahie Studios</p>
   </div>
