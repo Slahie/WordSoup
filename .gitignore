@@ -16,3 +16,4 @@ test-results
 supabase/.temp
 supabase/functions/wordsoup/index.ts
 scripts/.run-*
+.vscode
