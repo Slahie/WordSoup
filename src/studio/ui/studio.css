@@ -144,6 +144,19 @@
   pointer-events: none;
   white-space: nowrap;
 }
+/* Marks bot play in the live view only (the recordings themselves carry no label). */
+.studio-bottag {
+  position: absolute;
+  right: 10px;
+  bottom: 10px;
+  font-family: var(--pixel);
+  font-size: 8px;
+  padding: 6px 8px 5px;
+  color: var(--muted);
+  background: rgba(12, 10, 7, 0.88);
+  box-shadow: 0 0 0 2px var(--line);
+  white-space: nowrap;
+}
 .studio-onair i {
   width: 8px;
   height: 8px;

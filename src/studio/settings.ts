@@ -43,8 +43,6 @@ export interface StudioSettings {
   clipsPerRound: number;
   cursor: boolean;
   scanlines: boolean;
-  disclosure: boolean;
-  zoom: boolean;
   hookOverlay: boolean;
   callouts: boolean;
   preSeconds: number;
@@ -72,8 +70,6 @@ export const DEFAULT_STUDIO: StudioSettings = {
   clipsPerRound: 2,
   cursor: true,
   scanlines: false,
-  disclosure: true,
-  zoom: true,
   hookOverlay: false,
   callouts: false,
   preSeconds: 4.5,
@@ -93,6 +89,7 @@ function load(): StudioSettings {
     const raw = localStorage.getItem(KEY);
     if (raw) {
       const v = JSON.parse(raw) as Partial<StudioSettings>;
+      for (const gone of ['disclosure', 'zoom', 'pacing']) delete (v as Record<string, unknown>)[gone]; // retired options
       return {
         ...DEFAULT_STUDIO, ...v,
         weights: { ...DEFAULT_STUDIO.weights, ...v.weights },
