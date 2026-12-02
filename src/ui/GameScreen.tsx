@@ -136,6 +136,8 @@ export function GameScreen(p: Props) {
   // Phones on their side: the bowl takes the full height and the HUD moves beside it.
   const landscape = isLandscapePhone(p.vp);
   const { device, css } = gameBowlFit(p.vp);
+  // Spare height goes mostly above the bowl (over the wall), so play sits low on the counter.
+  const slack = landscape ? 0 : Math.max(0, p.vp.h - css * (1 + HUD_GAP_RATIO) - GAME_BOTTOM_BLOCK);
   const panelW = landscape ? SIDE_PANEL : Math.min(Math.max(css * 0.9, 420), p.vp.w - 16, 600);
 
   const say = (text: string, kind: Feedback['kind']) => setFeedback({ id: uid++, text, kind });
@@ -283,7 +285,8 @@ export function GameScreen(p: Props) {
   const cooling = heat > 0 && snap.comboFrac < 0.34;
 
   return (
-    <div className={`screen game ${landscape ? 'landscape' : ''}`} ref={rootRef}>
+    <div className={`screen game ${landscape ? 'landscape' : ''}`} ref={rootRef}
+      style={landscape ? undefined : { justifyContent: 'flex-start', paddingTop: 10 + Math.round(slack * 0.9) }}>
       <div className="corner left" data-keep>
         {p.versus ? (
           <button className="btn btn-icon" aria-label="Leave match" onClick={() => setForfeit(true)} disabled={stage !== 'playing'}>

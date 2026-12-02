@@ -73,7 +73,7 @@ function Leaderboard({ bowl }: { bowl: number }) {
         <tbody>{board.rows.map((row) => <tr key={row.username} className={me?.username === row.username ? 'board-me' : undefined}>
           <td>{row.rank <= 3 ? <span className={`medal m${row.rank}`}>{row.rank}</span> : row.rank}</td>
           <td>{displayName(row.username)}{me?.username === row.username && <b className="you"> (you)</b>}
-            <small>{[row.division, chefRank(row.points ?? 0).title].filter(Boolean).join(' · ')}</small></td>
+            {row.division && <small>{row.division}</small>}</td>
           <td>{format(row.value)}</td>
         </tr>)}</tbody>
       </table>}
@@ -81,10 +81,6 @@ function Leaderboard({ bowl }: { bowl: number }) {
       <button className="btn" disabled={page === 0} onClick={() => setPage(page - 1)}>Previous</button>
       <button className="btn" disabled={!board.more || page === 24} onClick={() => setPage(page + 1)}>Next</button>
     </div>}
-    {me && me.points != null && <section className="board-mine">
-      <h3>Your kitchen rank</h3>
-      <ChefProgress points={me.points} />
-    </section>}
     <p><a href="/ranking/">How rankings work</a></p>
   </>;
 }

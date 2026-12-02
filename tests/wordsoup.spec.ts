@@ -262,6 +262,9 @@ test('practice bowls come from the server and earn verified lifetime points', as
   await expect(page.getByText('Practice · earns points', { exact: true })).toBeVisible();
   await page.clock.runFor(1400);
   await dragFirstWord(page, bonusSeed);
+  await page.setViewportSize({ width: 1536, height: 740 });
+  await page.clock.runFor(50);
+  await page.screenshot({ path: 'test-results/game-desktop.png' });
   await page.setViewportSize({ width: 844, height: 390 });
   await page.screenshot({ path: 'test-results/game-landscape.png' });
   await page.setViewportSize({ width: 390, height: 844 });
@@ -271,7 +274,8 @@ test('practice bowls come from the server and earn verified lifetime points', as
   await expect(page.getByText('EARNS LIFETIME POINTS')).toBeVisible();
   await expect(page.getByText(`+${Math.floor(verified * 1.1).toLocaleString()}`, { exact: false })).toBeVisible();
   await expect(page.getByText('×1.1 streak bonus · 3-day streak')).toBeVisible();
-  await expect(page.getByText('Promoted to Prep Cook!')).toBeVisible();
+  await expect(page.getByText(`Lifetime total ${(9990 + Math.floor(verified * 1.1)).toLocaleString()} pts`)).toBeVisible();
+  await expect(page.getByText('Prep Cook')).toHaveCount(0); // ranks live on the Account tab only
   const ladder = page.getByRole('list', { name: 'Lifetime leaderboard around you' });
   await expect(ladder.locator('li.me')).toContainText('You');
   await expect(page.getByText('#42', { exact: true })).toBeVisible();

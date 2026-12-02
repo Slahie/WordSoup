@@ -12,8 +12,6 @@ import { useNow } from './hooks';
 import { Icon } from './Icon';
 import type { SceneLayout } from './Kitchen';
 import { PastaWord, pastaWordWidth } from './PastaWord';
-import { chefRank } from '../game/chef';
-import { useMe } from '../online/me';
 
 interface Props {
   vp: Viewport;
@@ -39,11 +37,10 @@ export function rectOf(el: Element): Rect {
 }
 
 /** Clear space kept between the bowl (including its mat) and any text or button. */
-const BOWL_GAP = 18;
+const BOWL_GAP = 6;
 
 export function TitleScreen(p: Props) {
   const settings = useSettings();
-  const me = useMe();
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const rootRef = useRef<HTMLDivElement>(null);
   const midRef = useRef<HTMLDivElement>(null);
@@ -66,7 +63,7 @@ export function TitleScreen(p: Props) {
     return () => ro.disconnect();
   }, []);
   const avail = mid
-    ? Math.max(120, Math.min(mid.w * 0.94, (mid.h - BOWL_GAP * 2) / (BOWL_FOOTPRINT * 2), 680))
+    ? Math.max(120, Math.min(mid.w * 0.96, (mid.h - BOWL_GAP * 2) / (BOWL_FOOTPRINT * 2), 820))
     : Math.min(p.vp.w * 0.8, p.vp.h * 0.4);
   const { device, css } = bowlScale(avail, p.vp.dpr);
 
@@ -150,15 +147,6 @@ export function TitleScreen(p: Props) {
       </div>
 
       <footer className="title-foot">
-        {me && ((me.points ?? 0) > 0 || (me.streak ?? 0) > 0) && (
-          <button className="chef-chip" data-keep onClick={() => p.onOnline('account')} aria-label="Open your account">
-            <Icon name="star" size={2} />
-            <b>{chefRank(me.points ?? 0).title}</b>
-            <span>{(me.points ?? 0).toLocaleString()} pts</span>
-            {(me.streak ?? 0) > 1 && <span className="chip-streak"><Icon name="flame" size={2} /> {me.streak}</span>}
-          </button>
-        )}
-
         <div className="play-row" data-keep>
           {p.dictState === 'error' ? (
             <button className="btn btn-primary" onClick={p.onRetry}>
@@ -177,7 +165,7 @@ export function TitleScreen(p: Props) {
           )}
           {p.onMultiplayer && (
             <button className="btn btn-big" onClick={p.onMultiplayer} disabled={p.dictState !== 'ready' || p.starting}>
-              <Icon name="versus" size={3} /> Multiplayer
+              Multiplayer
             </button>
           )}
         </div>

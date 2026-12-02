@@ -1,5 +1,4 @@
 import { useEffect, useState } from 'react';
-import { chefRank } from '../game/chef';
 import { currentSession, getAround, type Around } from '../online/client';
 
 const displayName = (name: string) => (name.startsWith('guest_') ? `Guest ${name.slice(-7).toUpperCase()}` : name);
@@ -64,7 +63,6 @@ export function PlacementLadder({ period, known }: {
               <span className={`ladder-rank ${row.rank <= 3 ? `m${row.rank}` : ''}`}>{row.rank}</span>
               <span className="ladder-name">
                 {row.me ? 'You' : displayName(row.username)}
-                <small>{chefRank(row.points).title}</small>
               </span>
               <span className="ladder-value">{row.value.toLocaleString()}</span>
             </li>

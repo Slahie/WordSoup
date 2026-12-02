@@ -94,6 +94,7 @@ try {
   await db.exec(`create role anon; create role authenticated; create role service_role;
     create schema auth; create table auth.users (id uuid primary key);`);
   for (const id of Object.values(players)) await db.query('insert into auth.users values ($1)', [id]);
+  const backfill = readFileSync(new URL('../supabase/migrations/202612020002_backfill_lifetime.sql', import.meta.url), 'utf8');
   for (const migration of ['202612010001_wordsoup.sql', '202612020001_lifetime_points.sql']) {
     await db.exec(readFileSync(new URL(`../supabase/migrations/${migration}`, import.meta.url), 'utf8'));
   }
@@ -253,6 +254,18 @@ try {
   assert.equal(clawedBack.rows[0].value, bonus.points, 'removing a ranked result takes back its points');
   assert.equal((await request('finish', 'a', signed)).status, 409);
 
+  {
+    // Runs verified before lifetime points existed are credited once by the backfill.
+    await db.exec('begin');
+    await db.query(`insert into word_soup.runs(player_id, day, seed, rules, status, score)
+      values ($1, $2::date - 5, 1, 1, 'verified', 700), ($1, $2::date - 6, 1, 1, 'verified', 300)`, [players.b, day]);
+    const before = await db.query<{ points: string | null }>('select points from word_soup.lifetime where player_id = $1', [players.b]);
+    await db.exec(backfill);
+    await db.exec(backfill);
+    const after = await db.query<{ points: string }>('select points from word_soup.lifetime where player_id = $1', [players.b]);
+    assert.equal(Number(after.rows[0].points), Number(before.rows[0]?.points ?? 0) + 1000, 'backfill credits old runs exactly once');
+    await db.exec('rollback');
+  }
   await db.exec(`insert into auth.users(id) select gen_random_uuid() from generate_series(1, 20);
     insert into word_soup.players(id, username, registered)
       select id, word_soup.guest_name(id), false from auth.users where id not in (select id from word_soup.players)

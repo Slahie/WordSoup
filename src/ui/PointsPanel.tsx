@@ -43,17 +43,13 @@ export function useBonusClaim(ticket: BonusTicket | Promise<BonusTicket | null> 
 
 /** "+1,234 points" with streak bonus, lifetime total and chef rank progress. */
 export function AwardLine({ award }: { award: Award }) {
-  const rank = chefRank(award.lifetime);
-  const before = chefRank(award.lifetime - award.points);
-  const rankedUp = rank.level > before.level;
   return (
     <div className="award">
       <div className="award-gain">+{award.points.toLocaleString()} <small>lifetime points</small></div>
       {award.multiplier > 1 && (
         <p className="award-streak">×{award.multiplier.toFixed(1)} streak bonus · {award.streak}-day streak</p>
       )}
-      {rankedUp && <p className="award-rankup">Promoted to {rank.title}!</p>}
-      <ChefProgress points={award.lifetime} />
+      <p className="award-total">Lifetime total {award.lifetime.toLocaleString()} pts</p>
     </div>
   );
 }
