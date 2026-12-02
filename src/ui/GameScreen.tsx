@@ -97,7 +97,7 @@ const SIDE_PANEL = 250;
 const TOUCH_HEADER = 96;
 const TOUCH_BOTTOM_BLOCK = 176;
 const TOUCH_PREVIEW_SIZE = 64;
-const TOUCH_PREVIEW_SOURCE = 22; // art pixels across, including nearby letters
+const TOUCH_PREVIEW_SOURCE = 44; // art pixels across, including nearby letters
 const isPortraitTouch = (vp: Viewport) => vp.coarsePointer && vp.w < 560 && vp.w < vp.h;
 export const isLandscapePhone = (vp: Viewport) => vp.w > vp.h && vp.h < 560 && vp.w >= 560;
 /** The gameplay bowl's size for this viewport; every screen shares its pixel scale. */
