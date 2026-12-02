@@ -8,6 +8,7 @@ import {
   ApiError, hasPendingResult, onlineEnabled, preserveResult, reportError, sendPending, startBonus, startRanked,
   type BonusTicket, type Ticket,
 } from './online/client';
+import { readAuthReturn } from './online/auth-flow';
 import {
   currentStreak, getDailyRecord, markDailyStarted, personalBest, recordDaily, type RecordOutcome,
 } from './store/progress';
@@ -53,7 +54,8 @@ export default function App() {
   const [layout, setLayout] = useState<SceneLayout>(() => ({ bowl: null, scale: pixelScale(vp), keepOut: [] }));
   const [toast, setToast] = useState<{ id: number; text: string } | null>(null);
   const [studioOpen, setStudioOpen] = useState(false);
-  const [online, setOnline] = useState<null | 'account' | 'leaderboard'>(null);
+  const [authReturn, setAuthReturn] = useState(() => onlineEnabled ? readAuthReturn() : null);
+  const [online, setOnline] = useState<null | 'account' | 'leaderboard'>(authReturn ? 'account' : null);
   const [starting, setStarting] = useState(false);
   const startRequest = useRef<AbortController | null>(null);
   const [restoring, setRestoring] = useState(false);
@@ -76,13 +78,6 @@ export default function App() {
       .catch(() => { setDictState('error'); void reportError('dictionary'); });
   }, []);
   useEffect(loadDict, [loadDict]);
-
-  useEffect(() => {
-    const params = new URLSearchParams(location.search);
-    if (onlineEnabled && (params.has('code') || params.has('error'))) {
-      setOnline('account');
-    }
-  }, []);
 
   useEffect(() => {
     const id = window.setInterval(() => setDateKey(easternDateKey()), 30_000);
@@ -344,7 +339,10 @@ export default function App() {
 
       {menu && !studioOpen && <Menu initialTab={menu} onClose={() => setMenu(null)} />}
       {online && !studioOpen && <Suspense fallback={null}>
-        <OnlineDialog screen={online} bowl={bowl} onClose={() => setOnline(null)} />
+        <OnlineDialog screen={online} bowl={bowl} authReturn={authReturn} onClose={() => {
+          setAuthReturn(null);
+          setOnline(null);
+        }} />
       </Suspense>}
       {lobbyOpen && !studioOpen && <Suspense fallback={null}>
         <MultiplayerDialog

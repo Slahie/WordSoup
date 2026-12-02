@@ -188,7 +188,10 @@ export function TitleScreen(p: Props) {
               ? `NEXT DAILY BOWL IN ${formatCountdown(secondsUntilNextBowl())}`
               : p.onUnranked ? 'Your first online bowl today counts for the leaderboard.' : 'Daily scores are saved on this device.'}
         </div>
-        <p className="title-credit" data-keep>Slahie Studios</p>
+        <div className="title-credit" data-keep>
+          <span>Slahie Studios</span>
+          <a href="/privacy/">Privacy Policy</a>
+        </div>
       </footer>
     </div>
   );

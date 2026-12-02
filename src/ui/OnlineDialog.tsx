@@ -5,6 +5,7 @@ import {
   type AdminReport, type Board, type Period, type PlayerProfile,
 } from '../online/client';
 import { captchaToken } from '../online/captcha';
+import { clearAuthError, shouldRetryGoogleSignIn, startGoogleSignIn, type AuthReturn } from '../online/auth-flow';
 import { bowlNumber, formatBowlNumber } from '../game/daily';
 import { chefRank } from '../game/chef';
 import { rememberMe, useMe } from '../online/me';
@@ -22,7 +23,9 @@ const message = (error: unknown) => error instanceof Error ? error.message : 'On
 const format = (value: number) => value.toLocaleString();
 const displayName = (name: string) => name.startsWith('guest_') ? `Guest ${name.slice(-7).toUpperCase()}` : name;
 
-export default function OnlineDialog({ screen, bowl, onClose }: { screen: 'leaderboard' | 'account'; bowl: number; onClose: () => void }) {
+export default function OnlineDialog({ screen, bowl, authReturn, onClose }: {
+  screen: 'leaderboard' | 'account'; bowl: number; authReturn: AuthReturn | null; onClose: () => void;
+}) {
   const ref = useRef<HTMLDialogElement>(null);
   useEffect(() => {
     const dialog = ref.current;
@@ -36,7 +39,7 @@ export default function OnlineDialog({ screen, bowl, onClose }: { screen: 'leade
         <button type="button" className="btn close-btn" onClick={onClose}>Close</button>
       </header>
       {!onlineEnabled ? <p>Online play is unavailable. You can still play on this device.</p>
-        : screen === 'leaderboard' ? <Leaderboard bowl={bowl} /> : <Account />}
+        : screen === 'leaderboard' ? <Leaderboard bowl={bowl} /> : <Account authReturn={authReturn} />}
     </dialog>
   );
 }
@@ -85,7 +88,7 @@ function Leaderboard({ bowl }: { bowl: number }) {
   </>;
 }
 
-function Account() {
+function Account({ authReturn }: { authReturn: AuthReturn | null }) {
   const [session, setSession] = useState<Session | null>(null);
   const [profile, setProfile] = useState<PlayerProfile | null>(null);
   const [offset, setOffset] = useState(0);
@@ -103,23 +106,25 @@ function Account() {
 
   useEffect(() => {
     let active = true;
-    const params = new URLSearchParams(location.search);
-    const failed = params.has('error');
-    const returning = failed || params.has('code');
-    currentSession().then((value) => {
+    currentSession().then(async (value) => {
       if (!active) return;
       setSession(value);
-      if (returning) {
-        setStatus(!failed && value && !value.user.is_anonymous
-          ? 'Signed in to Word Soup.'
-          : 'Sign-in did not finish. Request a new email or try signing in again in this browser.');
+      if (!authReturn) return;
+      if (authReturn.failed) clearAuthError();
+      if (shouldRetryGoogleSignIn(authReturn, value)) {
+        setStatus('Signing in with Google…');
+        await startGoogleSignIn();
+        return;
       }
+      setStatus(!authReturn.failed && value && !value.user.is_anonymous
+        ? 'Signed in to Word Soup.'
+        : 'Sign-in did not finish. Request a new email or try signing in again in this browser.');
     })
       .catch((error: unknown) => { if (active) setStatus(message(error)); })
       .finally(() => { if (active) setReady(true); });
     googleSignInAvailable().catch(() => false).then((available) => { if (active) setGoogleAvailable(available); });
     return () => { active = false; };
-  }, []);
+  }, [authReturn]);
 
   useEffect(() => {
     if (!session) { setProfile(null); return; }
@@ -172,18 +177,12 @@ function Account() {
   }
 
   function google() {
-    void run(async () => {
-      const { auth } = await authClient();
-      const options = { redirectTo };
-      const result = session?.user.is_anonymous && !existing
-        ? await auth.linkIdentity({ provider: 'google', options })
-        : await auth.signInWithOAuth({ provider: 'google', options });
-      if (result.error) throw result.error;
-    });
+    const guestId = session?.user.is_anonymous && !existing ? session.user.id : undefined;
+    void run(() => startGoogleSignIn(guestId));
   }
 
   if (admin && profile?.admin && session) return <Admin session={session} close={() => setAdmin(false)} />;
-  if (!ready) return <p role="status" className="dialog-loading">Loading account…</p>;
+  if (!ready) return <p role="status" className="dialog-loading">{status || 'Loading account…'}</p>;
   const guest = !session || session.user.is_anonymous;
   const points = profile?.points ?? 0;
   return <>
@@ -248,7 +247,7 @@ function Account() {
         <Icon name="star" size={3} />
         <h3>{existing ? 'Sign in to your account' : session ? 'Save your progress' : 'Join the kitchen'}</h3>
         <p>{existing ? 'This browser will switch to that account and show its progress.'
-          : session ? 'You’re playing as a guest. Connect Google or an email to keep your points, streak and rank on any device.'
+          : session ? 'Connect a new sign-in to keep your guest progress. A Google login already linked to Word Soup opens that account.'
             : 'Sign in to save your points, streak and rank, or jump straight in as a guest.'}</p>
       </div>
       <button className="btn btn-google" disabled={busy || googleAvailable !== true} onClick={google}>

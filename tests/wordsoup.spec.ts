@@ -49,6 +49,7 @@ test('Slahie Studios credits, canonical pages and production isolation', async (
   await page.goto('/#studio');
   await expect(page).toHaveTitle(/Slahie Studios/);
   await expect(page.getByText('Slahie Studios', { exact: true })).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Privacy Policy', exact: true })).toHaveAttribute('href', '/privacy/');
   await expect(page.locator('a[href="/about/"]')).toHaveCount(0);
   await expect(page.getByRole('dialog')).toHaveCount(0);
   expect(await page.evaluate(() => '__soup' in window)).toBe(false);
@@ -139,6 +140,67 @@ test('email verification accepts a code and disabled Google sign-in is explained
   await page.getByRole('button', { name: 'Verify code' }).click();
   await expect(page.getByText('Email verified. You’re signed in to Word Soup.')).toBeVisible();
   await expect(page.getByRole('button', { name: 'Sign out' })).toBeVisible();
+});
+
+test('a Google identity linked to an existing player signs in automatically', async ({ page, baseURL }) => {
+  const appUrl = new URL('/', baseURL).href;
+  const registered = { ...account, id: 'bbbbbbbb-1111-4111-8111-111111111111', is_anonymous: false, email: 'chef@example.test' };
+  const registeredToken = `${base64({ alg: 'HS256' })}.${base64({ sub: registered.id, exp: 4102444800, role: 'authenticated' })}.test`;
+  let linkAttempts = 0;
+  let signInAttempts = 0;
+  const conflict = 'error=access_denied&error_code=identity_already_exists&error_description=Identity+is+already+linked';
+  await page.route('https://auth.wordsoup.test/auth/v1/**', (route) => {
+    const url = new URL(route.request().url());
+    switch (url.pathname) {
+      case '/auth/v1/settings':
+        return route.fulfill({ json: { external: { google: true } } });
+      case '/auth/v1/signup':
+        return route.fulfill({ json: {
+          user: account, access_token: testJwt, refresh_token: 'guest-refresh-token', expires_in: 3600, token_type: 'bearer',
+        } });
+      case '/auth/v1/user/identities/authorize':
+        linkAttempts++;
+        expect(route.request().headers().authorization).toBe(`Bearer ${testJwt}`);
+        expect(url.searchParams.get('provider')).toBe('google');
+        return route.fulfill({ json: { url: 'https://auth.wordsoup.test/auth/v1/test-google-link' } });
+      case '/auth/v1/test-google-link':
+        return route.fulfill({ status: 302, headers: { location: appUrl + '#' + conflict } });
+      case '/auth/v1/authorize':
+        signInAttempts++;
+        expect(url.searchParams.get('provider')).toBe('google');
+        expect(url.searchParams.get('redirect_to')).toBe(appUrl);
+        expect(url.searchParams.get('code_challenge')).toBeTruthy();
+        return route.fulfill({ status: 302, headers: { location: appUrl + '?code=google-auth-code' } });
+      case '/auth/v1/token':
+        expect(url.searchParams.get('grant_type')).toBe('pkce');
+        expect(route.request().postDataJSON()).toMatchObject({ auth_code: 'google-auth-code' });
+        return route.fulfill({ json: {
+          user: registered, access_token: registeredToken, refresh_token: 'registered-refresh-token', expires_in: 3600, token_type: 'bearer',
+        } });
+      default:
+        return route.abort();
+    }
+  });
+  await page.route('**/api/profile**', (route) => {
+    const signedIn = route.request().headers().authorization === `Bearer ${registeredToken}`;
+    return route.fulfill({ json: {
+      username: signedIn ? 'existing_chef' : 'guest_test', registered: signedIn, games: 0, words: 0, best: 0,
+      division: null, rating: null, admin: false, history: [],
+    } });
+  });
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Account', exact: true }).click();
+  await page.getByRole('button', { name: 'Continue as guest' }).click();
+  await page.getByRole('button', { name: 'Connect Google' }).click();
+  await expect(page.getByRole('heading', { name: 'existing_chef' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Sign out' })).toBeVisible();
+  await expect(page.getByText(/Sign-in did not finish/)).toHaveCount(0);
+  expect(linkAttempts).toBe(1);
+  expect(signInAttempts).toBe(1);
+
+  await page.goto('/?' + conflict);
+  await expect(page.getByText(/Sign-in did not finish/)).toBeVisible();
+  expect(signInAttempts).toBe(1);
 });
 
 test('the private Studio locks its code and does not request ads or ranking APIs', async ({ page }) => {

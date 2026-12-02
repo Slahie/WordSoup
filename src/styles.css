@@ -215,6 +215,9 @@ button {
 
 /* Three zones: title pinned to the top, buttons to the bottom, the bowl fills the middle. */
 .title-credit {
+  display: flex;
+  justify-content: center;
+  gap: 12px;
   margin: 0;
   width: 100%;
   text-align: center;
@@ -222,6 +225,8 @@ button {
   color: var(--muted);
   text-shadow: 2px 2px 0 var(--ink);
 }
+
+.title-credit a { color: inherit; }
 
 /* Daily bowl number: small, tucked under the top-left corner button. */
 .bowl-tag {
