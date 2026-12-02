@@ -1,6 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import { readFileSync, readdirSync } from 'node:fs';
 import { Dictionary } from '../src/game/dictionary';
+import { dailySeed, easternDateKey } from '../src/game/daily';
 import { RankedInput, replayRanked, validateReplay } from '../src/game/ranked';
 import { BOWL_CX, BOWL_CY, BUFFER_SIZE } from '../src/game/rules';
 import { GameSession } from '../src/game/session';
@@ -13,7 +14,7 @@ const testJwt = `${base64({ alg: 'HS256' })}.${base64({ sub: player, exp: 410244
 const account = { id: player, aud: 'authenticated', role: 'authenticated', is_anonymous: true, app_metadata: {}, user_metadata: {}, created_at: '2026-12-01T12:00:00Z' };
 const dictionary = Dictionary.parse(readFileSync(new URL('../public/data/words-v1.txt', import.meta.url), 'utf8'));
 
-async function dragFirstWord(page: Page, seed: number) {
+function firstWordPath(seed: number, touch = false) {
   const session = new GameSession({ mode: 'daily', seed, dict: dictionary });
   const input = new RankedInput(session);
   session.start();
@@ -23,12 +24,17 @@ async function dragFirstWord(page: Page, seed: number) {
     if (a === b || b === c || c === a || !dictionary.has(a.ch + b.ch + c.ch)) continue;
     if (Math.hypot(a.rx - b.rx, a.ry - b.ry) > 25 || Math.hypot(b.rx - c.rx, b.ry - c.ry) > 25) continue;
     const path = [a, b, c].map((tile) => ({ x: tile.rx, y: tile.ry }));
-    if (!input.press(path[0], false)) continue;
+    if (!input.press(path[0], touch)) continue;
     input.move(path.slice(1));
     if (session.wordStatus() === 'valid') { points = path; break outer; }
     input.cancel();
   }
   expect(points).toHaveLength(3);
+  return points;
+}
+
+async function dragFirstWord(page: Page, seed: number) {
+  const points = firstWordPath(seed);
   const canvas = page.getByRole('img', { name: 'Soup bowl', exact: false }).or(page.locator('canvas[aria-label^="Soup bowl"]'));
   const bounds = (await canvas.boundingBox())!;
   const screen = (point: { x: number; y: number }) => [
@@ -69,6 +75,10 @@ test('Slahie Studios credits, canonical pages and production isolation', async (
 
 test('mobile layout and unreachable API allow an unranked game without signing in', async ({ page }) => {
   await page.setViewportSize({ width: 320, height: 640 });
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 1 });
+  const now = new Date('2026-12-01T19:00:00Z');
+  await page.clock.install({ time: now });
   let signUps = 0;
   await page.route('https://auth.wordsoup.test/**', (route) => {
     if (route.request().url().includes('/signup')) signUps++;
@@ -89,6 +99,37 @@ test('mobile layout and unreachable API allow an unranked game without signing i
   await expect(page.getByRole('timer')).toBeVisible();
   expect(signUps).toBe(0);
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
+
+  const bowl = page.locator('canvas[aria-label^="Soup bowl"]');
+  const preview = page.locator('.touch-preview');
+  await expect(preview).toBeHidden();
+  expect(await preview.count()).toBe(1);
+  const bounds = (await bowl.boundingBox())!;
+  expect(bounds.width).toBeCloseTo(312, 0);
+  await page.clock.runFor(1400);
+  const touchPoints = firstWordPath(dailySeed(easternDateKey(now)), true)
+    .map(({ x, y }) => ({ x: bounds.x + bounds.width * (0.5 + x / 156), y: bounds.y + bounds.height * (0.5 + y / 156) }));
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [touchPoints[0]] });
+  await expect(preview).toBeVisible();
+  const previewBounds = (await preview.boundingBox())!;
+  expect(previewBounds.y + previewBounds.height).toBeLessThan(bounds.y);
+  for (const point of touchPoints.slice(1)) {
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [point] });
+  }
+  await expect(page.locator('.below .word.valid')).toHaveText(/^[A-Za-z]{3}$/);
+  await page.screenshot({ path: 'test-results/portrait-touch-drag.png' });
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  await expect(preview).toBeHidden();
+  await expect(page.locator('.hudbar .cell:first-child .val')).not.toHaveText('0');
+  await page.setViewportSize({ width: 640, height: 320 });
+  await expect(page.locator('.game.landscape')).toBeVisible();
+  await expect(preview).toHaveCount(0);
+  await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: false });
+  await page.setViewportSize({ width: 320, height: 640 });
+  await expect(page.locator('.game.landscape')).toHaveCount(0);
+  await expect(preview).toHaveCount(0);
+  const mouseBounds = (await bowl.boundingBox())!;
+  expect(bounds.width / 156).toBeGreaterThan(mouseBounds.width / BUFFER_SIZE * 1.2);
 });
 
 test('multiplayer lobby offers random, hosted and code matches', async ({ page }) => {

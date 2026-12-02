@@ -2,7 +2,7 @@ import { BOWL_CX, BOWL_CY, BUFFER_SIZE, RARITY } from './rules';
 import { SelectionInput, type Pt } from './input';
 import { RankedInput } from './ranked';
 import type { GameSession, SessionEvent } from './session';
-import { SoupRenderer } from '../render/renderer';
+import { FULL_BOWL_VIEW, SoupRenderer } from '../render/renderer';
 import { PAL } from '../render/palette';
 import type { Settings } from '../store/settings';
 
@@ -21,7 +21,9 @@ export class SoupEngine {
   private raf = 0;
   private last = 0;
   private pointerId: number | null = null;
+  private fingerDrag = false;
   private offSession: (() => void) | null = null;
+  private view = FULL_BOWL_VIEW;
 
   constructor(
     private canvas: HTMLCanvasElement,
@@ -80,24 +82,43 @@ export class SoupEngine {
       },
       dt,
     );
-    this.renderer.present(this.ctx);
+    this.renderer.present(this.ctx, this.view);
     this.onFrame?.(this.session, dt);
   };
 
   // ---------- Coordinates ----------
 
+  get touchPoint(): Pt | null {
+    return this.pointerId !== null && this.fingerDrag ? this.input.trailPointer : null;
+  }
+
+  setView(view: typeof FULL_BOWL_VIEW): void {
+    if (view === this.view) return;
+    if (this.pointerId !== null) {
+      const id = this.pointerId;
+      this.pointerId = null;
+      (this.ranked ?? this.input).cancel();
+      if (this.canvas.hasPointerCapture(id)) this.canvas.releasePointerCapture(id);
+    }
+    this.view = view;
+  }
+
   toWorld(clientX: number, clientY: number): Pt {
     const r = this.canvas.getBoundingClientRect();
+    const { x, y, size } = this.view;
     return {
-      x: ((clientX - r.left) / r.width) * BUFFER_SIZE - BOWL_CX,
-      y: ((clientY - r.top) / r.height) * BUFFER_SIZE - BOWL_CY,
+      x: ((clientX - r.left) / r.width) * size + x - BOWL_CX,
+      y: ((clientY - r.top) / r.height) * size + y - BOWL_CY,
     };
   }
 
   /** World point -> CSS pixels relative to the canvas' top-left corner. */
   toCanvasCss(x: number, y: number): Pt {
     const r = this.canvas.getBoundingClientRect();
-    return { x: ((x + BOWL_CX) / BUFFER_SIZE) * r.width, y: ((y + BOWL_CY) / BUFFER_SIZE) * r.height };
+    return {
+      x: ((x + BOWL_CX - this.view.x) / this.view.size) * r.width,
+      y: ((y + BOWL_CY - this.view.y) / this.view.size) * r.height,
+    };
   }
 
   // ---------- Pointer input ----------
@@ -111,6 +132,7 @@ export class SoupEngine {
     e.preventDefault();
     this.canvas.setPointerCapture(e.pointerId);
     this.pointerId = e.pointerId;
+    this.fingerDrag = e.pointerType === 'touch';
   };
 
   private onMove = (e: PointerEvent) => {

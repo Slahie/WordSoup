@@ -13,6 +13,9 @@ export interface RenderOptions {
   heat: number; // current heat (combo) level 0..5
 }
 
+export const FULL_BOWL_VIEW = { x: 0, y: 0, size: BUFFER_SIZE };
+export const PORTRAIT_BOWL_VIEW = { x: BOWL_CX - 78, y: BOWL_CY - 78, size: 156 };
+
 function hash(x: number, y: number, t: number): number {
   let h = (x * 374761393 + y * 668265263 + t * 1442695041) | 0;
   h = Math.imul(h ^ (h >>> 13), 1274126177);
@@ -152,11 +155,11 @@ export class SoupRenderer {
   }
 
   /** Draw the art buffer onto a display canvas with crisp, nearest-neighbour pixels. */
-  present(display: CanvasRenderingContext2D): void {
+  present(display: CanvasRenderingContext2D, view = FULL_BOWL_VIEW): void {
     const c = display.canvas;
     display.imageSmoothingEnabled = false;
     display.clearRect(0, 0, c.width, c.height);
-    display.drawImage(this.buffer, 0, 0, c.width, c.height);
+    display.drawImage(this.buffer, view.x, view.y, view.size, view.size, 0, 0, c.width, c.height);
   }
 }
 

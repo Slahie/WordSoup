@@ -4,8 +4,10 @@ import type { Dictionary } from '../game/dictionary';
 import { dailySeed } from '../game/daily';
 import { HUD_GAP_RATIO, SoupEngine, bowlScale, fitGameBowl } from '../game/engine';
 import type { ReplayEvent } from '../game/ranked';
-import { BOWL_CX, BOWL_CY, BUFFER_SIZE, COMBO_WINDOW_SECONDS, RIM_OUTER_RADIUS, comboMultiplier } from '../game/rules';
+import { BOWL_CX, BOWL_CY, COMBO_WINDOW_SECONDS, RIM_OUTER_RADIUS, comboMultiplier } from '../game/rules';
 import { GameSession, type RunSummary, type SessionEvent, type WordStatus } from '../game/session';
+import { PAL } from '../render/palette';
+import { FULL_BOWL_VIEW, PORTRAIT_BOWL_VIEW } from '../render/renderer';
 import { getSettings, updateSettings, useSettings } from '../store/settings';
 import type { Viewport } from './hooks';
 import {
@@ -92,6 +94,10 @@ interface Props {
 }
 
 const SIDE_PANEL = 250;
+const TOUCH_HEADER = 96;
+const TOUCH_BOTTOM_BLOCK = 176;
+const TOUCH_PREVIEW_SIZE = 64;
+const isPortraitTouch = (vp: Viewport) => vp.coarsePointer && vp.w < 560 && vp.w < vp.h;
 export const isLandscapePhone = (vp: Viewport) => vp.w > vp.h && vp.h < 560 && vp.w >= 560;
 /** The gameplay bowl's size for this viewport; every screen shares its pixel scale. */
 export function gameBowlFit(vp: Viewport) {
@@ -114,9 +120,30 @@ function fitSideBowl(vw: number, vh: number, dpr: number) {
 export const GAME_BOTTOM_BLOCK = 200;
 let uid = 1;
 
+function drawTouchPreview(canvas: HTMLCanvasElement, engine: SoupEngine) {
+  const point = engine.touchPoint;
+  if (canvas.hidden !== (point === null)) canvas.hidden = point === null;
+  if (!point) return;
+  const ctx = canvas.getContext('2d')!;
+  const size = TOUCH_PREVIEW_SIZE;
+  // Show 16 art pixels at 4x so the letter under the finger is readable.
+  const x = Math.round(point.x + BOWL_CX) - 8;
+  const y = Math.round(point.y + BOWL_CY) - 8;
+  ctx.imageSmoothingEnabled = false;
+  ctx.fillStyle = PAL.bg;
+  ctx.fillRect(0, 0, size, size);
+  ctx.drawImage(engine.renderer.buffer, x, y, 16, 16, 0, 0, size, size);
+  ctx.fillStyle = PAL.gold;
+  ctx.fillRect(size / 2 - 1, 0, 2, 4);
+  ctx.fillRect(size / 2 - 1, size - 4, 2, 4);
+  ctx.fillRect(0, size / 2 - 1, 4, 2);
+  ctx.fillRect(size - 4, size / 2 - 1, 4, 2);
+}
+
 export function GameScreen(p: Props) {
   const settings = useSettings();
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const touchPreviewRef = useRef<HTMLCanvasElement>(null);
   const rootRef = useRef<HTMLDivElement>(null);
   const wrapRef = useRef<HTMLDivElement>(null);
   const engineRef = useRef<SoupEngine | null>(null);
@@ -136,9 +163,15 @@ export function GameScreen(p: Props) {
 
   // Phones on their side: the bowl takes the full height and the HUD moves beside it.
   const landscape = isLandscapePhone(p.vp);
-  const { device, css } = gameBowlFit(p.vp);
+  const portraitTouch = isPortraitTouch(p.vp);
+  const view = portraitTouch ? PORTRAIT_BOWL_VIEW : FULL_BOWL_VIEW;
+  const bottomBlock = portraitTouch ? TOUCH_BOTTOM_BLOCK : GAME_BOTTOM_BLOCK;
+  // Fill the screen with the broth and a strip of rim, with room for the touch preview and HUD.
+  const touchWidth = Math.max(1, Math.min(p.vp.w - 8, (p.vp.h - TOUCH_HEADER - bottomBlock) / (1 + HUD_GAP_RATIO)));
+  const { device, css } = portraitTouch ? { device: touchWidth * p.vp.dpr / view.size, css: touchWidth } : gameBowlFit(p.vp);
   // Spare height goes mostly above the bowl (over the wall), so play sits low on the counter.
-  const slack = landscape ? 0 : Math.max(0, p.vp.h - css * (1 + HUD_GAP_RATIO) - GAME_BOTTOM_BLOCK);
+  const slack = landscape ? 0 : Math.max(0, p.vp.h - css * (1 + HUD_GAP_RATIO) - bottomBlock);
+  const top = Math.max(portraitTouch ? TOUCH_HEADER : 10, 10 + Math.round(slack * 0.9));
   const panelW = landscape ? SIDE_PANEL : Math.min(Math.max(css * 0.9, 420), p.vp.w - 16, 600);
 
   const say = (text: string, kind: Feedback['kind']) => setFeedback({ id: uid++, text, kind });
@@ -147,12 +180,14 @@ export function GameScreen(p: Props) {
   useEffect(() => {
     const session = new GameSession({ mode: p.mode, seed: p.seed ?? dailySeed(p.dateKey), dict: p.dict });
     const eng = new SoupEngine(canvasRef.current!, session, getSettings, p.ranked || !!p.earning);
+    if (isPortraitTouch(props.current.vp)) eng.setView(PORTRAIT_BOWL_VIEW);
     engineRef.current = eng;
     let recording: ReturnType<typeof recordRun>;
     let video: RunVideo | undefined;
     eng.onFrame = (s) => {
       hud.update(s);
       if (s.status === 'playing') recording?.frame(s.paused);
+      if (touchPreviewRef.current) drawTouchPreview(touchPreviewRef.current, eng);
     };
     const timers: number[] = [];
 
@@ -252,9 +287,11 @@ export function GameScreen(p: Props) {
   });
 
   useLayoutEffect(() => {
+    engineRef.current?.setView(view);
     const c = canvasRef.current!.getBoundingClientRect();
     p.onLayout({
-      bowl: { cx: c.left + (c.width * BOWL_CX) / BUFFER_SIZE, cy: c.top + (c.height * BOWL_CY) / BUFFER_SIZE, r: (c.width * RIM_OUTER_RADIUS) / BUFFER_SIZE },
+      bowl: { cx: c.left + c.width * (BOWL_CX - view.x) / view.size,
+        cy: c.top + c.height * (BOWL_CY - view.y) / view.size, r: c.width * RIM_OUTER_RADIUS / view.size },
       scale: device,
       keepOut: [...rootRef.current!.querySelectorAll('[data-keep]')].map(rectOf),
     });
@@ -298,7 +335,7 @@ export function GameScreen(p: Props) {
 
   return (
     <div className={`screen game ${landscape ? 'landscape' : ''}`} ref={rootRef}
-      style={landscape ? undefined : { justifyContent: 'flex-start', paddingTop: 10 + Math.round(slack * 0.9) }}>
+      style={landscape ? undefined : { justifyContent: 'flex-start', paddingTop: top }}>
       <div className="corner left" data-keep>
         {p.versus ? (
           <button className="btn btn-icon" aria-label="Leave match" onClick={() => setForfeit(true)} disabled={stage !== 'playing'}>
@@ -325,11 +362,13 @@ export function GameScreen(p: Props) {
         <canvas
           ref={canvasRef}
           className="pixel"
-          width={Math.round(BUFFER_SIZE * device)}
-          height={Math.round(BUFFER_SIZE * device)}
+          width={Math.round(view.size * device)}
+          height={Math.round(view.size * device)}
           style={{ width: css, height: css }}
           aria-label="Soup bowl. Press a letter and drag across others to spell words."
         />
+        {portraitTouch && <canvas ref={touchPreviewRef} className="pixel touch-preview"
+          width={TOUCH_PREVIEW_SIZE} height={TOUCH_PREVIEW_SIZE} aria-hidden="true" hidden />}
         <div className="popups">
           {popups.map((pp) => (
             <div key={pp.id} className={`pop ${pp.kind}`} style={{ left: pp.x, top: pp.y }} onAnimationEnd={() => setPopups((l) => l.filter((x) => x.id !== pp.id))}>

@@ -572,6 +572,19 @@ button {
 .bowl-wrap canvas {
   touch-action: none;
 }
+.touch-preview {
+  position: absolute;
+  bottom: calc(100% + 8px);
+  left: 50%;
+  width: 60px;
+  height: 60px;
+  transform: translateX(-50%);
+  border: 2px solid var(--pasta);
+  background: var(--bg);
+  pointer-events: none;
+}
+.touch-preview[hidden] { display: none; }
+.touch-preview:not([hidden]) ~ .banner { visibility: hidden; }
 
 .below {
   position: relative;
