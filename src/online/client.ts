@@ -9,18 +9,27 @@ let client: Promise<SupabaseClient> | undefined;
 let guest: Promise<Session> | undefined;
 
 export interface Ticket { id: string; seed: number; day: string; rules: number; player: string }
-export interface RankedResult {
+/** Lifetime points awarded for one verified bowl. */
+export interface Award { points: number; multiplier: number; streak: number; lifetime: number }
+export interface RankedResult extends Partial<Award> {
   id: string; score: number; rank: number; players: number; newBest: boolean; best: number; climbed: number;
 }
-export type Period = 'daily' | 'weekly' | 'all' | 'skill';
+/** An extra bowl. Without an id it is still a fresh bowl, it just earns no points (daily allowance used). */
+export interface BonusTicket {
+  id: string | null; seed: number; sig?: string; kind: 'practice' | 'versus'; remaining: number; cap: number; player: string;
+}
+export interface BonusResult extends Award { id: string; kind: 'practice' | 'versus'; score: number }
+export type Period = 'daily' | 'weekly' | 'all' | 'skill' | 'points';
 export interface Board {
-  rows: { rank: number; username: string; value: number; division: string | null }[];
+  rows: { rank: number; username: string; value: number; division: string | null; points?: number }[];
   more: boolean;
 }
 export interface PlayerProfile {
   username: string; registered: boolean; rating: number | null; division: string | null;
   best: number; games: number; words: number; admin: boolean;
-  history: { day: string; score: number; summary: { wordCount: number; longest: string; maxCombo: number; goldenFound: boolean } }[];
+  points?: number; pointGames?: number; streak?: number; multiplier?: number;
+  bonusToday?: { practice: number; versus: number };
+  history: { day: string; score: number; points?: number | null; summary: { wordCount: number; longest: string; maxCombo: number; goldenFound: boolean } }[];
 }
 export interface AdminReport {
   dau: number; mau: number; newPlayers: number; returning: number; started: number; completed: number;
@@ -107,6 +116,32 @@ export async function startRanked(signal: AbortSignal): Promise<Ticket> {
   return { ...ticket, player: session.user.id };
 }
 
+/** Ask for an extra point-earning bowl. A 1v1 guest passes the host's signed seed. */
+export async function startBonus(kind: 'practice' | 'versus', signal?: AbortSignal, shared?: { seed: number; sig: string }): Promise<BonusTicket> {
+  if (!onlineEnabled || !navigator.onLine) throw new ApiError(503, 'offline', 'Online play is unavailable.');
+  const session = await ensureGuest();
+  signal?.throwIfAborted();
+  const ticket = await api<Omit<BonusTicket, 'player'>>('bonus', {
+    session, signal, body: { version: RANKED_VERSION, kind, source: trafficSource(), ...shared },
+  });
+  return { ...ticket, player: session.user.id };
+}
+
+/** Submit an extra bowl's replay. Waits out the server's 90-second clock if we finish a moment early. */
+export async function finishBonus(ticket: BonusTicket, events: ReplayEvent[]): Promise<BonusResult> {
+  if (!ticket.id) throw new ApiError(409, 'cap', 'No points left today.');
+  const session = await currentSession();
+  if (!session || session.user.id !== ticket.player) throw new ApiError(409, 'pending', 'Sign in again to claim these points.');
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await api<BonusResult>('bonusfinish', { session, body: { id: ticket.id, version: RANKED_VERSION, events } });
+    } catch (error) {
+      if (!(error instanceof ApiError) || !['early', 'busy'].includes(error.code) || attempt >= 4) throw error;
+      await new Promise((resolve) => setTimeout(resolve, 2500));
+    }
+  }
+}
+
 interface Pending { id: string; player: string; events: ReplayEvent[]; expires: number }
 const pendingKey = 'wordsoup:ranked-pending:v1';
 let volatile: Pending | undefined;
@@ -159,6 +194,11 @@ export async function sendPending(id?: string): Promise<RankedResult> {
 }
 
 export const getBoard = (period: Period, page: number) => api<Board>(`leaderboard?period=${period}&page=${page}`);
+export interface Around {
+  place: number; players: number; value: number;
+  rows: { rank: number; pos: number; username: string; value: number; points: number; me: boolean }[];
+}
+export const getAround = (session: Session, period: 'daily' | 'points') => api<Around | null>(`around?period=${period}`, { session });
 export const getProfile = (session: Session, offset: number) => api<PlayerProfile>(`profile?offset=${offset}`, { session });
 export const setUsername = (session: Session, name: string) => api<{ username: string }>('username', { session, body: { name } });
 export const getAdmin = (session: Session) => api<AdminReport>('admin', { session });

@@ -12,6 +12,8 @@ import { useNow } from './hooks';
 import { Icon } from './Icon';
 import type { SceneLayout } from './Kitchen';
 import { PastaWord, pastaWordWidth } from './PastaWord';
+import { chefRank } from '../game/chef';
+import { useMe } from '../online/me';
 
 interface Props {
   vp: Viewport;
@@ -41,6 +43,7 @@ const BOWL_GAP = 18;
 
 export function TitleScreen(p: Props) {
   const settings = useSettings();
+  const me = useMe();
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const rootRef = useRef<HTMLDivElement>(null);
   const midRef = useRef<HTMLDivElement>(null);
@@ -68,9 +71,13 @@ export function TitleScreen(p: Props) {
   const { device, css } = bowlScale(avail, p.vp.dpr);
 
   const logoW = pastaWordWidth('WORD SOUP');
-  const logoScale = Math.max(3, Math.min(8, Math.floor(Math.min(p.vp.w * 0.9, 780) / logoW), Math.floor((p.vp.h * 0.15) / 22)));
+  // Short landscape screens (phones on their side) put the logo and bowl left, the buttons right.
+  const landscape = p.vp.w > p.vp.h && p.vp.h < 560 && p.vp.w >= 560;
+  const logoScale = landscape
+    ? Math.max(2, Math.min(3, Math.floor((p.vp.w * 0.4) / logoW)))
+    : Math.max(3, Math.min(8, Math.floor(Math.min(p.vp.w * 0.9, 780) / logoW), Math.floor((p.vp.h * 0.15) / 22)));
   // The logo sits between the corner buttons when there's room, otherwise just below them.
-  const headTop = (p.vp.w - logoW * logoScale) / 2 < 66 ? 64 : 14;
+  const headTop = landscape ? 10 : (p.vp.w - logoW * logoScale) / 2 < 66 ? 64 : 14;
 
   // Attract-mode soup: real physics, no timer, no selection.
   useEffect(() => {
@@ -94,7 +101,7 @@ export function TitleScreen(p: Props) {
   const played = !!p.record;
 
   return (
-    <div className="screen title" ref={rootRef}>
+    <div className={`screen title ${landscape ? 'landscape' : ''}`} ref={rootRef}>
       <div className="corner left" data-keep>
         <button
           className="btn btn-icon"
@@ -143,14 +150,23 @@ export function TitleScreen(p: Props) {
       </div>
 
       <footer className="title-foot">
-        <div className="actions" data-keep>
+        {me && ((me.points ?? 0) > 0 || (me.streak ?? 0) > 0) && (
+          <button className="chef-chip" data-keep onClick={() => p.onOnline('account')} aria-label="Open your account">
+            <Icon name="star" size={2} />
+            <b>{chefRank(me.points ?? 0).title}</b>
+            <span>{(me.points ?? 0).toLocaleString()} pts</span>
+            {(me.streak ?? 0) > 1 && <span className="chip-streak"><Icon name="flame" size={2} /> {me.streak}</span>}
+          </button>
+        )}
+
+        <div className="play-row" data-keep>
           {p.dictState === 'error' ? (
             <button className="btn btn-primary" onClick={p.onRetry}>
               Retry loading
             </button>
           ) : (
-            <button className="btn btn-primary" onClick={p.onStart} disabled={p.dictState !== 'ready' || p.starting}>
-              {p.starting ? 'Opening online bowl…' : p.dictState === 'loading' ? (
+            <button className="btn btn-primary play-main" onClick={p.onStart} disabled={p.dictState !== 'ready' || p.starting}>
+              {p.starting ? 'Opening bowl…' : p.dictState === 'loading' ? (
                 'Heating the stove…'
               ) : (
                 <>
@@ -160,16 +176,20 @@ export function TitleScreen(p: Props) {
             </button>
           )}
           {p.onMultiplayer && (
-            <button className="btn" onClick={p.onMultiplayer} disabled={p.dictState !== 'ready' || p.starting}>
-              Multiplayer
+            <button className="btn btn-big" onClick={p.onMultiplayer} disabled={p.dictState !== 'ready' || p.starting}>
+              <Icon name="versus" size={3} /> Multiplayer
             </button>
           )}
         </div>
 
         <div className="modes" data-keep>
-          <button className="btn" onClick={() => p.onOnline('leaderboard')}>Leaderboard</button>
-          <button className="btn" onClick={() => p.onOnline('account')}>Account</button>
-          {p.onUnranked && <button className="btn" onClick={p.onUnranked} disabled={p.dictState !== 'ready'}>Practice</button>}
+          {p.onUnranked && (
+            <button className="btn" onClick={p.onUnranked} disabled={p.dictState !== 'ready' || p.starting}>
+              <Icon name="bowl" size={2} /> Practice
+            </button>
+          )}
+          <button className="btn" onClick={() => p.onOnline('leaderboard')}><Icon name="trophy" size={2} /> Leaderboard</button>
+          <button className="btn" onClick={() => p.onOnline('account')}><Icon name="user" size={2} /> Account</button>
           {p.pending && <button className="btn" disabled={p.restoring || p.starting} onClick={p.onRetryRanked}>Retry ranked result</button>}
         </div>
 
@@ -177,7 +197,7 @@ export function TitleScreen(p: Props) {
           {p.dictState === 'error'
             ? "Couldn't load the dictionary. Check your connection."
             : played
-              ? `NEXT BOWL IN ${formatCountdown(secondsUntilNextBowl())}`
+              ? `NEXT DAILY BOWL IN ${formatCountdown(secondsUntilNextBowl())}`
               : p.onUnranked ? 'Your first online bowl today counts for the leaderboard.' : 'Daily scores are saved on this device.'}
         </div>
         <p className="title-credit" data-keep>Slahie Studios</p>

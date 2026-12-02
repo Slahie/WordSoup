@@ -5,9 +5,19 @@ import {
   type AdminReport, type Board, type Period, type PlayerProfile,
 } from '../online/client';
 import { captchaToken } from '../online/captcha';
-import { formatBowlNumber } from '../game/daily';
+import { bowlNumber, formatBowlNumber } from '../game/daily';
+import { chefRank } from '../game/chef';
+import { rememberMe, useMe } from '../online/me';
+import { ChefProgress } from './PointsPanel';
+import { Icon } from './Icon';
 
-const periods: [Period, string][] = [['daily', 'Daily'], ['weekly', 'Weekly'], ['all', 'All time'], ['skill', 'Skill']];
+const periods: [Period, string, string][] = [
+  ['daily', 'Daily', 'Your first ranked run of today’s bowl.'],
+  ['weekly', 'Weekly', 'Best ranked run this week.'],
+  ['all', 'Best ever', 'Best ranked run of all time.'],
+  ['points', 'Lifetime', 'Every verified bowl adds points: daily, practice and 1v1. Daily streaks multiply them.'],
+  ['skill', 'Skill', 'Average daily placing over your last 10 ranked bowls.'],
+];
 const message = (error: unknown) => error instanceof Error ? error.message : 'Online play is temporarily unavailable.';
 const format = (value: number) => value.toLocaleString();
 const displayName = (name: string) => name.startsWith('guest_') ? `Guest ${name.slice(-7).toUpperCase()}` : name;
@@ -22,8 +32,8 @@ export default function OnlineDialog({ screen, bowl, onClose }: { screen: 'leade
   return (
     <dialog ref={ref} className="panel online-dialog" aria-labelledby="online-title" onCancel={(event) => { event.preventDefault(); onClose(); }}>
       <header className="online-head">
-        <h2 id="online-title">{screen === 'leaderboard' ? 'Global leaderboard' : 'Player account'}</h2>
-        <button type="button" className="btn" onClick={onClose}>Close</button>
+        <h2 id="online-title">{screen === 'leaderboard' ? 'Leaderboard' : 'Your account'}</h2>
+        <button type="button" className="btn close-btn" onClick={onClose}>Close</button>
       </header>
       {!onlineEnabled ? <p>Online play is unavailable. You can still play on this device.</p>
         : screen === 'leaderboard' ? <Leaderboard bowl={bowl} /> : <Account />}
@@ -32,6 +42,7 @@ export default function OnlineDialog({ screen, bowl, onClose }: { screen: 'leade
 }
 
 function Leaderboard({ bowl }: { bowl: number }) {
+  const me = useMe();
   const [period, setPeriod] = useState<Period>('daily');
   const [page, setPage] = useState(0);
   const [board, setBoard] = useState<Board | null>(null);
@@ -47,18 +58,22 @@ function Leaderboard({ bowl }: { bowl: number }) {
   }, [period, page, retry]);
 
   return <>
-    <div className="online-actions" aria-label="Leaderboard period">
+    <div className="online-actions board-tabs" aria-label="Leaderboard period">
       {periods.map(([id, label]) => <button key={id} className="btn" aria-pressed={period === id}
         onClick={() => { setPeriod(id); setPage(0); }}>{label}</button>)}
     </div>
     {period === 'daily' && <h3 className="board-bowl">Daily Bowl {formatBowlNumber(bowl)}</h3>}
+    <p className="board-note">{periods.find(([id]) => id === period)![2]}</p>
     {failure ? <div role="status"><p>{failure}</p><button className="btn" onClick={() => setRetry(retry + 1)}>Try again</button></div>
       : !board ? <p role="status">Loading scores…</p>
       : board.rows.length === 0 ? <p>No verified results for this period yet.</p>
       : <table>
-        <thead><tr><th scope="col">Place</th><th scope="col">Player</th><th scope="col">{period === 'skill' ? 'Rating' : 'Score'}</th></tr></thead>
-        <tbody>{board.rows.map((row) => <tr key={row.username}>
-          <td>{row.rank}</td><td>{displayName(row.username)}{row.division && <small>{row.division}</small>}</td>
+        <thead><tr><th scope="col">Place</th><th scope="col">Player</th>
+          <th scope="col">{period === 'skill' ? 'Rating' : period === 'points' ? 'Points' : 'Score'}</th></tr></thead>
+        <tbody>{board.rows.map((row) => <tr key={row.username} className={me?.username === row.username ? 'board-me' : undefined}>
+          <td>{row.rank <= 3 ? <span className={`medal m${row.rank}`}>{row.rank}</span> : row.rank}</td>
+          <td>{displayName(row.username)}{me?.username === row.username && <b className="you"> (you)</b>}
+            <small>{[row.division, chefRank(row.points ?? 0).title].filter(Boolean).join(' · ')}</small></td>
           <td>{format(row.value)}</td>
         </tr>)}</tbody>
       </table>}
@@ -66,6 +81,10 @@ function Leaderboard({ bowl }: { bowl: number }) {
       <button className="btn" disabled={page === 0} onClick={() => setPage(page - 1)}>Previous</button>
       <button className="btn" disabled={!board.more || page === 24} onClick={() => setPage(page + 1)}>Next</button>
     </div>}
+    {me && me.points != null && <section className="board-mine">
+      <h3>Your kitchen rank</h3>
+      <ChefProgress points={me.points} />
+    </section>}
     <p><a href="/ranking/">How rankings work</a></p>
   </>;
 }
@@ -112,6 +131,7 @@ function Account() {
     getProfile(session, offset).then((value) => {
       if (active) {
         setProfile(value);
+        rememberMe(value);
         setName(value.username.startsWith('guest_') ? '' : value.username);
       }
     }).catch((error) => { if (active) setStatus(message(error)); });
@@ -167,18 +187,36 @@ function Account() {
   }
 
   if (admin && profile?.admin && session) return <Admin session={session} close={() => setAdmin(false)} />;
-  if (!ready) return <p role="status">Loading account…</p>;
+  if (!ready) return <p role="status" className="dialog-loading">Loading account…</p>;
+  const guest = !session || session.user.is_anonymous;
+  const points = profile?.points ?? 0;
   return <>
+    {status && <p role="status" className="dialog-status">{status}</p>}
     {session && profile && <>
-      <h3>{displayName(profile.username)}</h3>
+      <section className="profile-card">
+        <div className="avatar" aria-hidden="true">{displayName(profile.username).slice(0, 1).toUpperCase()}</div>
+        <div className="profile-id">
+          <h3>{displayName(profile.username)}</h3>
+          <div className="profile-badges">
+            <span className="badge chef">{chefRank(points).title}</span>
+            <span className={`badge ${guest ? 'warn' : 'ok'}`}>{guest ? 'Guest' : 'Saved account'}</span>
+            {(profile.streak ?? 0) > 0 && <span className="badge streak">{profile.streak}-day streak</span>}
+          </div>
+        </div>
+      </section>
+      <ChefProgress points={points} />
+      {(profile.multiplier ?? 1) > 1 && <p className="board-note">Your streak multiplies points ×{(profile.multiplier ?? 1).toFixed(1)}.</p>}
+      {profile.bonusToday && <p className="board-note">
+        Bowls earning points today: practice {profile.bonusToday.practice}/10 · 1v1 {profile.bonusToday.versus}/10
+      </p>}
       <dl className="online-metrics">
         <div><dt>Verified bowls</dt><dd>{format(profile.games)}</dd></div>
         <div><dt>Words served</dt><dd>{format(profile.words)}</dd></div>
         <div><dt>Personal best</dt><dd>{format(profile.best)}</dd></div>
         <div><dt>Skill division</dt><dd>{profile.division ? `${profile.division} · ${profile.rating}` : 'Provisional'}</dd></div>
       </dl>
-      {profile.rating !== null && profile.rating < 95 && <p>{nextDivision(profile.rating)}</p>}
-      <form className="online-form" onSubmit={(event) => {
+      {profile.rating !== null && profile.rating < 95 && <p className="board-note">{nextDivision(profile.rating)}</p>}
+      <form className="online-form name-form" onSubmit={(event) => {
         event.preventDefault();
         void run(async () => {
           await setUsername(session, name);
@@ -187,15 +225,19 @@ function Account() {
         });
       }}>
         <label htmlFor="player-name">Public username</label>
-        <input id="player-name" value={name} onChange={(event) => setName(event.target.value)} minLength={3} maxLength={20}
-          pattern="[A-Za-z0-9_]{3,20}" autoComplete="nickname" required />
-        <button className="btn" disabled={busy}>Save username</button>
+        <div className="field-row">
+          <input id="player-name" value={name} onChange={(event) => setName(event.target.value)} minLength={3} maxLength={20}
+            pattern="[A-Za-z0-9_]{3,20}" autoComplete="nickname" placeholder="pick_a_name" required />
+          <button className="btn" disabled={busy}>Save username</button>
+        </div>
+        <small>3–20 letters, numbers or underscores. Shown on leaderboards.</small>
       </form>
       {profile.history.length > 0 && <>
         <h3>Match history</h3>
-        <table><thead><tr><th scope="col">Bowl date</th><th scope="col">Score</th><th scope="col">Words</th></tr></thead>
+        <table><thead><tr><th scope="col">Bowl</th><th scope="col">Score</th><th scope="col">Words</th><th scope="col">Points</th></tr></thead>
           <tbody>{profile.history.slice(0, 20).map((run) => <tr key={run.day}>
-            <td>{run.day}</td><td>{format(run.score)}</td><td>{run.summary.wordCount}</td>
+            <td>{formatBowlNumber(bowlNumber(run.day))} <small>{run.day}</small></td><td>{format(run.score)}</td>
+            <td>{run.summary.wordCount}</td><td>{run.points != null ? `+${format(run.points)}` : '—'}</td>
           </tr>)}</tbody>
         </table>
         <div className="online-actions">
@@ -205,38 +247,48 @@ function Account() {
       </>}
       {profile.admin && <button className="btn" onClick={() => setAdmin(true)}>Administration</button>}
     </>}
-    {(!session || session.user.is_anonymous) && <>
-      <h3>{existing ? 'Sign in to an existing account' : session ? 'Keep your guest progress' : 'Sign in or create an account'}</h3>
-      {session && <p>{existing ? 'This browser will switch to the existing account and show that account’s progress.'
-        : 'Connect an unused email address or Google account to keep your existing online progress.'}</p>}
-      <button className="btn" disabled={busy || googleAvailable !== true} onClick={google}>{session && !existing ? 'Connect Google' : 'Continue with Google'}</button>
-      {googleAvailable === false && <p>Google sign-in is currently unavailable.</p>}
-      <form className="online-form" onSubmit={(event) => { void emailAction(event); }}>
+    {guest && <section className="signin-card">
+      <div className="signin-hero">
+        <Icon name="star" size={3} />
+        <h3>{existing ? 'Sign in to your account' : session ? 'Save your progress' : 'Join the kitchen'}</h3>
+        <p>{existing ? 'This browser will switch to that account and show its progress.'
+          : session ? 'You’re playing as a guest. Connect Google or an email to keep your points, streak and rank on any device.'
+            : 'Sign in to save your points, streak and rank, or jump straight in as a guest.'}</p>
+      </div>
+      <button className="btn btn-google" disabled={busy || googleAvailable !== true} onClick={google}>
+        <Icon name="google" size={3} /> {session && !existing ? 'Connect Google' : 'Continue with Google'}
+      </button>
+      {googleAvailable === false && <p className="board-note">Google sign-in is currently unavailable.</p>}
+      <div className="or-divider"><span>or with email</span></div>
+      <form className="online-form signin-form" onSubmit={(event) => { void emailAction(event); }}>
         <label htmlFor="account-email">Email address</label>
         <input id="account-email" type="email" autoComplete="email" required readOnly={Boolean(pending)}
-          value={email} onChange={(event) => setEmail(event.target.value)} />
-        {pending && <><label htmlFor="email-code">Email code</label>
-          <input id="email-code" inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]+" value={otp}
-            onChange={(event) => setOtp(event.target.value)} required /></>}
-        <button className="btn" disabled={busy}>{pending ? 'Verify code' : 'Send sign-in email'}</button>
-        {pending && <button type="button" className="btn" disabled={busy} onClick={() => {
+          placeholder="you@example.com" value={email} onChange={(event) => setEmail(event.target.value)} />
+        {pending && <>
+          <label htmlFor="email-code">Email code</label>
+          <input id="email-code" className="code-input" inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]+" value={otp}
+            onChange={(event) => setOtp(event.target.value)} placeholder="••••••" required />
+        </>}
+        <button className="btn btn-primary btn-wide" disabled={busy}>{pending ? 'Verify code' : 'Send sign-in email'}</button>
+        {pending && <button type="button" className="link-btn" disabled={busy} onClick={() => {
           setPending(null);
           setOtp('');
           setStatus('');
         }}>Change email</button>}
       </form>
-      {session && <button className="btn" disabled={busy || Boolean(pending)} onClick={() => setExisting(!existing)}>
-        {existing ? 'Keep this guest' : 'Use an existing account'}
-      </button>}
-      {!session && <button className="btn" disabled={busy} onClick={() => void run(async () => setSession(await ensureGuest()))}>Continue as guest</button>}
-    </>}
-    {session && !session.user.is_anonymous && <button className="btn" disabled={busy} onClick={() => void run(async () => {
+      <div className="signin-foot">
+        {session && <button className="link-btn" disabled={busy || Boolean(pending)} onClick={() => setExisting(!existing)}>
+          {existing ? 'Keep this guest' : 'Use an existing account'}
+        </button>}
+        {!session && <button className="btn btn-wide" disabled={busy} onClick={() => void run(async () => setSession(await ensureGuest()))}>Continue as guest</button>}
+      </div>
+    </section>}
+    {session && !session.user.is_anonymous && <button className="btn signout" disabled={busy} onClick={() => void run(async () => {
       const { error } = await (await authClient()).auth.signOut({ scope: 'local' });
       if (error) throw error;
       setSession(null);
       setOffset(0);
     })}>Sign out</button>}
-    {status && <p role="status">{status}</p>}
   </>;
 }
 

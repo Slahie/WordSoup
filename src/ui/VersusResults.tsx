@@ -2,6 +2,9 @@ import { useEffect, useLayoutEffect, useRef } from 'react';
 import { audio } from '../audio/audio';
 import type { RunSummary } from '../game/session';
 import type { VersusResult } from '../online/match';
+import type { BonusTicket } from '../online/client';
+import type { ReplayEvent } from '../game/ranked';
+import { PointsPanel, useBonusClaim } from './PointsPanel';
 import type { SceneLayout } from './Kitchen';
 import { rectOf } from './TitleScreen';
 
@@ -19,6 +22,8 @@ interface Props {
   summary: RunSummary;
   opponent: OpponentState;
   rematchSent: boolean;
+  events?: ReplayEvent[];
+  ticket: Promise<BonusTicket | null>;
   scale: number;
   onRematch: () => void;
   onMenu: () => void;
@@ -30,6 +35,7 @@ export function VersusResults(p: Props) {
   const s = p.summary;
   const them = p.opponent;
   const theirFinal = them.final;
+  const points = useBonusClaim(p.ticket, p.events);
 
   // An opponent who leaves before finishing forfeits; otherwise compare final scores.
   const outcome: 'win' | 'lose' | 'draw' | 'waiting' =
@@ -82,6 +88,8 @@ export function VersusResults(p: Props) {
           </table>
           {s.golden && <p className="center-note">Golden word: {s.golden}</p>}
         </div>
+
+        <PointsPanel {...points} />
 
         <div className="buttons">
           {!them.left && (

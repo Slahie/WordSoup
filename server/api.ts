@@ -1,4 +1,4 @@
-import { easternDateKey } from '../src/game/daily';
+import { easternDateKey, previousDateKey as previousDay } from '../src/game/daily';
 import { Dictionary } from '../src/game/dictionary';
 import { InvalidReplay, RANKED_VERSION as VERSION, replayRanked, validateReplay } from '../src/game/ranked';
 import { RULES_VERSION } from '../src/game/rules';
@@ -20,6 +20,9 @@ const encode = (value: string) => new TextEncoder().encode(value);
 const hex = (value: ArrayBuffer) => Array.from(new Uint8Array(value), (b) => b.toString(16).padStart(2, '0')).join('');
 const sources = new Set(['direct', 'search', 'social', 'referral']);
 const errorCodes = new Set(['dictionary', 'replay_send', 'ranked_start', 'game_runtime']);
+/** Point-earning extra bowls per player per day, for each kind. */
+export const BONUS_CAP = 10;
+const periods = ['daily', 'weekly', 'all', 'skill', 'points'];
 
 class HttpError extends Error {
   constructor(readonly status: number, readonly code: string, message: string) {
@@ -100,6 +103,10 @@ export function makeApi(config: ApiConfig, requestUpstream = fetch) {
     return user;
   }
 
+  async function versusSig(d: string, seed: number): Promise<string> {
+    return hex(await sign(`versus:${d}:${seed}`)).slice(0, 32);
+  }
+
   async function limit(bucket: string, seconds: number, hits: number): Promise<void> {
     if (!await rpc<boolean>('rate', { p_bucket: bucket, p_window: seconds, p_max: hits })) {
       throw new HttpError(429, 'rate', 'Too many requests. Try again shortly.');
@@ -116,27 +123,32 @@ export function makeApi(config: ApiConfig, requestUpstream = fetch) {
       if (route === 'leaderboard' && request.method === 'GET') {
         const period = parsed.searchParams.get('period') ?? 'daily';
         const page = Number(parsed.searchParams.get('page') ?? 0);
-        if (!['daily', 'weekly', 'all', 'skill'].includes(period) || !Number.isSafeInteger(page) || page < 0 || page > 24) {
+        if (!periods.includes(period) || !Number.isSafeInteger(page) || page < 0 || page > 24) {
           throw new HttpError(400, 'params', 'Invalid leaderboard page.');
         }
         const board = await rpc<object>('leaderboard', { p_period: period, p_day: day, p_offset: page * 20, p_limit: 20 });
         return Response.json(board, { headers: { 'Cache-Control': 'public, max-age=30, s-maxage=60' } });
       }
 
-      const isRead = (route === 'profile' || route === 'admin') && request.method === 'GET';
-      const isWrite = ['start', 'finish', 'username', 'moderate', 'error'].includes(route ?? '') && request.method === 'POST';
+      const isRead = (route === 'profile' || route === 'admin' || route === 'around') && request.method === 'GET';
+      const isWrite = ['start', 'finish', 'bonus', 'bonusfinish', 'username', 'moderate', 'error'].includes(route ?? '') && request.method === 'POST';
       if (!isRead && !isWrite) throw new HttpError(404, 'missing', 'Route unavailable.');
 
       const ipBucket = hex(await sign(`ip:${day}:${ip}`)).slice(0, 32);
       await limit(`ip:${route}:${ipBucket}`, 60, route === 'start' ? 30 : 90);
       const user = await identity(request);
-      await limit(`user:${route}:${user.id}`, 60, route === 'finish' ? 8 : 20);
+      await limit(`user:${route}:${user.id}`, 60, route === 'finish' || route === 'bonusfinish' ? 8 : 20);
       const player = { p_player: user.id, p_registered: !user.is_anonymous, p_day: day };
 
       if (route === 'profile') {
         const offset = Number(parsed.searchParams.get('offset') ?? 0);
         if (!Number.isInteger(offset) || offset < 0 || offset > 1000) throw new HttpError(400, 'params', 'Invalid history page.');
         return response(await rpc('profile', { ...player, p_source: 'direct', p_offset: offset }));
+      }
+      if (route === 'around') {
+        const period = parsed.searchParams.get('period');
+        if (period !== 'daily' && period !== 'points') throw new HttpError(400, 'params', 'Invalid leaderboard.');
+        return response(await rpc('around', { p_player: user.id, p_day: day, p_period: period }));
       }
       if (route === 'admin') {
         const admin = await rpc('admin', { p_actor: user.id, p_day: day });
@@ -151,6 +163,32 @@ export function makeApi(config: ApiConfig, requestUpstream = fetch) {
         const ticket = await rpc('start', { ...player, p_seed: seed, p_rules: VERSION, p_source: source });
         if (!ticket) throw new HttpError(409, 'attempt', 'Today’s ranked bowl has already been started.');
         return response(ticket);
+      }
+      if (route === 'bonus') {
+        if (body.version !== VERSION) throw new HttpError(409, 'version', 'Reload Word Soup to keep earning points.');
+        const kind = body.kind === 'versus' ? 'versus' : body.kind === 'practice' ? 'practice' : null;
+        if (!kind) throw new HttpError(400, 'params', 'Choose a bowl type.');
+        let seed: number;
+        let sig: string | undefined;
+        if (kind === 'versus' && body.seed !== undefined) {
+          // A 1v1 guest plays the host's bowl, which must carry the server's signature.
+          seed = Number(body.seed);
+          if (!Number.isInteger(seed) || seed < 0 || seed > 0xffffffff || typeof body.sig !== 'string' ||
+              !(await Promise.all([day, previousDay(day)].map(async (d) => body.sig === await versusSig(d, seed)))).some(Boolean)) {
+            throw new HttpError(400, 'seed', 'This match bowl could not be confirmed.');
+          }
+          sig = body.sig;
+        } else {
+          seed = crypto.getRandomValues(new Uint32Array(1))[0];
+          if (kind === 'versus') sig = await versusSig(day, seed);
+        }
+        const source = typeof body.source === 'string' && sources.has(body.source) ? body.source : 'direct';
+        const run = await rpc<{ status: string; id?: string; remaining: number } | null>('bonus_start', {
+          ...player, p_kind: kind, p_seed: seed, p_rules: VERSION, p_source: source, p_cap: BONUS_CAP,
+        });
+        if (!run) throw new HttpError(400, 'params', 'Choose a bowl type.');
+        // Past the daily allowance the bowl is still served, it just doesn't earn points.
+        return response({ id: run.status === 'ok' ? run.id : null, seed, sig, kind, remaining: run.remaining, cap: BONUS_CAP });
       }
       if (route === 'username') {
         const name = typeof body.name === 'string' ? body.name.trim().toLowerCase() : '';
@@ -184,7 +222,9 @@ export function makeApi(config: ApiConfig, requestUpstream = fetch) {
       if (typeof body.id !== 'string' || !uuid.test(body.id) || body.version !== VERSION || body.automated !== undefined) {
         throw new HttpError(400, 'ticket', 'Invalid ranked submission.');
       }
-      const run = await rpc<{ status: string; claim: string; seed: number; result: unknown }>('claim', {
+      // 'finish' verifies the daily ranked run; 'bonusfinish' verifies an extra bowl the same way.
+      const table = route === 'bonusfinish' ? 'bonus_' : '';
+      const run = await rpc<{ status: string; claim: string; seed: number; result: unknown }>(`${table}claim`, {
         p_player: user.id, p_run: body.id, p_rules: VERSION,
       });
       if (run.status === 'finished') return response(run.result);
@@ -199,7 +239,7 @@ export function makeApi(config: ApiConfig, requestUpstream = fetch) {
         summary = replayRanked(run.seed, dictionary, events);
       } catch (error) {
         if (!(error instanceof InvalidReplay)) throw error;
-        await rpc('reject', { p_run: body.id, p_claim: run.claim, p_hash: hash, p_flag: error.message });
+        await rpc(`${table}reject`, { p_run: body.id, p_claim: run.claim, p_hash: hash, p_flag: error.message });
         throw new HttpError(422, 'replay', 'This drag replay could not be verified.');
       }
 
@@ -208,7 +248,7 @@ export function makeApi(config: ApiConfig, requestUpstream = fetch) {
         rarest: summary.rarest, maxCombo: summary.maxCombo, goldenFound: summary.goldenFound,
       };
       const rapid = summary.words.filter((word, i, words) => i > 0 && word.t - words[i - 1].t < 0.2).length;
-      const result = await rpc('finish', {
+      const result = await rpc(`${table}finish`, {
         p_player: user.id, p_run: body.id, p_claim: run.claim, p_summary: compact, p_hash: hash,
         p_flag: rapid >= 3 ? 'Several words served less than 200 ms apart' : null,
       });

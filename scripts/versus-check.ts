@@ -40,7 +40,7 @@ step(`host and guest found each other in lobby ${code}`);
 
 const guestStart = next(guest, 'start');
 const hostStart = next(host, 'start');
-host.start();
+void host.start();
 const [hs, gs] = await Promise.all([hostStart, guestStart]) as Extract<MatchEvent, { type: 'start' }>[];
 assert.equal(hs.seed, gs.seed);
 assert.equal(gs.round, 1);

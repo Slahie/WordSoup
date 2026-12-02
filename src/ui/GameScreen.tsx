@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalS
 import { audio, soundForEvent } from '../audio/audio';
 import type { Dictionary } from '../game/dictionary';
 import { dailySeed } from '../game/daily';
-import { HUD_GAP_RATIO, SoupEngine, fitGameBowl } from '../game/engine';
+import { HUD_GAP_RATIO, SoupEngine, bowlScale, fitGameBowl } from '../game/engine';
 import type { ReplayEvent } from '../game/ranked';
 import { BOWL_CX, BOWL_CY, BUFFER_SIZE, COMBO_WINDOW_SECONDS, RIM_OUTER_RADIUS, comboMultiplier } from '../game/rules';
 import { GameSession, type RunSummary, type SessionEvent, type WordStatus } from '../game/session';
@@ -79,6 +79,8 @@ interface Props {
   dict: Dictionary;
   seed?: number;
   ranked: boolean;
+  /** Record a replay so an extra bowl can earn verified lifetime points. */
+  earning?: boolean;
   onStarted: (empty: RunSummary) => void;
   onFinish: (summary: RunSummary, events?: ReplayEvent[]) => void;
   onQuit: (summary: RunSummary, started: boolean) => void;
@@ -86,6 +88,25 @@ interface Props {
   /** Live 1v1 opponent. The clock can't be paused in a match. */
   versus?: { name: string; score: number; left: boolean };
   onScore?: (score: number, words: number) => void;
+}
+
+const SIDE_PANEL = 250;
+export const isLandscapePhone = (vp: Viewport) => vp.w > vp.h && vp.h < 560 && vp.w >= 560;
+/** The gameplay bowl's size for this viewport; every screen shares its pixel scale. */
+export function gameBowlFit(vp: Viewport) {
+  return isLandscapePhone(vp) ? fitSideBowl(vp.w, vp.h, vp.dpr) : fitGameBowl(vp.w, vp.h, vp.dpr, GAME_BOTTOM_BLOCK);
+}
+/** Landscape fit: bowl as tall as the screen allows, leaving room for the side HUD and corner buttons. */
+function fitSideBowl(vw: number, vh: number, dpr: number) {
+  let avail = Math.min(vh - 16, vw - SIDE_PANEL - 40, 760);
+  let s = bowlScale(avail, dpr);
+  for (let i = 0; i < 40; i++) {
+    const cx = (vw - (s.css + SIDE_PANEL + 20)) / 2 + s.css / 2, cy = vh / 2;
+    if (Math.hypot(cx - 56, cy - 64) >= s.css * 0.5 + 4) break;
+    avail *= 0.97;
+    s = bowlScale(avail, dpr);
+  }
+  return s;
 }
 
 /** Height of everything under the bowl: gap, HUD bar, word line and padding. */
@@ -112,15 +133,17 @@ export function GameScreen(p: Props) {
   const props = useRef(p);
   props.current = p;
 
-  const { device, css } = fitGameBowl(p.vp.w, p.vp.h, p.vp.dpr, GAME_BOTTOM_BLOCK);
-  const panelW = Math.min(Math.max(css * 0.9, 420), p.vp.w - 16, 600);
+  // Phones on their side: the bowl takes the full height and the HUD moves beside it.
+  const landscape = isLandscapePhone(p.vp);
+  const { device, css } = gameBowlFit(p.vp);
+  const panelW = landscape ? SIDE_PANEL : Math.min(Math.max(css * 0.9, 420), p.vp.w - 16, 600);
 
   const say = (text: string, kind: Feedback['kind']) => setFeedback({ id: uid++, text, kind });
   const shout = (b: BannerModel) => setBanner({ id: uid++, ...b });
 
   useEffect(() => {
     const session = new GameSession({ mode: p.mode, seed: p.seed ?? dailySeed(p.dateKey), dict: p.dict });
-    const eng = new SoupEngine(canvasRef.current!, session, getSettings, p.ranked);
+    const eng = new SoupEngine(canvasRef.current!, session, getSettings, p.ranked || !!p.earning);
     engineRef.current = eng;
     eng.onFrame = (s) => hud.update(s);
     const timers: number[] = [];
@@ -173,10 +196,10 @@ export function GameScreen(p: Props) {
     const onVis = () => {
       if (props.current.versus) return; // a 1v1 clock keeps running
       if (document.hidden && session.status === 'playing') {
-        if (eng.ranked) {
+        if (eng.ranked) eng.ranked.cancel();
+        if (eng.ranked && props.current.ranked) {
           rankInterrupted.current = true;
           setInterrupted(true);
-          eng.ranked.cancel();
         }
         session.setPaused(true);
         setPaused(true);
@@ -193,7 +216,7 @@ export function GameScreen(p: Props) {
       audio.stopAmbient();
       document.removeEventListener('visibilitychange', onVis);
     };
-  }, [p.mode, p.dateKey, p.dict, p.seed, p.ranked, hud]);
+  }, [p.mode, p.dateKey, p.dict, p.seed, p.ranked, p.earning, hud]);
 
   // Heat level-up: the bowl gives a little jolt (restart the CSS animation without remounting the canvas).
   useEffect(() => {
@@ -229,10 +252,11 @@ export function GameScreen(p: Props) {
     const engine = engineRef.current;
     const s = engine?.session;
     if (!s || s.status !== 'playing') return;
-    if (engine.ranked) {
+    // A pause ends any drag in progress; the replay records that. Only the daily ranked run is voided.
+    if (engine.ranked) engine.ranked.cancel();
+    if (engine.ranked && p.ranked) {
       rankInterrupted.current = true;
       setInterrupted(true);
-      engine.ranked.cancel();
     }
     s.setPaused(true);
     setPaused(true);
@@ -259,7 +283,7 @@ export function GameScreen(p: Props) {
   const cooling = heat > 0 && snap.comboFrac < 0.34;
 
   return (
-    <div className="screen game" ref={rootRef}>
+    <div className={`screen game ${landscape ? 'landscape' : ''}`} ref={rootRef}>
       <div className="corner left" data-keep>
         {p.versus ? (
           <button className="btn btn-icon" aria-label="Leave match" onClick={() => setForfeit(true)} disabled={stage !== 'playing'}>
@@ -277,7 +301,7 @@ export function GameScreen(p: Props) {
         </button>
       </div>
       <div className={`bowl-status ${p.versus ? 'versus' : ''}`} data-keep aria-live={p.versus ? 'polite' : undefined}>
-        {versusText || (p.ranked && !interrupted ? 'Ranked bowl' : 'Unranked bowl')}
+        {versusText || (p.ranked && !interrupted ? 'Ranked bowl' : p.earning ? 'Practice · earns points' : 'Unranked bowl')}
       </div>
 
       <div ref={wrapRef} className={`bowl-wrap ${settings.scanlines ? 'scan' : ''}`} style={{ width: css, height: css }}>
@@ -333,7 +357,7 @@ export function GameScreen(p: Props) {
         )}
       </div>
 
-      <div className={`panel hudbar heat${heat}`} style={{ width: panelW, marginTop: Math.round(css * HUD_GAP_RATIO) }} data-keep>
+      <div className={`panel hudbar heat${heat}`} style={{ width: panelW, marginTop: landscape ? 0 : Math.round(css * HUD_GAP_RATIO) }} data-keep>
         <div className="cell">
           <div className="label">Score</div>
           <div className="val">{snap.score.toLocaleString()}</div>

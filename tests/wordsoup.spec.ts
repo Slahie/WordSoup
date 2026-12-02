@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
 import { readFileSync, readdirSync } from 'node:fs';
 import { Dictionary } from '../src/game/dictionary';
 import { RankedInput, replayRanked, validateReplay } from '../src/game/ranked';
@@ -12,6 +12,36 @@ const base64 = (value: unknown) => Buffer.from(JSON.stringify(value)).toString('
 const testJwt = `${base64({ alg: 'HS256' })}.${base64({ sub: player, exp: 4102444800, role: 'authenticated' })}.test`;
 const account = { id: player, aud: 'authenticated', role: 'authenticated', is_anonymous: true, app_metadata: {}, user_metadata: {}, created_at: '2026-12-01T12:00:00Z' };
 const dictionary = Dictionary.parse(readFileSync(new URL('../public/data/words-v1.txt', import.meta.url), 'utf8'));
+
+async function dragFirstWord(page: Page, seed: number) {
+  const session = new GameSession({ mode: 'daily', seed, dict: dictionary });
+  const input = new RankedInput(session);
+  session.start();
+  const tiles = session.world.bodies;
+  let points: { x: number; y: number }[] = [];
+  outer: for (const a of tiles) for (const b of tiles) for (const c of tiles) {
+    if (a === b || b === c || c === a || !dictionary.has(a.ch + b.ch + c.ch)) continue;
+    if (Math.hypot(a.rx - b.rx, a.ry - b.ry) > 25 || Math.hypot(b.rx - c.rx, b.ry - c.ry) > 25) continue;
+    const path = [a, b, c].map((tile) => ({ x: tile.rx, y: tile.ry }));
+    if (!input.press(path[0], false)) continue;
+    input.move(path.slice(1));
+    if (session.wordStatus() === 'valid') { points = path; break outer; }
+    input.cancel();
+  }
+  expect(points).toHaveLength(3);
+  const canvas = page.getByRole('img', { name: 'Soup bowl', exact: false }).or(page.locator('canvas[aria-label^="Soup bowl"]'));
+  const bounds = (await canvas.boundingBox())!;
+  const screen = (point: { x: number; y: number }) => [
+    bounds.x + (point.x + BOWL_CX) * bounds.width / BUFFER_SIZE,
+    bounds.y + (point.y + BOWL_CY) * bounds.height / BUFFER_SIZE,
+  ] as const;
+  await page.mouse.move(...screen(points[0]));
+  await page.mouse.down();
+  await page.mouse.move(...screen(points[1]));
+  await page.mouse.move(...screen(points[2]));
+  await page.clock.runFor(100);
+  await page.mouse.up();
+}
 
 test('Slahie Studios credits, canonical pages and production isolation', async ({ page, request }) => {
   const adRequests: string[] = [];
@@ -172,33 +202,7 @@ test('guest ranked result retries after a connection failure and shows the serve
   await expect(page.getByText('Ranked bowl', { exact: true })).toBeVisible();
   await page.clock.runFor(1400);
 
-  const session = new GameSession({ mode: 'daily', seed, dict: dictionary });
-  const input = new RankedInput(session);
-  session.start();
-  const tiles = session.world.bodies;
-  let points: { x: number; y: number }[] = [];
-  outer: for (const a of tiles) for (const b of tiles) for (const c of tiles) {
-    if (a === b || b === c || c === a || !dictionary.has(a.ch + b.ch + c.ch)) continue;
-    if (Math.hypot(a.rx - b.rx, a.ry - b.ry) > 25 || Math.hypot(b.rx - c.rx, b.ry - c.ry) > 25) continue;
-    const path = [a, b, c].map((tile) => ({ x: tile.rx, y: tile.ry }));
-    if (!input.press(path[0], false)) continue;
-    input.move(path.slice(1));
-    if (session.wordStatus() === 'valid') { points = path; break outer; }
-    input.cancel();
-  }
-  expect(points).toHaveLength(3);
-  const canvas = page.getByRole('img', { name: 'Soup bowl', exact: false }).or(page.locator('canvas[aria-label^="Soup bowl"]'));
-  const bounds = (await canvas.boundingBox())!;
-  const screen = (point: { x: number; y: number }) => [
-    bounds.x + (point.x + BOWL_CX) * bounds.width / BUFFER_SIZE,
-    bounds.y + (point.y + BOWL_CY) * bounds.height / BUFFER_SIZE,
-  ] as const;
-  await page.mouse.move(...screen(points[0]));
-  await page.mouse.down();
-  await page.mouse.move(...screen(points[1]));
-  await page.mouse.move(...screen(points[2]));
-  await page.clock.runFor(100);
-  await page.mouse.up();
+  await dragFirstWord(page, seed);
 
   online = false;
   await page.clock.runFor(92_500);
@@ -216,4 +220,67 @@ test('guest ranked result retries after a connection failure and shows the serve
   await expect(page.getByText('soup_taster')).toBeVisible();
   expect(guests).toBe(1);
   await expect(page.getByRole('button', { name: 'Enable ads' })).toHaveCount(0);
+});
+
+test('practice bowls come from the server and earn verified lifetime points', async ({ page }) => {
+  const bonusId = 'cccccccc-3333-4333-8333-333333333333';
+  const bonusSeed = 2894711235;
+  let verified = 0;
+  const now = new Date('2026-12-01T19:00:00Z');
+  await page.clock.install({ time: now });
+  await page.clock.pauseAt(new Date(now.getTime() + 1000));
+  await page.route('https://auth.wordsoup.test/**', (route) => route.request().url().includes('/signup')
+    ? route.fulfill({ json: { user: account, access_token: testJwt, refresh_token: 'r', expires_in: 3600, token_type: 'bearer' } })
+    : route.fulfill({ json: account }));
+  await page.route('**/api/**', async (route) => {
+    const url = new URL(route.request().url());
+    if (url.pathname.endsWith('/bonus')) {
+      expect(route.request().postDataJSON()).toMatchObject({ kind: 'practice' });
+      return route.fulfill({ json: { id: bonusId, seed: bonusSeed, kind: 'practice', remaining: 9, cap: 10 } });
+    }
+    if (url.pathname.endsWith('/bonusfinish')) {
+      const body = route.request().postDataJSON();
+      expect(body.id).toBe(bonusId);
+      const replay = replayRanked(bonusSeed, dictionary, validateReplay(body.events));
+      expect(replay.score).toBeGreaterThan(0); // the drag only scores on the server's bowl
+      verified = replay.score;
+      const points = Math.floor(replay.score * 1.1);
+      return route.fulfill({ json: { id: bonusId, kind: 'practice', score: replay.score, points, multiplier: 1.1, streak: 3, lifetime: 9990 + points } });
+    }
+    if (url.pathname.endsWith('/around')) {
+      const rows = [[1, 'chef_mo', 912000], [2, 'ladle_lord', 640000], [3, 'brothy', 410500],
+        [40, 'kale_yeah', 10400], [41, 'umami_ok', 10210], [42, 'me', 10056], [43, 'pastaqueen', 9900], [44, 'noodle', 8700]]
+        .map(([rank, username, value]) => ({ rank, pos: rank, username, value, points: value, me: username === 'me' }));
+      return route.fulfill({ json: { place: 42, players: 180, value: 10056, rows } });
+    }
+    return route.fulfill({ status: 503, json: { code: 'unavailable', error: 'Offline' } });
+  });
+  await page.goto('/');
+  const practice = page.getByRole('button', { name: 'Practice', exact: true });
+  await expect(practice).toBeEnabled();
+  await practice.evaluate((button: HTMLButtonElement) => button.click());
+  await expect(page.getByText('Practice · earns points', { exact: true })).toBeVisible();
+  await page.clock.runFor(1400);
+  await dragFirstWord(page, bonusSeed);
+  await page.setViewportSize({ width: 844, height: 390 });
+  await page.screenshot({ path: 'test-results/game-landscape.png' });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.screenshot({ path: 'test-results/game-portrait.png' });
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await page.clock.runFor(92_500);
+  await expect(page.getByText('EARNS LIFETIME POINTS')).toBeVisible();
+  await expect(page.getByText(`+${Math.floor(verified * 1.1).toLocaleString()}`, { exact: false })).toBeVisible();
+  await expect(page.getByText('×1.1 streak bonus · 3-day streak')).toBeVisible();
+  await expect(page.getByText('Promoted to Prep Cook!')).toBeVisible();
+  const ladder = page.getByRole('list', { name: 'Lifetime leaderboard around you' });
+  await expect(ladder.locator('li.me')).toContainText('You');
+  await expect(page.getByText('#42', { exact: true })).toBeVisible();
+  await page.clock.runFor(2000);
+  await page.screenshot({ path: 'test-results/practice-points.png' });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.getByText('#42', { exact: true }).scrollIntoViewIfNeeded();
+  await page.screenshot({ path: 'test-results/results-portrait.png' });
+  await page.setViewportSize({ width: 844, height: 390 });
+  await page.getByText('#42', { exact: true }).scrollIntoViewIfNeeded();
+  await page.screenshot({ path: 'test-results/results-landscape.png' });
 });

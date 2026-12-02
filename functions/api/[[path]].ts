@@ -4,7 +4,7 @@ interface Env {
   WORDSOUP_PROXY_SECRET?: string;
 }
 
-const routes = new Set(['leaderboard', 'profile', 'admin', 'start', 'finish', 'username', 'moderate', 'error']);
+const routes = new Set(['leaderboard', 'profile', 'admin', 'start', 'finish', 'bonus', 'bonusfinish', 'around', 'username', 'moderate', 'error']);
 const error = (status: number, code: string, message: string) => Response.json({ code, error: message }, {
   status, headers: { 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' },
 });
@@ -28,7 +28,7 @@ export async function onRequest({ request, env, waitUntil }: {
   if (publicBoard) {
     const period = url.searchParams.get('period') ?? 'daily';
     const page = Number(url.searchParams.get('page') ?? 0);
-    if (!['daily', 'weekly', 'all', 'skill'].includes(period) || !Number.isInteger(page) || page < 0 || page > 24) {
+    if (!['daily', 'weekly', 'all', 'skill', 'points'].includes(period) || !Number.isInteger(page) || page < 0 || page > 24) {
       return error(400, 'params', 'Invalid leaderboard page.');
     }
     cacheUrl.searchParams.set('period', period);

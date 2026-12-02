@@ -2,17 +2,17 @@ import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import { audio } from './audio/audio';
 import { bowlNumber, easternDateKey } from './game/daily';
 import { loadDictionary, type Dictionary } from './game/dictionary';
-import { fitGameBowl } from './game/engine';
 import type { RunSummary } from './game/session';
 import type { ReplayEvent } from './game/ranked';
 import {
-  ApiError, hasPendingResult, onlineEnabled, preserveResult, reportError, sendPending, startRanked, type Ticket,
+  ApiError, hasPendingResult, onlineEnabled, preserveResult, reportError, sendPending, startBonus, startRanked,
+  type BonusTicket, type Ticket,
 } from './online/client';
 import {
   currentStreak, getDailyRecord, markDailyStarted, personalBest, recordDaily, type RecordOutcome,
 } from './store/progress';
 import { useSettings } from './store/settings';
-import { GAME_BOTTOM_BLOCK, GameScreen } from './ui/GameScreen';
+import { GameScreen, gameBowlFit } from './ui/GameScreen';
 import { useViewport, type Viewport } from './ui/hooks';
 import { KitchenBackground, sameLayout, type SceneLayout } from './ui/Kitchen';
 import { Menu } from './ui/Menu';
@@ -29,17 +29,17 @@ const MultiplayerDialog = lazy(() => import('./ui/MultiplayerDialog'));
 type Mode = 'daily' | 'practice';
 type Screen =
   | { name: 'title' }
-  | { name: 'game'; mode: Mode; key: number; day: string; ticket?: Ticket; seed?: number }
+  | { name: 'game'; mode: Mode; key: number; day: string; ticket?: Ticket; seed?: number; bonus?: BonusTicket }
   | { name: 'results'; mode: Mode; day: string; summary: RunSummary; outcome: RecordOutcome | null;
-      fresh: boolean; ticket?: Ticket; seed?: number; rankingNote?: string }
+      fresh: boolean; ticket?: Ticket; seed?: number; rankingNote?: string; bonus?: BonusTicket; events?: ReplayEvent[] }
   | { name: 'versus'; key: number; seed: number; round: number }
-  | { name: 'versus-results'; round: number; summary: RunSummary };
+  | { name: 'versus-results'; round: number; summary: RunSummary; events?: ReplayEvent[] };
 
 const freshOpponent = (name: string): OpponentState => ({ name, score: 0, words: 0, final: null, left: false, wantsRematch: false });
 
 /** Pixel size shared by every screen (matches the gameplay bowl), so the kitchen never changes resolution. */
 function pixelScale(vp: Viewport): number {
-  return fitGameBowl(vp.w, vp.h, vp.dpr, GAME_BOTTOM_BLOCK).device;
+  return gameBowlFit(vp).device;
 }
 
 export default function App() {
@@ -61,6 +61,9 @@ export default function App() {
   const [match, setMatch] = useState<Match | null>(null);
   const [opponent, setOpponent] = useState<OpponentState | null>(null);
   const [rematchSent, setRematchSent] = useState(false);
+  // 1v1 point tickets: the host's comes with the bowl it serves; a guest requests one for the signed bowl.
+  const hostTicket = useRef<BonusTicket | null>(null);
+  const versusTicket = useRef<Promise<BonusTicket | null>>(Promise.resolve(null));
   const bowl = bowlNumber(dateKey);
 
   const loadDict = useCallback(() => {
@@ -109,10 +112,7 @@ export default function App() {
     const off = match.on((e) => {
       switch (e.type) {
         case 'start':
-          audio.unlock();
-          setRematchSent(false);
-          setOpponent(freshOpponent(match.opponent?.name ?? 'Opponent'));
-          setScreen({ name: 'versus', key: Date.now(), seed: e.seed, round: e.round });
+          beginRound(match, e.seed, e.round, e.sig);
           break;
         case 'score':
           setOpponent((o) => o && { ...o, score: e.score, words: e.words });
@@ -132,6 +132,25 @@ export default function App() {
   }, [match]);
   useEffect(() => () => match?.leave(), [match]);
 
+  function beginRound(m: Match, seed: number, round: number, sig?: string) {
+    audio.unlock();
+    if (m.role === 'host') {
+      const t = hostTicket.current;
+      versusTicket.current = Promise.resolve(t && t.seed === seed ? t : null);
+    } else {
+      versusTicket.current = onlineEnabled && sig ? startBonus('versus', undefined, { seed, sig }).catch(() => null) : Promise.resolve(null);
+    }
+    setRematchSent(false);
+    setOpponent(freshOpponent(m.opponent?.name ?? 'Opponent'));
+    setScreen({ name: 'versus', key: Date.now(), seed, round });
+  }
+  const versusSeed = useCallback(async () => {
+    hostTicket.current = null;
+    const t = await startBonus('versus');
+    hostTicket.current = t;
+    return { seed: t.seed, sig: t.sig };
+  }, []);
+
   const leaveMatch = () => {
     match?.leave();
     setMatch(null);
@@ -142,13 +161,32 @@ export default function App() {
 
   const record = getDailyRecord(dateKey);
 
-  const play = (mode: Mode, day = dateKey, ticket?: Ticket, seed = ticket?.seed) => {
+  const play = (mode: Mode, day = dateKey, ticket?: Ticket, seed = ticket?.seed, bonus?: BonusTicket) => {
     startRequest.current?.abort();
     startRequest.current = null;
     setStarting(false);
     audio.unlock();
     audio.click();
-    setScreen({ name: 'game', mode, key: Date.now(), day, ticket, seed });
+    setScreen({ name: 'game', mode, key: Date.now(), day, ticket, seed, bonus });
+  };
+  /** Extra bowls are fresh server-issued bowls that earn verified lifetime points. */
+  const practice = async () => {
+    if (starting) return;
+    if (!onlineEnabled || !navigator.onLine) { play('practice', dateKey, undefined, record?.seed); return; }
+    audio.unlock();
+    const request = new AbortController();
+    startRequest.current = request;
+    setStarting(true);
+    try {
+      const bonus = await startBonus('practice', request.signal);
+      if (request !== startRequest.current) return;
+      if (!bonus.id) showToast('Daily points limit reached. This bowl is just for fun.');
+      play('practice', dateKey, undefined, bonus.seed, bonus);
+    } catch {
+      if (request !== startRequest.current) return;
+      showToast('Offline practice: this bowl won’t earn points.');
+      play('practice', dateKey, undefined, record?.seed);
+    }
   };
   const start = async () => {
     if (starting) return;
@@ -163,8 +201,9 @@ export default function App() {
     } catch (error) {
       if (request !== startRequest.current) return;
       if (error instanceof ApiError && error.code === 'attempt') {
-        showToast('Today’s ranked attempt has already been started.');
-        play('practice');
+        startRequest.current = null;
+        setStarting(false);
+        await practice();
       } else {
         showToast('Online play is unavailable. Starting an unranked bowl.');
         void reportError('ranked_start');
@@ -184,10 +223,11 @@ export default function App() {
   };
 
   const finish = (game: Extract<Screen, { name: 'game' }>, summary: RunSummary, events?: ReplayEvent[]) => {
-    const { day, mode, ticket, seed } = game;
+    const { day, mode, ticket, seed, bonus } = game;
     const outcome = mode === 'daily' ? recordDaily(day, bowlNumber(day), summary, seed) : null;
     if (ticket && events) preserveResult(ticket, events);
     setScreen({ name: 'results', mode, day, summary, outcome, fresh: true, seed, ticket: events ? ticket : undefined,
+      bonus: bonus?.id && events ? bonus : undefined, events: bonus?.id ? events : undefined,
       rankingNote: ticket && !events ? 'This run was interrupted. The score is saved on this device.' : undefined });
   };
 
@@ -206,7 +246,7 @@ export default function App() {
           onStart={() => { void start(); }}
           onMultiplayer={onlineEnabled ? () => { audio.unlock(); audio.click(); setLobbyOpen(true); } : undefined}
           starting={starting}
-          onUnranked={onlineEnabled ? () => play('practice', dateKey, undefined, record?.seed) : undefined}
+          onUnranked={onlineEnabled ? () => { void practice(); } : undefined}
           onOnline={setOnline}
           pending={onlineEnabled && hasPendingResult()}
           restoring={restoring}
@@ -226,6 +266,7 @@ export default function App() {
           dict={dict}
           seed={screen.seed}
           ranked={Boolean(screen.ticket)}
+          earning={Boolean(screen.bonus?.id)}
           onStarted={(empty) => screen.mode === 'daily' && markDailyStarted(screen.day, bowlNumber(screen.day), empty, screen.seed)}
           onFinish={(summary, events) => finish(screen, summary, events)}
           onQuit={(summary, started) => {
@@ -245,12 +286,13 @@ export default function App() {
           dict={dict}
           seed={screen.seed}
           ranked={false}
+          earning
           versus={{ name: opponent.name, score: opponent.score, left: opponent.left }}
           onScore={(score, words) => match.sendScore(score, words)}
           onStarted={() => {}}
-          onFinish={(summary) => {
+          onFinish={(summary, events) => {
             match.sendFinal(versusResult(summary));
-            setScreen({ name: 'versus-results', round: screen.round, summary });
+            setScreen({ name: 'versus-results', round: screen.round, summary, events });
           }}
           onQuit={() => {
             leaveMatch();
@@ -266,6 +308,8 @@ export default function App() {
           summary={screen.summary}
           opponent={opponent}
           rematchSent={rematchSent}
+          events={screen.events}
+          ticket={versusTicket.current}
           scale={scale}
           onRematch={() => { setRematchSent(true); match?.requestRematch(); }}
           onMenu={leaveMatch}
@@ -287,7 +331,10 @@ export default function App() {
           scale={scale}
           ticket={screen.ticket}
           rankingNote={screen.rankingNote}
-          onPractice={() => play('practice', screen.day, undefined, screen.seed)}
+          onPractice={() => { void practice(); }}
+          starting={starting}
+          bonus={screen.bonus}
+          events={screen.events}
           onLeaderboard={() => setOnline('leaderboard')}
           onMenu={() => setScreen({ name: 'title' })}
           onLayout={onLayout}
@@ -302,12 +349,11 @@ export default function App() {
       {lobbyOpen && !studioOpen && <Suspense fallback={null}>
         <MultiplayerDialog
           onClose={() => setLobbyOpen(false)}
-          onStart={(m, seed) => {
+          seedProvider={versusSeed}
+          onStart={(m, seed, sig) => {
             setLobbyOpen(false);
             setMatch(m);
-            setRematchSent(false);
-            setOpponent(freshOpponent(m.opponent?.name ?? 'Opponent'));
-            setScreen({ name: 'versus', key: Date.now(), seed, round: m.round });
+            beginRound(m, seed, m.round, sig);
           }}
         />
       </Suspense>}

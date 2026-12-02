@@ -12,7 +12,7 @@ export interface Player { id: string; name: string }
 export interface VersusResult { score: number; words: number; longest: string; maxCombo: number; goldenFound: boolean }
 export type MatchEvent =
   | { type: 'opponent'; player: Player | null }
-  | { type: 'start'; seed: number; round: number }
+  | { type: 'start'; seed: number; round: number; sig?: string }
   | { type: 'score'; score: number; words: number }
   | { type: 'final'; result: VersusResult }
   | { type: 'rematch' }
@@ -99,6 +99,9 @@ export class Match {
   private everSawOpponent = false;
   private seenOpponent: () => void = () => {};
   private readonly opponentSeen = new Promise<void>((resolve) => { this.seenOpponent = resolve; });
+  private starting = false;
+  /** Where the host gets each round's bowl: the server signs it so both players can earn points. */
+  seedProvider: () => Promise<{ seed: number; sig?: string }> = async () => ({ seed: crypto.getRandomValues(new Uint32Array(1))[0] });
   private joinError: Error | null = null;
   private rejectJoin: ((error: Error) => void) | null = null;
 
@@ -204,7 +207,8 @@ export class Match {
         if (this.role !== 'guest' || !Number.isInteger(m.seed) || !Number.isInteger(m.round)) return;
         this.round = m.round as number;
         this.wantRematch = this.theyWantRematch = false;
-        this.emit({ type: 'start', seed: (m.seed as number) >>> 0, round: this.round });
+        const sig = typeof m.sig === 'string' && /^[0-9a-f]{32}$/.test(m.sig) ? m.sig : undefined;
+        this.emit({ type: 'start', seed: (m.seed as number) >>> 0, round: this.round, sig });
         return;
       }
       case 'score':
@@ -220,7 +224,7 @@ export class Match {
       case 'rematch':
         this.theyWantRematch = true;
         this.emit({ type: 'rematch' });
-        if (this.role === 'host' && this.wantRematch) this.start();
+        if (this.role === 'host' && this.wantRematch) void this.start();
         return;
       case 'bye':
         if (this.opponent) {
@@ -240,13 +244,18 @@ export class Match {
   get hadOpponent() { return this.everSawOpponent; }
 
   /** Host only: begin a round on a fresh shared bowl. */
-  start() {
-    if (this.role !== 'host' || !this.opponent || this.closed) return;
-    const seed = crypto.getRandomValues(new Uint32Array(1))[0];
-    this.round += 1;
-    this.wantRematch = this.theyWantRematch = false;
-    this.send('start', { seed, round: this.round });
-    this.emit({ type: 'start', seed, round: this.round });
+  async start() {
+    if (this.role !== 'host' || !this.opponent || this.closed || this.starting) return;
+    this.starting = true;
+    try {
+      let bowl: { seed: number; sig?: string };
+      try { bowl = await this.seedProvider(); } catch { bowl = { seed: crypto.getRandomValues(new Uint32Array(1))[0] }; }
+      if (this.closed || !this.opponent) return;
+      this.round += 1;
+      this.wantRematch = this.theyWantRematch = false;
+      this.send('start', { seed: bowl.seed, sig: bowl.sig, round: this.round });
+      this.emit({ type: 'start', seed: bowl.seed, round: this.round, sig: bowl.sig });
+    } finally { this.starting = false; }
   }
 
   private lastScore = 0;
@@ -268,7 +277,7 @@ export class Match {
   requestRematch() {
     this.wantRematch = true;
     this.send('rematch');
-    if (this.role === 'host' && this.theyWantRematch) this.start();
+    if (this.role === 'host' && this.theyWantRematch) void this.start();
   }
 
   leave() {

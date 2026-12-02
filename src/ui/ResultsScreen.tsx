@@ -3,7 +3,11 @@ import { audio } from '../audio/audio';
 import { formatBowlNumber, formatCountdown, secondsUntilNextBowl } from '../game/daily';
 import { rarityName } from '../game/engine';
 import type { RunSummary } from '../game/session';
-import { ApiError, sendPending, type RankedResult, type Ticket } from '../online/client';
+import { ApiError, sendPending, type BonusTicket, type RankedResult, type Ticket } from '../online/client';
+import type { ReplayEvent } from '../game/ranked';
+import { noteLifetime } from '../online/me';
+import { AwardLine, PointsPanel, useBonusClaim } from './PointsPanel';
+import { PlacementLadder } from './PlacementLadder';
 import { showPostGameAd } from '../online/ads';
 import type { DailyRecord, RecordOutcome } from '../store/progress';
 import { useSettings } from '../store/settings';
@@ -28,6 +32,9 @@ interface Props {
   ticket?: Ticket;
   rankingNote?: string;
   onPractice: () => void;
+  starting: boolean;
+  bonus?: BonusTicket;
+  events?: ReplayEvent[];
   onLeaderboard: () => void;
   onMenu: () => void;
   onLayout: (l: SceneLayout) => void;
@@ -59,6 +66,7 @@ export function ResultsScreen(p: Props) {
   useNow(1000);
 
   const practice = p.mode === 'practice';
+  const points = useBonusClaim(p.bonus, p.events);
   const top = rank ? Math.ceil(rank.rank * 100 / rank.players) : null;
   const info: ShareInfo = { bowl: p.bowl, summary: rank ? { ...s, score: rank.score } : s,
     streak: p.streak, practice: !rank, percentile: top !== null && rank && rank.players >= 20 ? 100 - top : null,
@@ -69,7 +77,9 @@ export function ResultsScreen(p: Props) {
     verifying.current = true;
     setRankError('');
     try {
-      setRank(await sendPending(p.ticket.id));
+      const result = await sendPending(p.ticket.id);
+      if (result.lifetime != null) noteLifetime(result.lifetime);
+      setRank(result);
     } catch (error) {
       setRankRetry(!(error instanceof ApiError) || !['replay', 'closed', 'ticket', 'pending'].includes(error.code));
       setRankError(error instanceof ApiError ? error.message : 'Connection interrupted. Your replay is saved for retry.');
@@ -127,11 +137,13 @@ export function ResultsScreen(p: Props) {
     <div className="screen results">
       <div className="col" ref={colRef}>
         <h1>
-          {practice ? 'PRACTICE BOWL' : 'THE DAILY BOWL'} {formatBowlNumber(p.bowl)}
+          {practice ? 'PRACTICE BOWL' : `THE DAILY BOWL ${formatBowlNumber(p.bowl)}`}
           {practice && (
             <>
               <br />
-              <span style={{ color: 'var(--broth-hi)', fontSize: 9 }}>NOT RANKED</span>
+              <span style={{ color: p.bonus ? 'var(--gold)' : 'var(--broth-hi)', fontSize: 9 }}>
+                {p.bonus ? 'EARNS LIFETIME POINTS' : 'NOT RANKED'}
+              </span>
             </>
           )}
         </h1>
@@ -143,14 +155,17 @@ export function ResultsScreen(p: Props) {
           <span className="label">{p.outcome?.newBest && s.score > 0 ? 'NEW PERSONAL BEST!' : 'POINTS'}</span>
         </div>
 
+        {practice && p.bonus ? <PointsPanel {...points} /> : (
         <div className={`panel rank ${rank?.newBest || rank?.climbed ? 'rank-earned' : ''}`} aria-live="polite">
           <div className="label">Daily ranking</div>
           {rank ? <>
-            <div className="big">#{rank.rank.toLocaleString()} of {rank.players.toLocaleString()}</div>
-            {rank.players >= 20 && <p>You’re in the top {top}% today.</p>}
+            <span className="sr-only">#{rank.rank.toLocaleString()} of {rank.players.toLocaleString()}</span>
+            <PlacementLadder period="daily" known={{ place: rank.rank, players: rank.players }} />
             {rank.newBest && <p>New ranked personal best!</p>}
             {rank.climbed > 0 && <p>You climbed {rank.climbed.toLocaleString()} all-time positions.</p>}
             {rank.score !== s.score && <p>Verified score {rank.score.toLocaleString()}</p>}
+            {rank.points != null && rank.lifetime != null && rank.multiplier != null && rank.streak != null &&
+              <AwardLine award={{ points: rank.points, lifetime: rank.lifetime, multiplier: rank.multiplier, streak: rank.streak }} />}
           </> : p.ticket ? <>
             <p>{rankError || 'Verifying your replay…'}</p>
             {rankError && rankRetry && <button className="btn" onClick={() => { void verify(); }}>Retry verification</button>}
@@ -159,11 +174,12 @@ export function ResultsScreen(p: Props) {
               'Score saved on this device. Ranked history is available in Account.')}</p>}
           <button className="btn" onClick={p.onLeaderboard}>Leaderboard</button>
         </div>
+        )}
 
         {s.golden && (
           <div className="panel golden">
             <div className="label" style={{ marginBottom: 12 }}>
-              Today's golden word
+              {practice ? 'This bowl’s golden word' : 'Today’s golden word'}
             </div>
             <PastaWord text={s.golden} scale={goldenScale} state={s.goldenFound ? 'gold' : 'normal'} animate={s.goldenFound} />
             <div className={`state ${s.goldenFound ? 'found' : 'missed'}`}>{s.goldenFound ? 'FOUND IT! +1000' : 'NOT FOUND THIS TIME'}</div>
@@ -232,8 +248,8 @@ export function ResultsScreen(p: Props) {
         </div>
         {card && <img className="share-preview" src={card} alt="Your Word Soup share card" />}
         <div className="buttons">
-          <button className="btn" disabled={leaving} onClick={() => { void leave(p.onPractice); }}>
-            Play again
+          <button className="btn" disabled={leaving || p.starting} onClick={() => { void leave(p.onPractice); }}>
+            {p.starting ? 'Serving…' : 'New bowl'}
           </button>
           <button className="btn" disabled={leaving} onClick={() => { void leave(p.onMenu); }}>
             Menu

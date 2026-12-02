@@ -94,7 +94,9 @@ try {
   await db.exec(`create role anon; create role authenticated; create role service_role;
     create schema auth; create table auth.users (id uuid primary key);`);
   for (const id of Object.values(players)) await db.query('insert into auth.users values ($1)', [id]);
-  await db.exec(readFileSync(new URL('../supabase/migrations/202612010001_wordsoup.sql', import.meta.url), 'utf8'));
+  for (const migration of ['202612010001_wordsoup.sql', '202612020001_lifetime_points.sql']) {
+    await db.exec(readFileSync(new URL(`../supabase/migrations/${migration}`, import.meta.url), 'utf8'));
+  }
   await db.exec('set role authenticated');
   await assert.rejects(db.query('select * from word_soup.runs'), /permission denied/);
   await assert.rejects(db.query(`select public.ws_leaderboard('daily', current_date, 0, 20)`), /permission denied/);
@@ -121,6 +123,22 @@ try {
   const started = performance.now();
   assert.deepEqual(replayRanked(ticket.seed, dictionary, validateReplay(fixture.events)), fixture.expected);
   console.log(`Authoritative 90-second replay: ${Math.round(performance.now() - started)} ms in local Node`);
+  {
+    // Practice bowls may be paused: a pause cancels the drag in progress and freezes the tick clock.
+    const session = new GameSession({ mode: 'practice', seed: 12345, dict: dictionary });
+    const live = new RankedInput(session);
+    session.start();
+    for (let i = 0; i < 300; i++) live.advance(1 / 60);
+    const [a, b] = session.world.bodies;
+    assert.ok(live.press({ x: a.rx, y: a.ry }, false));
+    live.move([{ x: b.rx, y: b.ry }]);
+    live.cancel();
+    session.setPaused(true);
+    for (let i = 0; i < 600; i++) live.advance(1 / 60);
+    session.setPaused(false);
+    while (session.status === 'playing') live.advance(1 / 60);
+    assert.deepEqual(replayRanked(12345, dictionary, validateReplay(live.events)), session.summary(), 'a paused bowl replays identically');
+  }
   assert.throws(() => validateReplay([[0, 2, 0, 0]]), InvalidReplay);
   assert.throws(() => validateReplay([[1, 0, 1, 1], [0, 3]]), InvalidReplay);
   assert.throws(() => validateReplay([[0, 1, 250001, 2]]), InvalidReplay);
@@ -132,6 +150,9 @@ try {
   const result = await concurrentFinishes.find((r) => r.ok)!.json();
   assert.equal(result.score, fixture.expected.score);
   assert.equal(result.rank, 1);
+  assert.equal(result.points, fixture.expected.score);
+  assert.equal(result.multiplier, 1);
+  assert.equal(result.lifetime, fixture.expected.score);
   assert.deepEqual(await (await request('finish', 'a', signed)).json(), result);
   assert.equal((await request('finish', 'b', { ...signed, id: second.id, automated: true })).status, 400);
   const invalid = await request('finish', 'b', { ...signed, id: second.id, events: [[0, 0, 25500, 25500], [1, 3]] });
@@ -149,8 +170,76 @@ try {
   assert.deepEqual(converted.history, profile.history);
   for (const period of ['daily', 'weekly', 'all']) {
     const board = await (await request(`leaderboard?period=${period}`)).json();
-    assert.deepEqual(board.rows, [{ rank: 1, username: 'soup_taster', division: null, value: fixture.expected.score }]);
+    assert.deepEqual(board.rows, [{ rank: 1, username: 'soup_taster', division: null, value: fixture.expected.score, points: fixture.expected.score }]);
   }
+
+  // Extra bowls earn lifetime points after the same replay verification.
+  const bonusStart = { version: RANKED_VERSION, kind: 'practice', source: 'direct' };
+  const practice = await (await request('bonus', 'a', bonusStart)).json();
+  assert.match(practice.id, /^[0-9a-f-]{36}$/);
+  assert.equal(practice.remaining, 9);
+  assert.notEqual(practice.seed, ticket.seed);
+  const practiceRun = dragAndFinish(practice.seed);
+  const practiceSubmit = { id: practice.id, version: RANKED_VERSION, events: practiceRun.events };
+  assert.equal((await request('bonusfinish', 'a', practiceSubmit)).status, 409, 'the bowl clock must have run');
+  await db.query("update word_soup.bonus_runs set issued_at = now() - interval '95 seconds'");
+  assert.equal((await request('bonusfinish', 'b', practiceSubmit)).status, 409, 'another player cannot claim the bowl');
+  assert.equal((await request('bonusfinish', 'a', { ...practiceSubmit, id: ticket.id })).status, 409, 'ranked tickets stay separate');
+  const bonus = await (await request('bonusfinish', 'a', practiceSubmit)).json();
+  assert.equal(bonus.score, practiceRun.expected.score);
+  assert.equal(bonus.points, practiceRun.expected.score);
+  assert.equal(bonus.lifetime, fixture.expected.score + practiceRun.expected.score);
+  assert.deepEqual(await (await request('bonusfinish', 'a', practiceSubmit)).json(), bonus, 'a retry returns the same award');
+
+  const host = await (await request('bonus', 'a', { version: RANKED_VERSION, kind: 'versus' })).json();
+  assert.match(host.sig, /^[0-9a-f]{32}$/);
+  const guestTicket = await (await request('bonus', 'b', { version: RANKED_VERSION, kind: 'versus', seed: host.seed, sig: host.sig })).json();
+  assert.equal(guestTicket.seed, host.seed);
+  assert.ok(guestTicket.id);
+  assert.equal((await request('bonus', 'b', { version: RANKED_VERSION, kind: 'versus', seed: (host.seed + 1) >>> 0, sig: host.sig })).status, 400);
+  const reused = await (await request('bonus', 'b', { version: RANKED_VERSION, kind: 'versus', seed: host.seed, sig: host.sig })).json();
+  assert.equal(reused.id, null, 'one bowl earns points once per player');
+
+  await db.query(`insert into word_soup.bonus_runs(player_id, kind, day, seed, rules)
+    select $1, 'practice', $2::date, g, 1 from generate_series(1, 9) g`, [players.a, day]);
+  const capped = await (await request('bonus', 'a', bonusStart)).json();
+  assert.equal(capped.id, null);
+  assert.equal(capped.remaining, 0);
+  assert.ok(Number.isInteger(capped.seed), 'a capped player still gets a fresh bowl');
+
+  const around = await (await request('around?period=points', 'a')).json();
+  assert.equal(around.place, 1);
+  assert.equal(around.players, 1);
+  assert.deepEqual(around.rows, [{ rank: 1, pos: 1, username: 'soup_taster', value: bonus.lifetime, points: bonus.lifetime, me: true }]);
+  assert.equal(await (await request('around?period=daily', 'b')).json(), null, 'no placing without a verified run');
+  assert.equal((await request('around?period=weekly', 'a')).status, 400);
+  const lifetimeBoard = await (await request('leaderboard?period=points')).json();
+  assert.deepEqual(lifetimeBoard.rows, [{ rank: 1, username: 'soup_taster', division: null, value: bonus.lifetime, points: bonus.lifetime }]);
+  const pointsProfile = await (await request('profile', 'a')).json();
+  assert.equal(pointsProfile.points, bonus.lifetime);
+  assert.equal(pointsProfile.streak, 1);
+  assert.equal(pointsProfile.multiplier, 1);
+  assert.deepEqual(pointsProfile.bonusToday, { practice: 10, versus: 1 });
+  assert.equal(pointsProfile.history[0].points, fixture.expected.score);
+
+  // Streaks count consecutive ranked days ending today or yesterday.
+  await db.exec('begin');
+  const streakOf = async (back: number[]) => {
+    await db.query('delete from word_soup.runs where player_id = $1', [players.b]);
+    for (const d of back) {
+      await db.query(`insert into word_soup.runs(player_id, day, seed, rules, status, score)
+        values ($1, $2::date - $3::integer, 1, 1, 'verified', 10)`, [players.b, day, d]);
+    }
+    const row = await db.query<{ streak: number; bonus: string }>(
+      'select word_soup.streak($1, $2::date) as streak, word_soup.streak_bonus(word_soup.streak($1, $2::date)) as bonus', [players.b, day]);
+    return [row.rows[0].streak, Number(row.rows[0].bonus)];
+  };
+  assert.deepEqual(await streakOf([]), [0, 1]);
+  assert.deepEqual(await streakOf([2, 3, 4]), [0, 1], 'a missed day breaks the streak');
+  assert.deepEqual(await streakOf([1, 2, 3]), [3, 1.1], 'yesterday keeps the streak alive');
+  assert.deepEqual(await streakOf([0, 1, 2, 3, 4, 5, 6, 9]), [7, 1.2]);
+  assert.deepEqual(await streakOf(Array.from({ length: 30 }, (_, i) => i)), [30, 1.5]);
+  await db.exec('rollback');
   assert.equal((await request('moderate', 'b', { id: ticket.id, action: 'remove_result' })).status, 403);
   await db.query('insert into word_soup.admins values ($1)', [players.c]);
   const admin = await (await request('admin', 'c')).json();
@@ -160,6 +249,8 @@ try {
   assert.equal((await request('moderate', 'c', { id: ticket.id, action: 'remove_result' })).status, 200);
   const removed = await (await request('leaderboard?period=all')).json();
   assert.deepEqual(removed.rows, []);
+  const clawedBack = await (await request('leaderboard?period=points')).json();
+  assert.equal(clawedBack.rows[0].value, bonus.points, 'removing a ranked result takes back its points');
   assert.equal((await request('finish', 'a', signed)).status, 409);
 
   await db.exec(`insert into auth.users(id) select gen_random_uuid() from generate_series(1, 20);
@@ -177,7 +268,19 @@ try {
   assert.equal(skill.rows[0].value, 100);
   assert.equal(skill.rows.length, 20);
   assert.equal(skill.more, true);
-  console.log('Passed deterministic scoring, fraud rejection, database grants, account continuity, rankings, moderation and concurrent retry checks.');
+  {
+    // 21 seeded guests played yesterday; check one in the middle sees the top three and its neighbours.
+    const mid = await db.query<{ id: string }>(`select player_id as id from word_soup.runs
+      where day = (now() at time zone 'America/New_York')::date - 1 order by score desc, player_id offset 9 limit 1`);
+    const near = await db.query<{ result: { place: number; players: number; rows: { pos: number; me: boolean }[] } }>(
+      `select public.ws_around($1, (now() at time zone 'America/New_York')::date - 1, 'daily') as result`, [mid.rows[0].id]);
+    const view = near.rows[0].result;
+    assert.equal(view.place, 10);
+    assert.equal(view.players, 21);
+    assert.deepEqual(view.rows.map((r) => r.pos), [1, 2, 3, 8, 9, 10, 11, 12]);
+    assert.deepEqual(view.rows.filter((r) => r.me).map((r) => r.pos), [10]);
+  }
+  console.log('Passed deterministic scoring, fraud rejection, database grants, account continuity, rankings, lifetime points, streaks, moderation and concurrent retry checks.');
 } finally {
   await db.close();
 }

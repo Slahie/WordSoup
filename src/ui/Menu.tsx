@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { audio } from '../audio/audio';
 import { COMBO_WINDOW_SECONDS, GAME_SECONDS, GOLDEN_BONUS, GOLDEN_MAX, GOLDEN_MIN, basePoints } from '../game/rules';
 import { adsEnabled, allowAds, setAdPreference } from '../online/ads';
@@ -6,6 +6,9 @@ import { updateSettings, useSettings, type Settings } from '../store/settings';
 
 export function Menu({ onClose, initialTab = 'settings' }: { onClose: () => void; initialTab?: 'settings' | 'help' }) {
   const [tab, setTab] = useState(initialTab);
+  const panel = useRef<HTMLDivElement>(null);
+  // Focus the menu itself so short screens open at the top, not scrolled to the Close button.
+  useEffect(() => { panel.current?.focus({ preventScroll: true }); }, []);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onClose();
@@ -16,7 +19,7 @@ export function Menu({ onClose, initialTab = 'settings' }: { onClose: () => void
 
   return (
     <div className="modal" role="dialog" aria-modal="true" aria-label="Menu" onPointerDown={(e) => e.target === e.currentTarget && onClose()}>
-      <div className="panel">
+      <div className="panel" ref={panel} tabIndex={-1}>
         <div className="tabs" role="tablist">
           <button className="btn" role="tab" aria-selected={tab === 'settings'} onClick={() => setTab('settings')}>
             Settings
@@ -26,7 +29,7 @@ export function Menu({ onClose, initialTab = 'settings' }: { onClose: () => void
           </button>
         </div>
         {tab === 'settings' ? <SettingsPanel /> : <Help />}
-        <button className="btn close" onClick={onClose} autoFocus>
+        <button className="btn close" onClick={onClose}>
           Close
         </button>
       </div>

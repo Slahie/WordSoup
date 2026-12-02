@@ -13,9 +13,10 @@ type Stage =
 const message = (error: unknown) => error instanceof Error && error.message ? error.message : 'Multiplayer is temporarily unavailable.';
 
 /** Lobby for 1v1 matches. Hands the match to the app once the first round starts. */
-export default function MultiplayerDialog({ onClose, onStart }: {
+export default function MultiplayerDialog({ onClose, onStart, seedProvider }: {
   onClose: () => void;
-  onStart: (match: Match, seed: number) => void;
+  onStart: (match: Match, seed: number, sig?: string) => void;
+  seedProvider: Match['seedProvider'];
 }) {
   const ref = useRef<HTMLDialogElement>(null);
   const [stage, setStage] = useState<Stage>({ name: 'menu' });
@@ -64,7 +65,7 @@ export default function MultiplayerDialog({ onClose, onStart }: {
       } else if (e.type === 'start') {
         handedOff.current = true;
         off();
-        startRef.current(lobby, e.seed);
+        startRef.current(lobby, e.seed, e.sig);
       }
     });
     return off;
@@ -74,11 +75,12 @@ export default function MultiplayerDialog({ onClose, onStart }: {
   const autoStart = stage.name === 'lobby' && stage.match.random && stage.match.role === 'host' && !!stage.opponent;
   useEffect(() => {
     if (!autoStart || !lobby) return;
-    const id = window.setTimeout(() => lobby.start(), 2200);
+    const id = window.setTimeout(() => { void lobby.start(); }, 2200);
     return () => clearTimeout(id);
   }, [autoStart, lobby]);
 
   const enter = (match: Match) => {
+    match.seedProvider = seedProvider;
     live.current = match;
     setStage({ name: 'lobby', match, opponent: match.opponent });
   };
@@ -132,7 +134,7 @@ export default function MultiplayerDialog({ onClose, onStart }: {
       onCancel={(event) => { event.preventDefault(); onClose(); }}>
       <header className="online-head">
         <h2 id="versus-title">Multiplayer 1v1</h2>
-        <button type="button" className="btn" onClick={onClose}>Close</button>
+        <button type="button" className="btn close-btn" onClick={onClose}>Close</button>
       </header>
 
       {!onlineEnabled ? <p>Multiplayer needs an internet connection.</p> : <>
@@ -195,7 +197,7 @@ function Lobby({ match, opponent, onBack }: { match: Match; opponent: Player | n
     </div>
     <p role="status" className="versus-wait">{opponent ? `${opponent.name} joined!` : 'Waiting for a player to join…'}</p>
     <div className="online-actions">
-      <button className="btn btn-primary" disabled={!opponent} onClick={() => { audio.click(); match.start(); }}>Start match</button>
+      <button className="btn btn-primary" disabled={!opponent} onClick={() => { audio.click(); void match.start(); }}>Start match</button>
       <button className="btn" onClick={onBack}>Close lobby</button>
     </div>
   </>;
