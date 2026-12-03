@@ -19,7 +19,7 @@ const players = {
   b: 'bbbbbbbb-2222-4222-8222-222222222222',
   c: 'cccccccc-3333-4333-8333-333333333333',
 };
-const tokens = Object.fromEntries(Object.entries(players).map(([name, id]) => [`test.auth.for_${name}`, { id, is_anonymous: name !== 'c' }]));
+const tokens: Record<string, { id: string; is_anonymous: boolean }> = Object.fromEntries(Object.entries(players).map(([name, id]) => [`test.auth.for_${name}`, { id, is_anonymous: name !== 'c' }]));
 const proxySecret = 'test-proxy-secret-for-local-only';
 
 function dragAndFinish(seed: number) {
@@ -54,10 +54,8 @@ async function rpc(name: string, args: unknown[]) {
   return result.rows[0].result;
 }
 
-const api = makeApi({
-  url: 'http://test.supabase.invalid', publicKey: 'public', serviceKey: 'service',
-  proxySecret, seedSecret: 'local-test-seed-secret', words, blockedNames,
-}, async (input, init) => {
+/** Stands in for Supabase Auth, Storage and PostgREST, backed by the local database. */
+const upstream = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
   const address = new URL(String(input));
   const headers = new Headers(init?.headers);
   if (address.pathname === '/auth/v1/user') {
@@ -94,7 +92,11 @@ const api = makeApi({
   }).join(',');
   const result = await db.query<{ result: unknown }>(`select public.${name}(${binds}) as result`, Object.values(params));
   return Response.json(result.rows[0].result);
-});
+};
+const api = makeApi({
+  url: 'http://test.supabase.invalid', publicKey: 'public', serviceKey: 'service',
+  proxySecret, seedSecret: 'local-test-seed-secret', words, blockedNames,
+}, upstream);
 
 function request(route: string, player?: string, body?: object, authenticatedProxy = true) {
   return api(new Request(`http://test.supabase.invalid/functions/v1/wordsoup/${route}`, {
@@ -349,6 +351,51 @@ try {
     assert.equal(view.players, 21);
     assert.deepEqual(view.rows.map((r) => r.pos), [1, 2, 3, 8, 9, 10, 11, 12]);
     assert.deepEqual(view.rows.filter((r) => r.me).map((r) => r.pos), [10]);
+  }
+  {
+    // Direct mode (Workers Paid): the Pages Function verifies in-process and never calls the Supabase verifier.
+    const d = 'dddddddd-5555-4555-8555-555555555555';
+    tokens['test.auth.for_d'] = { id: d, is_anonymous: true };
+    await db.query('insert into auth.users values ($1)', [d]);
+    let dictionaryLoads = 0;
+    const env = {
+      WORDSOUP_SUPABASE_URL: 'http://test.supabase.invalid', WORDSOUP_PUBLIC_KEY: 'public',
+      WORDSOUP_SERVICE_KEY: 'service', WORDSOUP_SEED_SECRET: 'local-test-seed-secret',
+      ASSETS: { fetch: async (input: Request | string | URL) => {
+        assert.equal(new URL(input instanceof Request ? input.url : String(input)).pathname, '/data/words-v1.txt');
+        dictionaryLoads++;
+        return new Response(words);
+      } },
+    };
+    const page = (route: string, body?: object, authorization = 'Bearer test.auth.for_d') => pagesRequest({
+      request: new Request(`https://wordsoup.test/api/${route}`, {
+        method: body ? 'POST' : 'GET', body: body && JSON.stringify(body),
+        headers: { Origin: 'https://wordsoup.test', 'Content-Type': 'application/json', 'CF-Connecting-IP': '203.0.113.9', Authorization: authorization },
+      }),
+      env, waitUntil: () => {},
+    });
+    const fetchBefore = globalThis.fetch;
+    globalThis.fetch = async (input, init) => {
+      assert.ok(!new URL(String(input)).pathname.startsWith('/functions/'), 'direct mode must not call the Supabase verifier');
+      return upstream(input, init);
+    };
+    try {
+      const started = await page('start', ticketRequest);
+      assert.equal(started.status, 200);
+      const run = await started.json();
+      assert.equal(run.seed, ticket.seed, 'direct mode issues the same daily board as the verifier');
+      assert.equal((await page('finish', { id: run.id, version: RANKED_VERSION, events: [] })).status, 409);
+      await db.query("update word_soup.runs set issued_at = now() - interval '95 seconds' where id = $1", [run.id]);
+      const finished = await page('finish', { id: run.id, version: RANKED_VERSION, events: fixture.events });
+      assert.equal(finished.status, 200);
+      assert.equal((await finished.json()).score, fixture.expected.score);
+      assert.equal((await page('profile')).status, 200);
+      assert.equal((await page('profile', undefined, 'Bearer not.a.real.session.token')).status, 401);
+      assert.equal(dictionaryLoads, 1, 'the isolate keeps the parsed dictionary');
+    } finally {
+      globalThis.fetch = fetchBefore;
+    }
+    console.log('Pages direct mode verified a ranked replay in-process with the shared dictionary and daily seed.');
   }
   console.log('Passed deterministic scoring, fraud rejection, database grants, account continuity, rankings, lifetime points, streaks, moderation and concurrent retry checks.');
 } finally {

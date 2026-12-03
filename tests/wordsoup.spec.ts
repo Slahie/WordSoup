@@ -309,10 +309,12 @@ test('guest ranked result retries after a connection failure and shows the serve
 
   online = false;
   await page.clock.runFor(92_500);
-  const retry = page.getByRole('button', { name: 'Retry verification' });
-  await expect(retry).toBeVisible();
+  await page.clock.runFor(2500); // the first send is spread by up to 2 s
+  await expect.poll(() => submissions).toBe(1);
+  await expect(page.getByText('Verifying your replay…')).toBeVisible();
+  // A dropped send is retried by itself once the server's 15 s claim lock has passed.
   online = true;
-  await retry.evaluate((button: HTMLButtonElement) => button.click());
+  await page.clock.runFor(25_000);
   await expect(page.getByText('#1 of 23')).toBeVisible();
   await expect(page.getByText('New ranked personal best!')).toBeVisible();
   expect(recordedScore).toBeGreaterThan(0);
@@ -411,6 +413,8 @@ test('practice bowls come from the server and earn verified lifetime points', as
   await page.setViewportSize({ width: 1280, height: 720 });
   await page.clock.runFor(92_500);
   await expect(page.getByText('EARNS LIFETIME POINTS')).toBeVisible();
+  await page.clock.runFor(2500); // the first send is spread by up to 2 s
+  await expect.poll(() => verified).toBeGreaterThan(0);
   await expect(page.getByText(`+${Math.floor(verified * 1.1).toLocaleString()}`, { exact: false })).toBeVisible();
   await expect(page.getByText('×1.1 streak bonus · 3-day streak')).toBeVisible();
   await expect(page.getByText(`Lifetime total ${(9990 + Math.floor(verified * 1.1)).toLocaleString()} pts`)).toBeVisible();

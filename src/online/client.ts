@@ -82,7 +82,7 @@ async function api<T>(route: string, options: { session?: Session; body?: object
   const headers: Record<string, string> = {};
   if (options.session) headers.Authorization = `Bearer ${options.session.access_token}`;
   if (options.body) headers['Content-Type'] = 'application/json';
-  const timeout = AbortSignal.timeout(options.body && route === 'finish' ? 24_000 : 8500);
+  const timeout = AbortSignal.timeout(options.body && (route === 'finish' || route === 'bonusfinish') ? 24_000 : 8500);
   const response = await fetch(`/api/${route}`, {
     method: options.body ? 'POST' : 'GET', headers, body: options.body ? JSON.stringify(options.body) : undefined,
     signal: options.signal ? AbortSignal.any([options.signal, timeout]) : timeout,
@@ -157,12 +157,34 @@ export async function finishBonus(ticket: BonusTicket, events: ReplayEvent[]): P
   if (!ticket.id) throw new ApiError(409, 'cap', 'No points left today.');
   const session = await currentSession();
   if (!session || session.user.id !== ticket.player) throw new ApiError(409, 'pending', 'Sign in again to claim these points.');
+  return submitReplay<BonusResult>('bonusfinish', session, { id: ticket.id, version: RANKED_VERSION, events });
+}
+
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/**
+ * Sends a finished bowl's replay and rides out a busy or briefly overloaded verifier. A check the server
+ * dropped part-way keeps its claim for 15 seconds, so transient failures wait past that before retrying,
+ * with jitter so that players who finished together don't all retry together. Gives up after ~100 s and
+ * throws the last error; the caller's "Try again" stays available.
+ */
+async function submitReplay<T>(route: 'finish' | 'bonusfinish', session: Session, body: object): Promise<T> {
+  // Everyone who pressed Play in the same second finishes in the same second. Spread those sends.
+  await sleep(Math.random() * 2000);
+  const deadline = Date.now() + 100_000;
   for (let attempt = 0; ; attempt++) {
     try {
-      return await api<BonusResult>('bonusfinish', { session, body: { id: ticket.id, version: RANKED_VERSION, events } });
+      return await api<T>(route, { session, body });
     } catch (error) {
-      if (!(error instanceof ApiError) || !['early', 'busy'].includes(error.code) || attempt >= 4) throw error;
-      await new Promise((resolve) => setTimeout(resolve, 2500));
+      const code = error instanceof ApiError ? error.code : '';
+      const transient = !(error instanceof ApiError) || error.status >= 500 || error.status === 429;
+      let wait: number;
+      if (code === 'early') wait = 2500;
+      else if (code === 'busy') wait = 4000 + Math.random() * 3000;
+      else if (transient && navigator.onLine && code !== 'offline' && code !== 'unconfigured') wait = 16_000 + Math.random() * 8000;
+      else throw error;
+      if (attempt >= 6 || Date.now() + wait > deadline) throw error;
+      await sleep(wait);
     }
   }
 }
@@ -205,8 +227,8 @@ export async function sendPending(id?: string): Promise<RankedResult> {
   const session = await currentSession();
   if (!pending || !session || pending.player !== session.user.id) throw new ApiError(409, 'pending', 'No ranked result is pending for this player.');
   try {
-    const result = await api<RankedResult>('finish', {
-      session, body: { id: pending.id, version: RANKED_VERSION, events: pending.events },
+    const result = await submitReplay<RankedResult>('finish', session, {
+      id: pending.id, version: RANKED_VERSION, events: pending.events,
     });
     clearPending(pending.id);
     return result;

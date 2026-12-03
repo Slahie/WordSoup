@@ -7,9 +7,14 @@ export interface ApiConfig {
   url: string;
   publicKey: string;
   serviceKey: string;
-  proxySecret: string;
+  /**
+   * Required on the Supabase verifier, which is reachable from the internet. The Pages Function leaves it
+   * out when it runs this handler in-process, because it only ever calls the handler itself.
+   */
+  proxySecret?: string;
   seedSecret: string;
-  words: string;
+  /** The dictionary text, or a loader for it (read once per isolate, on the first verification). */
+  words: string | (() => Promise<string>);
   blockedNames: string;
 }
 
@@ -75,7 +80,10 @@ export function makeApi(config: ApiConfig, requestUpstream = fetch) {
   const blocked = config.blockedNames.split(/\r?\n/)
     .map((line) => line.trim().toLowerCase())
     .filter((line) => line && !line.startsWith('#'));
-  let dictionary: Dictionary | undefined;
+  let dictionary: Promise<Dictionary> | undefined;
+  const loadDictionary = () => dictionary ??= (async () => Dictionary.parse(
+    typeof config.words === 'string' ? config.words : await config.words(),
+  ))().catch((error) => { dictionary = undefined; throw error; });
 
   async function sign(value: string): Promise<ArrayBuffer> {
     return crypto.subtle.sign('HMAC', await seedKey, encode(value));
@@ -120,7 +128,8 @@ export function makeApi(config: ApiConfig, requestUpstream = fetch) {
       method, headers: {
         ...service, ...(body ? { 'Content-Type': 'application/json' } : {}), ...(range ? { Range: range } : {}),
       },
-      body: body && JSON.stringify(body), signal: AbortSignal.timeout(4500), redirect: 'error',
+      // Workers reject redirect: 'error'. A 3xx is never ok or 206, so every caller treats it as a failure.
+      body: body && JSON.stringify(body), signal: AbortSignal.timeout(4500), redirect: 'manual',
     });
   }
 
@@ -162,7 +171,7 @@ export function makeApi(config: ApiConfig, requestUpstream = fetch) {
   }
 
   return async (request: Request): Promise<Response> => {
-    if (request.headers.get('x-wordsoup-proxy') !== config.proxySecret) return response({ code: 'missing', error: 'Route unavailable.' }, 404);
+    if (config.proxySecret !== undefined && request.headers.get('x-wordsoup-proxy') !== config.proxySecret) return response({ code: 'missing', error: 'Route unavailable.' }, 404);
     const parsed = new URL(request.url);
     const route = parsed.pathname.split('/').filter(Boolean).at(-1);
     const day = easternDateKey();
@@ -299,8 +308,7 @@ export function makeApi(config: ApiConfig, requestUpstream = fetch) {
       let summary;
       try {
         const events = validateReplay(body.events);
-        dictionary ??= Dictionary.parse(config.words);
-        summary = replayRanked(run.seed, dictionary, events);
+        summary = replayRanked(run.seed, await loadDictionary(), events);
       } catch (error) {
         if (!(error instanceof InvalidReplay)) throw error;
         await rpc(`${table}reject`, { p_run: body.id, p_claim: run.claim, p_hash: hash, p_flag: error.message });

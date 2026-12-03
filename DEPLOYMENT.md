@@ -6,7 +6,7 @@
 
 Cloudflare Pages serves the Vite application, information pages, and versioned dictionary. Pages Functions serves same-origin `/api/*` and forwards authenticated requests to one Supabase Edge Function. The verifier uses the same physics, drag selection, dictionary, and scoring code as the game. PostgreSQL owns attempt issuance, write-once verification, profiles, board indexes, permissions, and analytics. Supabase Auth supplies anonymous browser sessions and optional Google or email identity. Soup Studio runs from a separate local build.
 
-Cloudflare Free has a 10 ms per-request CPU limit. The Pages Function forwards the replay without running the physics. Supabase documents 2 seconds of CPU per Edge isolate. Measure cold and warm verification in private staging, with overlapping completions, before enabling ranked traffic. [Cloudflare Workers limits](https://developers.cloudflare.com/workers/platform/limits/), [Supabase Edge Function limits](https://supabase.com/docs/guides/functions/limits)
+Cloudflare Free has a 10 ms per-request CPU limit, so by default the Pages Function forwards the replay without running the physics. Supabase documents 2 seconds of CPU per Edge isolate. One verification needs about 0.55 s of CPU there, and overlapping completions share the isolate's budget: staging load tests on December 3, 2026 had 7 of 8 simultaneous completions fail with `546 WORKER_RESOURCE_LIMIT`. On Workers Paid, switch to **direct mode** (section 6), where the Pages Function verifies replays itself with a per-request CPU limit. [Cloudflare Workers limits](https://developers.cloudflare.com/workers/platform/limits/), [Supabase Edge Function limits](https://supabase.com/docs/guides/functions/limits)
 
 ## 1. Local development
 
@@ -22,7 +22,7 @@ The first time on a machine, install Chromium for Playwright with `npx playwrigh
 For a full local backend, install the Supabase CLI and run Docker Desktop or another supported Docker engine. From the repository root, run `supabase start`, `supabase db reset` and `npm run build:verifier`. The reset command replaces the **local** database and applies the migrations.
 
 1. Copy `.env.example` to `.env.local` and set `VITE_SUPABASE_URL=http://127.0.0.1:54321` and `VITE_SUPABASE_PUBLIC_KEY` from `supabase status`. Leave Turnstile and ads disabled for local development.
-2. Copy `.dev.vars.example` to `.dev.vars`. Enter the same URL and public key in the corresponding `WORDSOUP_*` variables. Generate two distinct random 32-byte secrets. Put the proxy secret in `.dev.vars`; put both `WORDSOUP_PROXY_SECRET` and `WORDSOUP_SEED_SECRET` in an ignored `.env.verifier.local`. Never copy the service-role key into Vite or Pages.
+2. Copy `.dev.vars.example` to `.dev.vars`. Enter the same URL and public key in the corresponding `WORDSOUP_*` variables. Generate two distinct random 32-byte secrets. Put the proxy secret in `.dev.vars`; put both `WORDSOUP_PROXY_SECRET` and `WORDSOUP_SEED_SECRET` in an ignored `.env.verifier.local`. Never copy the service-role key into Vite. It belongs in Pages only for direct mode (section 6).
 3. Build the verifier with `npm run build:verifier`. Start it using `supabase functions serve wordsoup --env-file .env.verifier.local`. Build the client with `npm run build`, then run `npm run dev:edge` on port 8788.
 4. Visit `http://127.0.0.1:8788/` for the Pages integration or `http://localhost:5173/` for hot reload. The Vite server proxies `/api` to port 8788. Add the exact test URL to local `supabase/config.toml` when testing OAuth or email callbacks.
 5. Studio and the embedded PostgreSQL tests can run without Docker. Browser tests stub hosted Auth and HTTP routes while replaying browser input against the real verifier. The QA build writes only to ignored local paths.
@@ -122,6 +122,37 @@ Complete after the owner authorizes the public launch. Keep Namecheap as the reg
 - For a ranked outage, remove the Pages proxy secret or deploy with empty `VITE_SUPABASE_URL` and `VITE_SUPABASE_PUBLIC_KEY`. The game can run unranked while the backend is unavailable. Restore settings and rerun smoke tests after recovery.
 - Watch **Cloudflare → Workers & Pages → Metrics** and **Supabase → Usage**, **Edge Functions → Logs** and **Cron → History**. Track 429/5xx, verifier CPU time, DB disk and query latency, auth emails, egress and MAU. Add account notifications around 70% and 90% of included usage where available. Leave any paid spend cap enabled until Slahie Studios authorizes a change.
 - Back up the production database before migration and verify a restore in isolated staging. Free Supabase projects can pause after one inactive week. Schedule monitoring and data exports where provider tooling permits. Rotate tokens on personnel change or exposure. Rebuild versioned dictionary assets and increment the rules or replay version when their contents or semantics change.
+
+## 6. Direct verification on Workers Paid
+
+By default the Pages Function forwards `/api/*` to the Supabase verifier. In direct mode it runs the same API code (`server/api.ts`) itself, then calls Supabase Auth, PostgREST and Storage directly. Each request gets its own CPU limit (30 s by default on Workers Paid), so simultaneous completions no longer share one isolate's 2-second budget. Direct mode also removes Supabase Edge invocations from the request path, which drops the 500,000-a-month Free quota as a limit. The dictionary loads from the same deployment's `/data/words-v1.txt`, so the client and verifier always use the same word list.
+
+**Trade-off:** Cloudflare then holds the Supabase service-role key. Anyone who controls the Pages project, or its encrypted secrets, gains full database access instead of only the proxy path. Restrict Cloudflare account membership and API tokens to match.
+
+1. Subscribe the Cloudflare account to **Workers Paid**. Never enable direct mode on Workers Free: every completion would exceed the 10 ms CPU limit.
+2. In **Pages → Project → Settings → Variables and Secrets**, add two encrypted secrets for the environment (Preview for staging, Production for `wordsoup`):
+
+| Runtime binding | Value |
+| --- | --- |
+| `WORDSOUP_SERVICE_KEY` | Supabase **Project Settings → API Keys** service-role or secret key for this environment |
+| `WORDSOUP_SEED_SECRET` | The **same** value as this environment's verifier `WORDSOUP_SEED_SECRET`. A different value changes the daily board. |
+
+3. Secrets take effect on the next deployment. Redeploy, then run the staging smoke and load tests through the Pages URL.
+4. **Rollback:** delete either secret and redeploy. The Function returns to proxy mode and forwards to the Supabase verifier, which stays deployed. Keep `WORDSOUP_PROXY_SECRET` set for that fallback.
+
+### Load testing
+
+`scripts/load-test.ts` stresses the ranked path on **staging only** and refuses the production project ref. It reads the ignored staging env files. It creates tagged test users through the Auth admin API: Auth allows about 30 magic-link verifications per 5 minutes, so 100 users take about 17 minutes. Each user can issue one daily ticket per Eastern day, plus bonus tickets where the verifier supports them. Test users appear on the staging boards until `cleanup` deletes them; their player data cascades. Results are written to the ignored `.qa/load/` directory.
+
+```sh
+node scripts/run-ts.mjs scripts/load-test.ts provision 60
+node scripts/run-ts.mjs scripts/load-test.ts s1          # sequential: request overhead, cold and warm verification
+node scripts/run-ts.mjs scripts/load-test.ts s2 1,2,4,8 1  # simultaneous completions of rising width
+node scripts/run-ts.mjs scripts/load-test.ts s3 5,6,8     # bursts with reads alongside, then retries of failures
+node scripts/run-ts.mjs scripts/load-test.ts cleanup
+```
+
+Set `WORDSOUP_LOAD_BASE=http://127.0.0.1:8788` to send the same traffic through a local `wrangler pages dev` instead (correctness only: a local runtime has neither Cloudflare's CPU limits nor its concurrency).
 
 ## Capacity and indicative monthly infrastructure cost
 
