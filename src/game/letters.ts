@@ -1,3 +1,4 @@
+import { dcos, dhypot, dsin } from './dmath';
 import { Rng, stream } from './rng';
 import { CONTAIN_RADIUS, LETTER_COUNT, LETTER_RADIUS } from './rules';
 
@@ -91,10 +92,10 @@ function placeLetters(rng: Rng, letters: string[]): LetterSpawn[] {
       if (attempt > 0 && attempt % 150 === 0) minD *= 0.96;
       const ang = rng.next() * Math.PI * 2;
       const rad = Math.sqrt(rng.next()) * lim;
-      const x = Math.cos(ang) * rad, y = Math.sin(ang) * rad;
+      const x = dcos(ang) * rad, y = dsin(ang) * rad;
       let clear = Infinity;
       for (const p of placed) {
-        const d = Math.hypot(p.x - x, p.y - y);
+        const d = dhypot(p.x - x, p.y - y);
         if (d < clear) clear = d;
       }
       if (clear > bestClear) {

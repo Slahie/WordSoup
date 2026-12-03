@@ -11,7 +11,10 @@ export interface ShareInfo {
   bowl: number;
   summary: RunSummary;
   streak: number;
+  /** A practice or 1v1 bowl: a random bowl, so it has no daily bowl number. */
   practice: boolean;
+  /** A daily bowl that will not be ranked (offline, interrupted, or failed verification). */
+  unranked: boolean;
   percentile: number | null; // only from real ranked data; null hides the line
   rank: { place: number; players: number } | null; // verified daily placement; null hides the line
 }
@@ -24,7 +27,8 @@ const site = () => 'wordsoup.io';
 /** Text result. Never contains the Golden Word itself. */
 export function shareText(i: ShareInfo): string {
   const s = i.summary;
-  const lines = [`WORD SOUP ${formatBowlNumber(i.bowl)}${i.practice ? ' (UNRANKED)' : ''}`, ''];
+  const title = i.practice ? 'WORD SOUP PRACTICE BOWL' : `WORD SOUP ${formatBowlNumber(i.bowl)}${i.unranked ? ' (UNRANKED)' : ''}`;
+  const lines = [title, ''];
   if (i.rank) {
     const top = i.percentile !== null ? ` · TOP ${Math.max(1, Math.round(100 - i.percentile))}%` : '';
     lines.push(`🏆 RANK ${placeText(i.rank)}${top}`);
@@ -132,8 +136,8 @@ export async function makeShareCard(i: ShareInfo): Promise<Blob> {
   const s = i.summary;
   const L = 222 * S + 22;
   ctx.textBaseline = 'top';
-  text(`DAILY BOWL ${formatBowlNumber(i.bowl)}`, L, 50 * S + 6, 16, PAL.pasta);
-  if (i.practice) text('PRACTICE', L, 50 * S + 32, 12, PAL.brothHi);
+  text(i.practice ? 'PRACTICE BOWL' : `DAILY BOWL ${formatBowlNumber(i.bowl)}`, L, 50 * S + 6, 16, PAL.pasta);
+  if (!i.practice && i.unranked) text('UNRANKED', L, 50 * S + 32, 12, PAL.brothHi);
   text(s.score.toLocaleString('en-US'), L, 66 * S + 10, 48, PAL.gold);
   text('POINTS', L, 86 * S + 6, 12, PAL.rim[2]);
   let y = 100 * S;

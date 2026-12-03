@@ -46,6 +46,16 @@ Slahie Studios approved the public launch of Word Soup at `https://wordsoup.io`.
 
 - Staging load tests (December 3, 2026, `scripts/load-test.ts`): one ranked verification costs about 0.55 s on the Supabase verifier (warm finish p50 815 ms, against 235 ms for a profile read; 1.5 s cold). With 1, 2 and 4 simultaneous completions, all succeeded, with 4 taking about 2.3 s each. With 8, 7 failed together after 2.73 s with `546 WORKER_RESOURCE_LIMIT`: overlapping replays share one isolate's 2 s CPU budget, and exceeding it ends every request in flight on that isolate. A later run with the isolates already warm passed widths 5, 6 and 8. Players who press Play together finish 90 s later together, so a small synchronized burst can fail. The staging verifier predates `bonus`, so each test user produced only its one daily ticket. Auth limited magic-link verification and refresh to about 30 per 5 minutes per IP.
 - Responses: the client now retries a transient finish failure after the 15 s claim lock, with jitter, and spreads the first send by up to 2 s. This covers daily and bonus bowls. Bonus finishes get the 24 s timeout. The Pages Function has an opt-in direct mode that verifies in-process on Workers Paid (DEPLOYMENT.md section 6). `npm run rankedcheck` covers it, and a local `wrangler pages dev` run against staging verified 10 sequential completions and an 8-wide burst. Hosted direct mode awaits Workers Paid and the two Pages secrets.
+- Ranked fixes (December 3, 2026). Physics now uses deterministic fdlibm math (`src/game/dmath.ts`) instead of `Math.sin/cos/exp/atan2/hypot`. Those built-ins differ in the last bits between Chrome, Firefox, Safari and Node, and the bowl amplified the difference to 20–110 px by the boil, so late words could fail server verification. A Playwright check measured zero position drift across Chromium, Firefox and WebKit. A local idle replay now costs about 0.6 s, against about 0.45 s with plain `Math`, after per-step caching in the flow field. Related changes: `REPLAY_VERSION` 2, input thinning for 1000 Hz mice, and no voided run for a press and release in the same tick.
+- Migration `202612030001_start_retry_and_bonus_moderation.sql`: an idempotent start key, so a lost `/api/start` response no longer burns the daily run. Practice and 1v1 runs can now be flagged and moderated, and removing a run gives back its points and game count.
+- Client changes:
+  - a pending result is re-sent automatically after a reload or on reconnect;
+  - cancelling the captcha no longer starts an unranked game;
+  - dialogs close when a game starts;
+  - 1v1 keeps the bowl's day across midnight;
+  - share cards mark unranked and practice bowls;
+  - the results streak comes from the server;
+  - the leaderboard edge cache is keyed by Eastern day.
 
 ## Resume points
 

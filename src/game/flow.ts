@@ -1,3 +1,4 @@
+import { dexp, dsin } from './dmath';
 import { Noise3 } from './noise';
 import { Rng } from './rng';
 import { CONTAIN_RADIUS, FLOW, smoothstep } from './rules';
@@ -21,6 +22,10 @@ export class FlowField {
   private noise2: Noise3;
   private eddies: Eddy[] = [];
   private swirlPhase: number;
+  /** Time-only terms, shared by every letter sampled in one physics step. */
+  private cachedT = NaN;
+  private swirl = 0;
+  private eddyState = new Float64Array(9); // cx, cy, G per eddy
 
   constructor(seed: number) {
     const rng = new Rng(seed);
@@ -38,6 +43,19 @@ export class FlowField {
     }
   }
 
+  private updateTimeTerms(t: number): void {
+    const R = CONTAIN_RADIUS;
+    this.cachedT = t;
+    this.swirl = FLOW.swirl * (0.8 + 0.3 * dsin(t * 0.031 + this.swirlPhase));
+    const es = this.eddyState;
+    for (let i = 0; i < 3; i++) {
+      const e = this.eddies[i];
+      es[i * 3] = R * e.orbit * dsin(t * e.fx + e.px);
+      es[i * 3 + 1] = R * e.orbit * dsin(t * e.fy + e.py);
+      es[i * 3 + 2] = FLOW.eddy * e.sign * (0.55 + 0.45 * dsin(t * e.fs + e.ps));
+    }
+  }
+
   /** Writes [ux, uy, vorticity] at (x, y) relative to the bowl centre, at sim time t. */
   sample(x: number, y: number, t: number, out: Float64Array): void {
     const R = CONTAIN_RADIUS;
@@ -46,7 +64,8 @@ export class FlowField {
     let ux = 0, uy = 0, om = 0;
 
     // 1. Slow circular current (zero at centre and wall, breathing in strength).
-    const swirl = FLOW.swirl * (0.8 + 0.3 * Math.sin(t * 0.031 + this.swirlPhase));
+    if (t !== this.cachedT) this.updateTimeTerms(t);
+    const swirl = this.swirl;
     if (d > 1e-4) {
       const prof = 2.6 * s * (1 - s * s);
       ux += (-y / d) * swirl * prof;
@@ -56,13 +75,12 @@ export class FlowField {
 
     // 2. Wandering eddies.
     const a = FLOW.eddyRadius;
-    for (const e of this.eddies) {
-      const cx = R * e.orbit * Math.sin(t * e.fx + e.px);
-      const cy = R * e.orbit * Math.sin(t * e.fy + e.py);
-      const G = FLOW.eddy * e.sign * (0.55 + 0.45 * Math.sin(t * e.fs + e.ps));
+    const es = this.eddyState;
+    for (let i = 0; i < 9; i += 3) {
+      const cx = es[i], cy = es[i + 1], G = es[i + 2];
       const dx = x - cx, dy = y - cy;
       const q = (dx * dx + dy * dy) / (a * a);
-      const g = Math.exp(-q);
+      const g = dexp(-q);
       ux += (-dy * G * g) / a;
       uy += (dx * G * g) / a;
       om += (G / a) * 2 * (1 - q) * g;

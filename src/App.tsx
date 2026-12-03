@@ -1,11 +1,12 @@
-import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useReducer, useRef, useState } from 'react';
 import { audio } from './audio/audio';
 import { bowlNumber, easternDateKey } from './game/daily';
 import { loadDictionary, type Dictionary } from './game/dictionary';
 import type { RunSummary } from './game/session';
 import type { ReplayEvent } from './game/ranked';
 import {
-  ApiError, hasPendingResult, onlineEnabled, preserveResult, reportError, sendPending, startBonus, startRanked,
+  ApiError, CaptchaCancelled, hasPendingResult, onPendingChange, onlineEnabled, preserveResult, reportError, sendPending,
+  startBonus, startRanked,
   type BonusTicket, type Ticket,
 } from './online/client';
 import { readAuthReturn } from './online/auth-flow';
@@ -34,7 +35,7 @@ type Screen =
   | { name: 'game'; mode: Mode; key: number; day: string; ticket?: Ticket; seed?: number; bonus?: BonusTicket }
   | { name: 'results'; mode: Mode; day: string; summary: RunSummary; outcome: RecordOutcome | null;
       fresh: boolean; ticket?: Ticket; seed?: number; rankingNote?: string; bonus?: BonusTicket; events?: ReplayEvent[]; video?: RunVideo }
-  | { name: 'versus'; key: number; seed: number; round: number }
+  | { name: 'versus'; key: number; seed: number; round: number; day: string }
   | { name: 'versus-results'; round: number; summary: RunSummary; events?: ReplayEvent[]; video?: RunVideo };
 
 const freshOpponent = (name: string): OpponentState => ({ name, score: 0, words: 0, final: null, left: false, wantsRematch: false });
@@ -68,6 +69,9 @@ export default function App() {
   const hostTicket = useRef<BonusTicket | null>(null);
   const versusTicket = useRef<Promise<BonusTicket | null>>(Promise.resolve(null));
   const bowl = bowlNumber(dateKey);
+  // Re-render when a pending ranked result is saved or settles, so its retry button is never stale.
+  const [, pendingChanged] = useReducer((n: number) => n + 1, 0);
+  useEffect(() => onPendingChange(pendingChanged), []);
 
   const loadDict = useCallback(() => {
     setDictState('loading');
@@ -138,7 +142,8 @@ export default function App() {
     }
     setRematchSent(false);
     setOpponent(freshOpponent(m.opponent?.name ?? 'Opponent'));
-    setScreen({ name: 'versus', key: Date.now(), seed, round });
+    // The day is fixed for the round: the date ticking over at midnight must not restart a match in progress.
+    setScreen({ name: 'versus', key: Date.now(), seed, round, day: easternDateKey() });
   }
   const versusSeed = useCallback(async () => {
     hostTicket.current = null;
@@ -163,6 +168,10 @@ export default function App() {
     setStarting(false);
     audio.unlock();
     audio.click();
+    // A dialog opened while the bowl was loading would otherwise cover a running (ranked) clock.
+    setMenu(null);
+    setOnline(null);
+    setLobbyOpen(false);
     setScreen({ name: 'game', mode, key: Date.now(), day, ticket, seed, bonus });
   };
   /** Extra bowls are fresh server-issued bowls that earn verified lifetime points. */
@@ -178,8 +187,9 @@ export default function App() {
       if (request !== startRequest.current) return;
       if (!bonus.id) showToast('Daily points limit reached. This bowl is just for fun.');
       play('practice', dateKey, undefined, bonus.seed, bonus);
-    } catch {
+    } catch (error) {
       if (request !== startRequest.current) return;
+      if (error instanceof CaptchaCancelled) { startRequest.current = null; setStarting(false); return; }
       showToast('Offline practice: this bowl won’t earn points.');
       play('practice', dateKey, undefined, record?.seed);
     }
@@ -196,6 +206,7 @@ export default function App() {
       if (request === startRequest.current) play('daily', ticket.day, ticket);
     } catch (error) {
       if (request !== startRequest.current) return;
+      if (error instanceof CaptchaCancelled) { startRequest.current = null; setStarting(false); return; }
       if (error instanceof ApiError && error.code === 'attempt') {
         startRequest.current = null;
         setStarting(false);
@@ -208,15 +219,35 @@ export default function App() {
     }
   };
 
-  const recoverResult = async () => {
+  const recovering = useRef(false);
+  const recoverResult = async (automatic = false) => {
+    if (recovering.current) return;
+    recovering.current = true;
     setRestoring(true);
     try {
       const value = await sendPending();
       showToast(`Ranked result verified · #${value.rank}`);
     } catch (error) {
+      // Another account's result (after switching sign-in) stays quiet unless the player asked.
+      if (automatic && error instanceof ApiError && error.code === 'pending') return;
       showToast(error instanceof ApiError ? error.message : 'Unable to check the result. Try again.');
-    } finally { setRestoring(false); }
+    } finally {
+      recovering.current = false;
+      setRestoring(false);
+    }
   };
+  // A ranked result still waiting after a reload (or a dropped connection) is sent without a tap,
+  // well inside the 20 minutes the server keeps the ticket open. The results screen sends its own.
+  const screenName = useRef(screen.name);
+  screenName.current = screen.name;
+  useEffect(() => {
+    if (!onlineEnabled) return;
+    const resend = () => { if (screenName.current === 'title' && hasPendingResult()) void recoverResult(true); };
+    resend();
+    window.addEventListener('online', resend);
+    return () => window.removeEventListener('online', resend);
+    // recoverResult only uses stable setters and refs.
+  }, []);
 
   const finish = (game: Extract<Screen, { name: 'game' }>, summary: RunSummary, events?: ReplayEvent[], video?: RunVideo) => {
     const { day, mode, ticket, seed, bonus } = game;
@@ -278,7 +309,7 @@ export default function App() {
           key={screen.key}
           vp={vp}
           mode="practice"
-          dateKey={dateKey}
+          dateKey={screen.day}
           dict={dict}
           seed={screen.seed}
           ranked={false}

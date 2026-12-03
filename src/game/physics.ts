@@ -1,3 +1,4 @@
+import { datan2, dcos, dexp, dhypot, dsin } from './dmath';
 import { FlowField } from './flow';
 import type { Rng } from './rng';
 import { CONTAIN_RADIUS, PHYSICS } from './rules';
@@ -113,10 +114,10 @@ export class World {
     for (let k = 0; k < 48; k++) {
       const ang = rng.next() * Math.PI * 2;
       const rad = k < 32 ? lim - rng.next() * 8 : Math.sqrt(rng.next()) * lim;
-      const x = Math.cos(ang) * rad, y = Math.sin(ang) * rad;
+      const x = dcos(ang) * rad, y = dsin(ang) * rad;
       let clear = Infinity;
       for (const b of this.bodies) {
-        const c = Math.hypot(b.x - x, b.y - y) - b.r - r;
+        const c = dhypot(b.x - x, b.y - y) - b.r - r;
         if (c < clear) clear = c;
       }
       if (clear > bestClear) {
@@ -138,8 +139,8 @@ export class World {
     }
 
     // Fluid: velocity relaxes toward the local current (drag), spin toward half the local vorticity.
-    const fD = 1 - Math.exp(-P.fluidDrag * dt);
-    const fA = 1 - Math.exp(-P.angularDrag * dt);
+    const fD = 1 - dexp(-P.fluidDrag * dt);
+    const fA = 1 - dexp(-P.angularDrag * dt);
     for (const b of bodies) {
       this.flow.sample(b.x, b.y, t, out);
       b.vx += (out[0] - b.vx) * fD;
@@ -253,9 +254,9 @@ export class World {
       c.jn = 0; c.jt = 0;
       c.massN = 1 / (a.invM + b.invM);
       c.massT = 1 / (a.invM + b.invM + a.r * a.r * a.invI + b.r * b.r * b.invI);
-      const th = Math.atan2(ny, nx);
-      c.leverA = a.r * P.shapeTorque * Math.sin(2 * (th - a.a) + a.shape);
-      c.leverB = b.r * P.shapeTorque * Math.sin(2 * (th + Math.PI - b.a) + b.shape);
+      const th = datan2(ny, nx);
+      c.leverA = a.r * P.shapeTorque * dsin(2 * (th - a.a) + a.shape);
+      c.leverB = b.r * P.shapeTorque * dsin(2 * (th + Math.PI - b.a) + b.shape);
       this.contacts.push(c);
     }
 
@@ -271,7 +272,7 @@ export class World {
       c.jn = 0; c.jt = 0;
       c.massN = 1 / a.invM;
       c.massT = 1 / (a.invM + a.r * a.r * a.invI);
-      c.leverA = a.r * P.shapeTorque * Math.sin(2 * (Math.atan2(ny, nx) - a.a) + a.shape);
+      c.leverA = a.r * P.shapeTorque * dsin(2 * (datan2(ny, nx) - a.a) + a.shape);
       c.leverB = 0;
       this.contacts.push(c);
     }

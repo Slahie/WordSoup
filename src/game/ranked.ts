@@ -3,7 +3,8 @@ import { GAME_SECONDS, RULES_VERSION } from './rules';
 import { GameSession } from './session';
 import type { Dictionary } from './dictionary';
 
-export const REPLAY_VERSION = 1;
+/** 2: deterministic simulation math (dmath), thinned pointer samples, same-tick gestures cancelled. */
+export const REPLAY_VERSION = 2;
 export const RANKED_VERSION = RULES_VERSION * 1000 + REPLAY_VERSION;
 const RATE = 60;
 const LAST_TICK = GAME_SECONDS * RATE;
@@ -11,6 +12,12 @@ const COORDINATE_SCALE = 100;
 const COORDINATE_LIMIT = 256 * COORDINATE_SCALE;
 const MAX_EVENTS = 40_000;
 const MAX_TRAVEL = 80_000 * COORDINATE_SCALE;
+/**
+ * A drag sample is kept once it is this far (in recorded units, 0.35 art px) from the last kept one.
+ * High-polling mice deliver ~1000 coalesced samples per second, which used to exhaust MAX_EVENTS and
+ * silently unrank the run. Stays under input.ts's 0.4 px "still moving" test, so resting-to-undo is unchanged.
+ */
+const MIN_STEP_SQUARED = 35 * 35;
 
 // World coordinates in hundredths of an art pixel, ordered by fixed game tick.
 export type ReplayEvent = [tick: number, type: 0 | 1 | 2, x: number, y: number]
@@ -22,6 +29,9 @@ export class RankedInput {
   tick = 0;
   overflow = false;
   private remainder = 0;
+  private pressTick = -1;
+  private lastX = 0;
+  private lastY = 0;
 
   constructor(readonly session: GameSession, private readonly record = true) {
     this.input = new SelectionInput(session);
@@ -59,17 +69,31 @@ export class RankedInput {
     const event = this.point(touch ? 1 : 0, p);
     if (!this.input.press(toPoint(event), touch, this.tick * 1000 / RATE)) return false;
     this.remember(event);
+    this.pressTick = this.tick;
+    [, , this.lastX, this.lastY] = event;
     return true;
   }
 
   move(points: Pt[]): void {
     if (!this.input.pressed || !this.session.canSelect()) return;
-    const events = points.map((p) => this.point(2, p));
+    const events: [number, 0 | 1 | 2, number, number][] = [];
+    for (const p of points) {
+      const event = this.point(2, p);
+      const dx = event[2] - this.lastX, dy = event[3] - this.lastY;
+      // Only kept samples reach the game, so the live bowl and the server replay see the same path.
+      if (this.record && dx * dx + dy * dy < MIN_STEP_SQUARED) continue;
+      [, , this.lastX, this.lastY] = event;
+      events.push(event);
+    }
+    if (!events.length) return;
     for (const event of events) this.remember(event);
     this.input.move(events.map(toPoint), this.tick * 1000 / RATE);
   }
 
   release(): void {
+    // A word begun and served within one tick has no elapsed time, and the verifier rejects the whole run
+    // for it. Void just that gesture, the same way here and in the replay.
+    if (this.input.pressed && this.pressTick === this.tick) { this.cancel(); return; }
     if (this.input.pressed && this.session.canSelect()) this.remember([this.tick, 3]);
     this.input.release();
   }

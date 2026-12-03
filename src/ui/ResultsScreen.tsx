@@ -71,8 +71,12 @@ export function ResultsScreen(p: Props) {
   const practice = p.mode === 'practice';
   const points = useBonusClaim(p.bonus, p.events);
   const top = rank ? Math.ceil(rank.rank * 100 / rank.players) : null;
+  // The server's streak (verified ranked days) once it is known; this device's count until then.
+  const streak = rank?.streak ?? p.streak;
+  // A ranked daily still being verified is not "unranked"; one that failed or was never ranked is.
+  const unranked = !rank && (!p.ticket || (Boolean(rankError) && !rankRetry));
   const info: ShareInfo = { bowl: p.bowl, summary: rank ? { ...s, score: rank.score } : s,
-    streak: p.streak, practice: !rank, percentile: top !== null && rank && rank.players >= 20 ? 100 - top : null,
+    streak, practice, unranked, percentile: top !== null && rank && rank.players >= 20 ? 100 - top : null,
     rank: rank ? { place: rank.rank, players: rank.players } : null };
 
   const verify = useCallback(async () => {
@@ -196,7 +200,7 @@ export function ResultsScreen(p: Props) {
           <Row k="Highest heat" v={`×${s.maxCombo.toFixed(1)}`} />
           <Row k="Golden word" v={s.goldenFound ? 'FOUND' : 'MISSED'} gold={s.goldenFound} />
           <Row k={rank ? 'Ranked personal best' : 'Local personal best'} v={(rank?.best ?? p.best).toLocaleString()} />
-          <Row k="Daily streak" v={`${p.streak} DAY${p.streak === 1 ? '' : 'S'}`} />
+          <Row k="Daily streak" v={`${streak} DAY${streak === 1 ? '' : 'S'}`} />
           {practice && p.official && <Row k="Official score today" v={p.official.summary.score.toLocaleString()} />}
         </div>
 

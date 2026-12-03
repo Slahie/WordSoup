@@ -123,7 +123,7 @@ try {
     grant insert on storage.objects to anon, authenticated;`);
   for (const id of Object.values(players)) await db.query('insert into auth.users values ($1)', [id]);
   const backfill = readFileSync(new URL('../supabase/migrations/202612020002_backfill_lifetime.sql', import.meta.url), 'utf8');
-  for (const migration of ['202612010001_wordsoup.sql', '202612020001_lifetime_points.sql', '202612020003_run_clips.sql']) {
+  for (const migration of ['202612010001_wordsoup.sql', '202612020001_lifetime_points.sql', '202612020003_run_clips.sql', '202612030001_start_retry_and_bonus_moderation.sql']) {
     await db.exec(readFileSync(new URL(`../supabase/migrations/${migration}`, import.meta.url), 'utf8'));
   }
   await db.exec('set role authenticated');
@@ -172,7 +172,13 @@ try {
   const concurrentStarts = await Promise.all([request('start', 'a', ticketRequest), request('start', 'a', ticketRequest)]);
   assert.deepEqual(concurrentStarts.map((r) => r.status).sort(), [200, 409]);
   const ticket = await concurrentStarts.find((r) => r.ok)!.json();
-  const second = await (await request('start', 'b', ticketRequest)).json();
+  const keyed = { ...ticketRequest, key: 'b-start-key-0000000001' };
+  const second = await (await request('start', 'b', keyed)).json();
+  const resent = await request('start', 'b', keyed);
+  assert.equal(resent.status, 200, 'a resent start gets its unplayed ticket back');
+  assert.equal((await resent.json()).id, second.id);
+  assert.equal((await request('start', 'b', { ...ticketRequest, key: 'b-start-key-0000000002' })).status, 409,
+    'a different start (such as after a reload) cannot reopen the bowl');
   assert.equal(second.seed, ticket.seed);
   assert.equal((await request('finish', 'a', { id: ticket.id, version: RANKED_VERSION, events: [] })).status, 409);
   assert.equal((await request('finish', 'b', { id: ticket.id, version: RANKED_VERSION, events: [] })).status, 409);
@@ -198,6 +204,45 @@ try {
     session.setPaused(false);
     while (session.status === 'playing') live.advance(1 / 60);
     assert.deepEqual(replayRanked(12345, dictionary, validateReplay(live.events)), session.summary(), 'a paused bowl replays identically');
+  }
+  {
+    // A 1000 Hz mouse sends ~16 coalesced samples per frame. Thinned, a whole bowl of dragging stays
+    // far under the event cap, and the live result still equals the replay.
+    const session = new GameSession({ mode: 'daily', seed: 4242, dict: dictionary });
+    const live = new RankedInput(session);
+    session.start();
+    let at = { x: 0, y: 0 };
+    let heading = 1;
+    while (session.status === 'playing') {
+      if (!live.input.pressed) {
+        const tile = session.world.bodies[live.tick % session.world.bodies.length];
+        if (live.press({ x: tile.rx, y: tile.ry }, false)) at = { x: tile.rx, y: tile.ry };
+        heading = -heading;
+      } else {
+        // ~1 art px per frame in 16 sub-pixel samples, like a slow, steady drag.
+        const samples = Array.from({ length: 16 }, () => (at = { x: at.x + heading * 0.06, y: at.y + 0.035 }));
+        live.move(samples);
+        if (live.tick % 45 === 44) live.release();
+      }
+      live.advance(1 / 60);
+    }
+    assert.ok(!live.overflow && live.events.length < 20_000, `thinned drag trace has ${live.events.length} events`);
+    assert.deepEqual(replayRanked(4242, dictionary, validateReplay(JSON.parse(JSON.stringify(live.events)))), session.summary(),
+      'a thinned high-rate trace replays to the live result');
+  }
+  {
+    // A word pressed and released within one tick is voided live, exactly as the replay voids it.
+    const session = new GameSession({ mode: 'daily', seed: ticket.seed, dict: dictionary });
+    const live = new RankedInput(session);
+    session.start();
+    const [first, second, third] = fixture.events;
+    assert.ok(live.press({ x: first[2]! / 100, y: first[3]! / 100 }, false));
+    live.move([second, third].filter((e) => e[1] === 2).map((e) => ({ x: e[2]! / 100, y: e[3]! / 100 })));
+    live.release();
+    assert.equal(live.events.at(-1)?.[1], 4, 'a zero-time word is recorded as a cancelled gesture');
+    while (session.status === 'playing') live.advance(1 / 60);
+    assert.equal(session.score, 0);
+    assert.deepEqual(replayRanked(ticket.seed, dictionary, validateReplay(live.events)), session.summary());
   }
   assert.throws(() => validateReplay([[0, 2, 0, 0]]), InvalidReplay);
   assert.throws(() => validateReplay([[1, 0, 1, 1], [0, 3]]), InvalidReplay);
@@ -311,6 +356,12 @@ try {
   assert.deepEqual(removed.rows, []);
   const clawedBack = await (await request('leaderboard?period=points')).json();
   assert.equal(clawedBack.rows[0].value, bonus.points, 'removing a ranked result takes back its points');
+  await db.query("update word_soup.bonus_runs set flag = 'Several words served less than 200 ms apart', finished_at = now() where id = $1", [practice.id]);
+  const bonusFlags = (await (await request('admin', 'c')).json()).flags;
+  assert.deepEqual([bonusFlags[0].id, bonusFlags[0].kind], [practice.id, 'practice'], 'flagged practice bowls reach moderation');
+  assert.equal((await request('moderate', 'c', { id: practice.id, action: 'remove_result' })).status, 200);
+  const emptied = await db.query<{ points: string; games: number }>('select points, games from word_soup.lifetime where player_id = $1', [players.a]);
+  assert.deepEqual([Number(emptied.rows[0].points), emptied.rows[0].games], [0, 0], 'removed bowls leave the points and the game count');
   assert.equal((await request('finish', 'a', signed)).status, 409);
 
   {

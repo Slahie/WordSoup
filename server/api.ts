@@ -233,7 +233,9 @@ export function makeApi(config: ApiConfig, requestUpstream = fetch) {
         if (body.version !== VERSION) throw new HttpError(409, 'version', 'Reload Word Soup before playing ranked.');
         const seed = new DataView(await sign(`daily:${day}:${RULES_VERSION}`)).getUint32(0);
         const source = typeof body.source === 'string' && sources.has(body.source) ? body.source : 'direct';
-        const ticket = await rpc('start', { ...player, p_seed: seed, p_rules: VERSION, p_source: source });
+        // The client resends the same key when a start response was lost; it gets the same unplayed ticket back.
+        const key = typeof body.key === 'string' && /^[A-Za-z0-9-]{16,64}$/.test(body.key) ? body.key : null;
+        const ticket = await rpc('start', { ...player, p_seed: seed, p_rules: VERSION, p_source: source, p_key: key });
         if (!ticket) throw new HttpError(409, 'attempt', 'Today’s ranked bowl has already been started.');
         return response(ticket);
       }

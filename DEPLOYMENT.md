@@ -122,6 +122,7 @@ Complete after the owner authorizes the public launch. Keep Namecheap as the reg
 - For a ranked outage, remove the Pages proxy secret or deploy with empty `VITE_SUPABASE_URL` and `VITE_SUPABASE_PUBLIC_KEY`. The game can run unranked while the backend is unavailable. Restore settings and rerun smoke tests after recovery.
 - Watch **Cloudflare → Workers & Pages → Metrics** and **Supabase → Usage**, **Edge Functions → Logs** and **Cron → History**. Track 429/5xx, verifier CPU time, DB disk and query latency, auth emails, egress and MAU. Add account notifications around 70% and 90% of included usage where available. Leave any paid spend cap enabled until Slahie Studios authorizes a change.
 - Back up the production database before migration and verify a restore in isolated staging. Free Supabase projects can pause after one inactive week. Schedule monitoring and data exports where provider tooling permits. Rotate tokens on personnel change or exposure. Rebuild versioned dictionary assets and increment the rules or replay version when their contents or semantics change.
+- A replay-version change, such as `REPLAY_VERSION` 2 in December 2026, rejects runs that were started on the old client and finish after the deploy. Players with an open old tab must reload. Deploy in a low-traffic hour. Deploy the verifier and the site together: the deploy script does both, and applies new migrations first.
 
 ## 6. Direct verification on Workers Paid
 

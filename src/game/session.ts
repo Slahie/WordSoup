@@ -1,3 +1,4 @@
+import { dhypot } from './dmath';
 import type { Dictionary } from './dictionary';
 import { createBowl, type BowlSetup } from './letters';
 import { World, type Body } from './physics';
@@ -205,7 +206,7 @@ export class GameSession {
       const ch = this.setup.replacements[this.replIndex++ % this.setup.replacements.length];
       const flow = new Float64Array(3);
       this.world.sampleFlow(spot.x, spot.y, flow);
-      const d = Math.hypot(spot.x, spot.y) || 1;
+      const d = dhypot(spot.x, spot.y) || 1;
       // Blend into the current, drifting slightly inward from the rim.
       const vx = flow[0] - (spot.x / d) * 1.5;
       const vy = flow[1] - (spot.y / d) * 1.5;

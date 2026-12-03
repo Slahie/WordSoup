@@ -1,3 +1,4 @@
+import { dcos, dhypot } from './dmath';
 import { LETTER_RADIUS } from './rules';
 import type { Body } from './physics';
 import type { GameSession } from './session';
@@ -52,7 +53,7 @@ export class SelectionInput {
     let best: Body | null = null, bestD = radius;
     for (const b of this.session.world.bodies) {
       if (exclude.includes(b)) continue;
-      const d = Math.hypot(b.rx - p.x, b.ry - p.y);
+      const d = dhypot(b.rx - p.x, b.ry - p.y);
       if (d < bestD) {
         bestD = d;
         best = b;
@@ -82,7 +83,7 @@ export class SelectionInput {
   move(points: Pt[], now: number): void {
     if (!this.active || !this.session.selecting || !this.lastPt) return;
     for (const p of points) {
-      if (Math.hypot(p.x - this.lastPt.x, p.y - this.lastPt.y) > 0.4) this.lastMoveAt = now;
+      if (dhypot(p.x - this.lastPt.x, p.y - this.lastPt.y) > 0.4) this.lastMoveAt = now;
       this.sweep(this.lastPt, p);
       this.lastPt = p;
     }
@@ -119,7 +120,7 @@ export class SelectionInput {
 
   /** Swept detection: probe along the whole path so fast drags never skip a letter. */
   private sweep(a: Pt, b: Pt): void {
-    const len = Math.hypot(b.x - a.x, b.y - a.y);
+    const len = dhypot(b.x - a.x, b.y - a.y);
     const n = Math.max(1, Math.ceil(len / SWEEP_STEP));
     for (let i = 1; i <= n; i++) {
       const t = i / n;
@@ -138,10 +139,10 @@ export class SelectionInput {
     if (!sel.length) return;
     if (this.probePrev) {
       const dx = q.x - this.probePrev.x, dy = q.y - this.probePrev.y;
-      const d = Math.hypot(dx, dy);
+      const d = dhypot(dx, dy);
       if (d > 0.01) {
         const mx = this.moveDir.x * 0.7 + (dx / d) * 0.3, my = this.moveDir.y * 0.7 + (dy / d) * 0.3;
-        const m = Math.hypot(mx, my) || 1;
+        const m = dhypot(mx, my) || 1;
         this.moveDir = { x: mx / m, y: my / m };
       }
     }
@@ -152,10 +153,10 @@ export class SelectionInput {
     if (pb) {
       if (sel.length < 2 || sel[sel.length - 2] !== pb.prev) {
         this.pendingBack = null;
-      } else if (Math.hypot(pb.prev.rx - q.x, pb.prev.ry - q.y) >= core * 1.15) {
+      } else if (dhypot(pb.prev.rx - q.x, pb.prev.ry - q.y) >= core * 1.15) {
         const ex = q.x - pb.entry.x, ey = q.y - pb.entry.y;
-        const el = Math.hypot(ex, ey) || 1;
-        const turned = (ex / el) * pb.dir.x + (ey / el) * pb.dir.y < Math.cos((55 * Math.PI) / 180);
+        const el = dhypot(ex, ey) || 1;
+        const turned = (ex / el) * pb.dir.x + (ey / el) * pb.dir.y < dcos((55 * Math.PI) / 180);
         this.pendingBack = null;
         if (turned) this.session.backtrack();
       } else {
@@ -165,7 +166,7 @@ export class SelectionInput {
 
     if (sel.length >= 2) {
       const prev = sel[sel.length - 2];
-      if (Math.hypot(prev.rx - q.x, prev.ry - q.y) < core) {
+      if (dhypot(prev.rx - q.x, prev.ry - q.y) < core) {
         this.pendingBack = { prev, entry: q, dir: { ...this.moveDir } };
         return;
       }

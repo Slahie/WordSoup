@@ -2,6 +2,8 @@ import type { Session, SupabaseClient } from '@supabase/supabase-js';
 import { RANKED_VERSION, type ReplayEvent } from '../game/ranked';
 import { captchaToken } from './captcha';
 
+export { CaptchaCancelled } from './captcha';
+
 const url = import.meta.env.VITE_SUPABASE_URL;
 const key = import.meta.env.VITE_SUPABASE_PUBLIC_KEY;
 export const onlineEnabled = Boolean(url && key);
@@ -137,9 +139,23 @@ export async function startRanked(signal: AbortSignal): Promise<Ticket> {
   signal.throwIfAborted();
   const session = existing ?? await ensureGuest();
   signal.throwIfAborted();
-  const ticket = await api<Omit<Ticket, 'player'>>('start', { session, signal, body: { version: RANKED_VERSION, source: trafficSource() } });
-  return { ...ticket, player: session.user.id };
+  // One key per start until a ticket arrives. If the response is lost after the server issued the run,
+  // resending the same key returns that unplayed ticket instead of "already started" for the rest of the day.
+  startKey ??= crypto.randomUUID();
+  const body = { version: RANKED_VERSION, source: trafficSource(), key: startKey };
+  for (let attempt = 0; ; attempt++) {
+    try {
+      const ticket = await api<Omit<Ticket, 'player'>>('start', { session, signal, body });
+      startKey = undefined;
+      return { ...ticket, player: session.user.id };
+    } catch (error) {
+      const transient = !(error instanceof ApiError) || (error.status >= 500 && error.code !== 'unconfigured');
+      if (attempt >= 1 || signal.aborted || !transient || !navigator.onLine) throw error;
+      await sleep(1000);
+    }
+  }
 }
+let startKey: string | undefined;
 
 /** Ask for an extra point-earning bowl. A 1v1 guest passes the host's signed seed. */
 export async function startBonus(kind: 'practice' | 'versus', signal?: AbortSignal, shared?: { seed: number; sig: string }): Promise<BonusTicket> {
@@ -196,6 +212,14 @@ let volatile: Pending | undefined;
 export function preserveResult(ticket: Ticket, events: ReplayEvent[]): void {
   volatile = { id: ticket.id, player: ticket.player, events, expires: Date.now() + 17 * 60_000 };
   try { localStorage.setItem(pendingKey, JSON.stringify(volatile)); } catch { /* retry in this tab */ }
+  pendingListeners.forEach((listener) => listener());
+}
+
+const pendingListeners = new Set<() => void>();
+/** Notifies when a pending ranked result is saved or settled, so "Retry ranked result" never goes stale. */
+export function onPendingChange(listener: () => void): () => void {
+  pendingListeners.add(listener);
+  return () => { pendingListeners.delete(listener); };
 }
 
 function readPending(id?: string): Pending | undefined {
@@ -220,6 +244,7 @@ function clearPending(id: string) {
     const saved = JSON.parse(localStorage.getItem(pendingKey) ?? 'null');
     if (saved?.id === id) localStorage.removeItem(pendingKey);
   } catch { /* unavailable storage */ }
+  pendingListeners.forEach((listener) => listener());
 }
 
 export async function sendPending(id?: string): Promise<RankedResult> {

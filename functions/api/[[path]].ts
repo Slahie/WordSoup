@@ -1,5 +1,6 @@
 import blockedNames from '../../scripts/blocklist.txt';
 import { makeApi } from '../../server/api';
+import { easternDateKey } from '../../src/game/daily';
 import { DICTIONARY_FILE } from '../../src/game/rules';
 
 interface Env {
@@ -66,6 +67,8 @@ export async function onRequest({ request, env, waitUntil }: {
     }
     cacheUrl.searchParams.set('period', period);
     cacheUrl.searchParams.set('page', String(page));
+    // Keyed by Eastern day so yesterday's daily and weekly boards stop being served right at midnight.
+    cacheUrl.searchParams.set('day', easternDateKey());
     const hit = await cache?.match(cacheUrl.href);
     if (hit) return hit;
   }

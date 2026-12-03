@@ -29,6 +29,9 @@ function load(): Promise<Widget> {
   return script;
 }
 
+/** The player closed or ignored the check. Not an outage: callers should leave the player where they were. */
+export class CaptchaCancelled extends Error {}
+
 export async function captchaToken(): Promise<string | undefined> {
   if (!sitekey) return undefined;
   const widget = await load();
@@ -48,14 +51,15 @@ export async function captchaToken(): Promise<string | undefined> {
     dialog.showModal();
     let id: string | undefined;
     let finished = false;
-    const end = (token?: string) => {
+    const end = (token?: string, failed = false) => {
       if (finished) return;
       finished = true;
       window.clearTimeout(timer);
       if (id) widget.remove(id);
       dialog.remove();
       if (token) resolve(token);
-      else reject(new Error('Online verification was interrupted.'));
+      else if (failed) reject(new Error('Online verification was interrupted.'));
+      else reject(new CaptchaCancelled('Verification canceled.'));
     };
     const timer = window.setTimeout(end, 60_000);
     dialog.addEventListener('cancel', (event) => { event.preventDefault(); end(); });
@@ -63,10 +67,10 @@ export async function captchaToken(): Promise<string | undefined> {
     try {
       id = widget.render(host, {
         sitekey, theme: 'dark', size: 'flexible', callback: (token: string) => end(token),
-        'error-callback': () => { end(); return true; }, 'expired-callback': () => end(),
+        'error-callback': () => { end(undefined, true); return true; }, 'expired-callback': () => end(),
       });
     } catch {
-      end();
+      end(undefined, true);
     }
   });
 }
