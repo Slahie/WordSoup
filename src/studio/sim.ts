@@ -62,6 +62,8 @@ export interface RoundRecord {
   cues: AudioCue[];
   summary: RunSummary;
   stats: BotStats;
+  /** Sentences the Inhuman bot spelled, in order (absent in older recordings). */
+  messages?: string[];
   hash: string;
   simMs: number;
 }
@@ -169,7 +171,7 @@ export async function simulateRound(
   }
   return {
     spec, totalFrames: frame + 1, startFrame: READY_FRAMES, endFrame, cursor: Float32Array.from(cursor), actions: rec.log, words, rejects, cues,
-    summary: session.summary(), stats: bot.stats, hash: worldHash(session), simMs: now() - t0,
+    summary: session.summary(), stats: bot.stats, messages: [...bot.messages], hash: worldHash(session), simMs: now() - t0,
   };
 }
 

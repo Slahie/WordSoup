@@ -5,7 +5,8 @@ import { dailySeed, easternDateKey, previousDateKey } from '../src/game/daily';
 import { Dictionary } from '../src/game/dictionary';
 import { SelectionInput } from '../src/game/input';
 import { familyFriendly, Lexicon } from '../src/studio/bot/lexicon';
-import type { Personality } from '../src/studio/bot/profile';
+import { playableMessages, MESSAGES } from '../src/studio/bot/messages';
+import { NORMAL_SCORE_CAP, type Personality } from '../src/studio/bot/profile';
 import { captionsForClip, captionsForRound, DISCLOSURE, fullCaption } from '../src/studio/captions';
 import { crc32, makeZip } from '../src/studio/gallery/zip';
 import { detectMoments, planClips, roundQuality } from '../src/studio/highlights';
@@ -35,7 +36,7 @@ const check = (ok: boolean, label: string, detail = '') => {
 check(lex.size > 100_000, 'bot lexicon indexes the game dictionary', `${lex.size} words`);
 check(!familyFriendly('shit') && !familyFriendly('bullshit') && familyFriendly('noodle') && familyFriendly('grape'), 'family-friendly filter blocks profanity, keeps ordinary words');
 
-const PERSONALITIES: Personality[] = ['viral', 'longest', 'rarest', 'score', 'multiplier', 'speed', 'clutch'];
+const PERSONALITIES: Personality[] = ['viral', 'longest', 'rarest', 'score', 'multiplier', 'speed', 'clutch', 'normal'];
 const records: RoundRecord[] = [];
 for (const p of PERSONALITIES) {
   const spec = { seed: 424242, bot: { personality: p, skill: 'expert' as const, seed: 99 } };
@@ -75,6 +76,44 @@ const rareShare = (r: RoundRecord) => r.summary.words.filter((w) => w.tier >= 2)
 check(rareShare(by.rarest) > rareShare(by.speed), 'Rarest Word favours rare vocabulary', `${(rareShare(by.rarest) * 100).toFixed(0)}% rare/legendary`);
 const lastClutch = by.clutch.words[by.clutch.words.length - 1];
 check(!!lastClutch && lastClutch.timeLeft < 2.5, 'Clutch Player serves a big word in the final seconds', lastClutch ? `${lastClutch.word.toUpperCase()} with ${lastClutch.timeLeft.toFixed(2)}s left` : '');
+
+// Normal Human: everyday words, human pace, never above the cap (whatever the skill setting says).
+{
+  const rounds = await Promise.all([1, 2, 3, 4].map((i) => simulateRound(dict, lex, { seed: 7000 + i * 97, bot: { personality: 'normal', skill: i % 2 ? 'inhuman' : 'casual', seed: i } })));
+  const words = rounds.flatMap((r) => r.summary.words);
+  const everyday = words.filter((w) => lex.common[lex.index.get(w.word) ?? -1]).length / words.length;
+  const maxScore = Math.max(...rounds.map((r) => r.summary.score));
+  check(maxScore <= NORMAL_SCORE_CAP && rounds.every((r) => r.summary.score >= 600), `Normal Human scores like a person, never above ${NORMAL_SCORE_CAP.toLocaleString()}`,
+    rounds.map((r) => r.summary.score.toLocaleString()).join(', '));
+  check(everyday >= 0.8 && words.every((w) => w.word.length <= 5), 'Normal Human plays mostly everyday short words', `${(everyday * 100).toFixed(0)}% everyday, e.g. ${words.slice(0, 6).map((w) => w.word.toUpperCase()).join(' ')}`);
+  check(rounds.every((r) => !r.messages?.length), 'Normal Human never spells messages, even at Inhuman');
+}
+
+// Inhuman: spells a sentence to the viewer, word after word, and it becomes a highlight with captions.
+{
+  check(playableMessages(lex).length === MESSAGES.length, 'every Inhuman message is made of playable words', `${MESSAGES.length} lines`);
+  const rounds = await Promise.all((['viral', 'longest', 'rarest', 'score', 'multiplier', 'speed', 'clutch'] as Personality[]).map((p, i) => simulateRound(dict, lex, { seed: 2000 + i * 131, bot: { personality: p, skill: 'inhuman', seed: 11 + i } })));
+  let consecutive = true, moments = 0, captioned = true;
+  for (const r of rounds) {
+    for (const text of r.messages ?? []) {
+      const parts = text.toLowerCase().split(' ');
+      if (!r.words.some((_, i) => parts.every((p, k) => r.words[i + k]?.word === p))) consecutive = false;
+    }
+    const ms = detectMoments(r, DEFAULT_WEIGHTS).filter((m) => m.kind === 'message');
+    moments += ms.length;
+    for (const m of ms) {
+      const clip = planClips(r, [m], { minQuality: 0, maxClips: 1, preSeconds: 4.5, postSeconds: 2.8, minSeconds: 10, maxSeconds: 45 })[0];
+      if (!clip || !captionsForClip(r, clip).some((c) => c.hook.includes('watching'))) captioned = false;
+    }
+    const rp = replayRound(dict, r);
+    while (!rp.done) rp.step();
+    if (!rp.verify()) consecutive = false;
+  }
+  const said = rounds.map((r) => (r.messages ?? []).join(' / ') || '(none)');
+  check(rounds.every((r) => (r.messages?.length ?? 0) >= 1) && consecutive, 'every Inhuman personality spells at least one sentence, word after word, and it replays exactly', said.join(' | '));
+  check(rounds.every((r) => r.rejects <= 2), 'spelling sentences does not cause rejected words', rounds.map((r) => r.rejects).join(', '));
+  check(moments >= rounds.length && captioned, 'each sentence becomes a highlight clip with a matching hook', `${moments} message moments`);
+}
 
 // The bot uses the real input path: a fresh SelectionInput fed the same pointer events selects the same letters.
 {

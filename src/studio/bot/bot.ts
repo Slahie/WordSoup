@@ -3,11 +3,12 @@ import type { Body } from '../../game/physics';
 import { Rng } from '../../game/rng';
 import { CONTAIN_RADIUS, LETTER_RADIUS } from '../../game/rules';
 import type { GameSession, SessionEvent } from '../../game/session';
-import { BACKTRACK_CLEARANCE, LIVE_CLEARANCE, Obstacles, dist } from './geometry';
+import { BACKTRACK_CLEARANCE, LIVE_CLEARANCE, Obstacles, dist, route } from './geometry';
 import { letterCounts, type Lexicon } from './lexicon';
+import { playableMessages, waitFor } from './messages';
 import { CurvePath, hermite, minJerk } from './motion';
-import { Planner, type BotLetter, type PlanContext, type PlanMode, type WordPlan } from './planner';
-import { approachTime, effectiveProfile, legTime, type BotConfig, type SkillProfile } from './profile';
+import { Planner, pathLength, type BotLetter, type PlanContext, type PlanMode, type WordPlan } from './planner';
+import { NORMAL_SCORE_CAP, approachTime, effectiveProfile, legTime, type BotConfig, type SkillProfile } from './profile';
 
 // The Soup Studio bot. It sees what a player sees (letter positions and motion,
 // the score, the clock, the heat meter) and plays with a cursor, through the
@@ -41,13 +42,29 @@ type State =
   | { k: 'idle' }
   | { k: 'think'; t0: number; until: number; from: Pt; to: Pt; plan: WordPlan | null }
   | { k: 'approach'; t0: number; T: number; from: Pt; bow: number; plan: WordPlan }
-  | { k: 'drag'; plan: WordPlan; leg: number; t0: number; T: number; from: Pt | null; wp: Pt | null; m0: number; tension: number; stuckSince: number | null; lastT: number; replans: number }
+  | { k: 'drag'; plan: WordPlan; leg: number; t0: number; T: number; from: Pt | null; wp: Pt[] | null; m0: number; tension: number; stuckSince: number | null; lastT: number; replans: number }
   | { k: 'correct'; plan: WordPlan; good: number; t0: number; from: Pt }
   | { k: 'hold'; plan: WordPlan; until: number }
   | { k: 'follow'; t0: number; from: Pt; dir: Pt };
 
 const REST: Pt = { x: 96, y: 42 }; // on the counter, right of the bowl
 const SURFACED = 0.35; // letters younger than this (sim s) are still surfacing: don't plan with them
+
+/** When the first message may begin (round seconds), and the pause before hunting for the next one. */
+const MESSAGE_FROM = 3;
+const MESSAGE_GAP = 2.5;
+/** With nothing said by this point, the bot plays quick words to turn the letters over faster. */
+const CHURN_FROM = 30;
+/** Seconds a line of n words needs: the stare, then each word. */
+const messageTime = (n: number) => 3 + 1.5 * n;
+
+interface Message {
+  words: string[];
+  /** Every letter is in the bowl: it is being spelled now, with nothing in between. */
+  locked: boolean;
+  /** Decisions in a row where the next word had no clear path. */
+  stuck: number;
+}
 
 export class Bot {
   readonly cursor: BotCursor = { x: REST.x, y: REST.y, down: false };
@@ -61,11 +78,25 @@ export class Bot {
   private finale = { armed: false, releaseLeft: 0.6, est: 3.2, active: false, done: false };
   private wander: { t0: number; T: number; from: Pt; to: Pt } | null = null;
   private off: () => void;
+  /** Sentences spelled this round (Inhuman only). */
+  readonly messages: string[] = [];
+  /** Each line with its letter counts and this round's fondness for it (so rounds differ in what they chase). */
+  private readonly lines: { words: string[]; need: Uint8Array; taste: number }[];
+  private readonly lineWords = new Set<string>();
+  private msg: Message | null = null;
+  private msgReserve: Uint8Array | null = null;
+  private msgDoneAt = -99;
+  /** How the next think should look: a long still stare before a message, a short beat between its words. */
+  private beat: 'stare' | 'word' | 'after' | null = null;
 
   constructor(private session: GameSession, private input: InputLike, lex: Lexicon, readonly cfg: BotConfig) {
     this.prof = effectiveProfile(cfg);
     this.planner = new Planner(lex, this.prof, cfg.seed);
     this.rng = new Rng(cfg.seed);
+    const lines = cfg.skill === 'inhuman' && cfg.personality !== 'normal' ? playableMessages(lex) : [];
+    const taste = new Rng(cfg.seed ^ 0x5eed);
+    this.lines = lines.map((words) => ({ words, need: letterCounts(words.join('')).counts, taste: 0.5 + taste.next() * 1.5 }));
+    for (const words of lines) for (const w of words) this.lineWords.add(w);
     this.off = session.on((e: SessionEvent) => {
       if (e.type === 'word') this.stats.served++;
       else if (e.type === 'reject') this.stats.rejected++;
@@ -155,8 +186,9 @@ export class Bot {
       comboLevel: s.comboLevel,
       comboTimer: s.comboTimer,
       found: new Set(s.found.map((f) => f.word)),
-      reserve: this.reserve,
-      avoid: this.avoid,
+      reserve: addCounts(this.reserve, this.msgReserve),
+      // Never spend a word of any message on something else.
+      avoid: this.lineWords.size ? new Set([...this.avoid, ...this.lineWords]) : this.avoid,
       ...extra,
     };
   }
@@ -174,7 +206,13 @@ export class Bot {
 
   private decide(): WordPlan | null {
     this.finale.active = false;
+    if (this.lines.length) {
+      const m = this.message();
+      if (m !== undefined) return m;
+    }
     switch (this.cfg.personality) {
+      case 'normal':
+        return this.normal();
       case 'score':
         return this.plan('score');
       case 'speed':
@@ -192,6 +230,85 @@ export class Bot {
       case 'viral':
         return this.viral();
     }
+  }
+
+  /** An everyday player: common short words, never past the score cap (it just keeps looking instead). */
+  private normal(): WordPlan | null {
+    const room = NORMAL_SCORE_CAP - this.session.score;
+    if (room < 30) return null;
+    return this.plan('simple', { maxPoints: room, salt: this.rng.int(0x7fffffff) });
+  }
+
+  /**
+   * Inhuman only: spell a sentence to whoever is watching. While hunting, the bot keeps the letters of the
+   * nearest-complete line and plays its personality with the rest (new letters fill in what's missing).
+   * Once every letter is in the bowl the line is locked and spelled word after word. Returns undefined when
+   * the personality should decide.
+   */
+  private message(): WordPlan | null | undefined {
+    const s = this.session;
+    const found = new Set(s.found.map((f) => f.word));
+    const m = this.msg;
+    if (m?.locked) {
+      const next = m.words.find((w) => !found.has(w));
+      if (!next) {
+        this.messages.push(m.words.join(' ').toUpperCase());
+        this.msg = null;
+        this.msgReserve = null;
+        this.msgDoneAt = s.elapsed;
+        this.beat = 'after';
+        return undefined;
+      }
+      const plan = this.planner.planExact(next, this.context(this.prof.think + 0.4));
+      this.stats.decisions++;
+      if (plan) {
+        m.stuck = 0;
+        this.beat ??= 'word';
+        return plan;
+      }
+      // Boxed in: wait for the soup to open a path, but don't stall for ever.
+      if (++m.stuck > 30) {
+        this.msg = null;
+        this.msgReserve = null;
+        return undefined;
+      }
+      return null;
+    }
+    const drop = () => {
+      this.msg = null;
+      this.msgReserve = null;
+      return undefined;
+    };
+    if (s.elapsed < MESSAGE_FROM || s.elapsed - this.msgDoneAt < MESSAGE_GAP) return drop();
+    // Letters on offer (minus any the personality is saving for itself).
+    const avail = letterCounts(this.view(0).letters.map((l) => l.ch)).counts;
+    if (this.reserve) for (let k = 0; k < 26; k++) avail[k] = Math.max(0, avail[k] - this.reserve[k]);
+    // Lines still possible this round: not said, no word already used, and enough time to finish.
+    const open = this.lines
+      .filter((line) => !line.words.some((w) => found.has(w)) && s.timeLeft > messageTime(line.words.length))
+      .map((line) => ({ ...line, wait: waitFor(line.need, avail) }));
+    if (!open.length) return drop();
+    // Any line that can be spelled right now is spelled right now.
+    const ready = open.filter((o) => o.wait === 0);
+    if (ready.length) {
+      const pick = ready.reduce((a, b) => (b.taste * b.words.join('').length > a.taste * a.words.join('').length ? b : a));
+      this.msg = { words: pick.words, locked: true, stuck: 0 };
+      this.msgReserve = null;
+      this.beat = 'stare';
+      return this.message();
+    }
+    // Otherwise keep the letters of the line closest to complete, and let new letters fill in the rest.
+    const cost = (o: (typeof open)[number]) => o.wait / (this.messages.length ? 1 : o.taste);
+    let target = open.reduce((a, b) => (cost(b) < cost(a) ? b : a));
+    const current = m && open.find((o) => o.words === m.words);
+    if (current && cost(current) < cost(target) * 1.6) target = current;
+    this.msg = { words: target.words, locked: false, stuck: 0 };
+    const keep = new Uint8Array(26);
+    for (let k = 0; k < 26; k++) keep[k] = Math.min(target.need[k], avail[k]);
+    this.msgReserve = keep;
+    // Nothing said yet and time is passing: quick words bring new letters sooner.
+    if (!this.messages.length && s.elapsed > CHURN_FROM) return this.plan('build') ?? undefined;
+    return undefined;
   }
 
   /** Climb the heat ladder with quick words while saving the letters for a big one, then cash it in at ×3.0. */
@@ -264,7 +381,23 @@ export class Bot {
     const from = { x: this.cursor.x, y: this.cursor.y };
     let dur: number;
     let to: Pt;
-    if (plan) {
+    const beat = this.beat;
+    // A stare or beat waits for the word it belongs to (the next word may not have a clear path yet).
+    if (plan || beat === 'after') this.beat = null;
+    if (plan && beat === 'stare') {
+      // It has noticed you. Everything stops for a moment.
+      dur = 1.3 + this.rng.next() * 0.5;
+      to = { x: from.x + (this.rng.next() - 0.5) * 0.6, y: from.y + (this.rng.next() - 0.5) * 0.6 };
+    } else if (plan && beat === 'word') {
+      dur = 0.32 + this.rng.next() * 0.18;
+      const first = this.body(plan.ids[0]);
+      const fp = first ? this.pos(first) : from;
+      to = { x: from.x + (fp.x - from.x) * 0.2, y: from.y + (fp.y - from.y) * 0.2 };
+    } else if (beat === 'after') {
+      // Let the sentence sink in before carrying on as if nothing happened.
+      dur = 1.2 + this.rng.next() * 0.4 + (plan ? plan.tThink : 0);
+      to = { x: from.x + (this.rng.next() - 0.5) * 0.6, y: from.y + (this.rng.next() - 0.5) * 0.6 };
+    } else if (plan) {
       dur = this.finale.active ? 0.18 + this.rng.next() * 0.1 : (quick ? 0.12 : plan.tThink) + this.rng.next() * this.prof.jitter;
       const first = this.body(plan.ids[0]);
       const fp = first ? this.pos(first) : from;
@@ -274,6 +407,8 @@ export class Bot {
       dur = 0.3 + this.rng.next() * 0.2;
       to = this.wanderPoint(from);
     }
+    // Everyday players drift off now and then.
+    if (plan && !beat && this.cfg.personality === 'normal' && this.rng.next() < 0.14) dur += 1.2 + this.rng.next() * 1.8;
     this.st = { k: 'think', t0: t, until: t + dur, from, to, plan };
   }
 
@@ -287,7 +422,7 @@ export class Bot {
     const firstNow = this.body(plan.ids[0]);
     const h = approachTime(this.prof, firstNow ? dist(this.cursor, this.pos(firstNow)) : 30);
     const v = this.view(h);
-    const re = this.planner.reassign(plan.word, v.letters, v.obstacles, this.cursor);
+    const re = this.planner.reassign(plan.word, v.letters, v.obstacles, this.cursor, [], plan.deep);
     if (!re) {
       this.avoid.add(plan.word.toLowerCase());
       return this.startThink(t, true);
@@ -317,7 +452,7 @@ export class Bot {
 
     // On the letter: final check with the live bowl, then press.
     const v = this.view(0);
-    const re = this.planner.reassign(st.plan.word, v.letters, v.obstacles, target, [b.id]);
+    const re = this.planner.reassign(st.plan.word, v.letters, v.obstacles, target, [b.id], st.plan.deep);
     if (!re) {
       this.avoid.add(st.plan.word.toLowerCase());
       return this.startThink(t, true);
@@ -333,11 +468,11 @@ export class Bot {
     this.startLeg(t, st.plan, 0, null, st.plan.waypoints[0] ?? null);
   }
 
-  private startLeg(t: number, plan: WordPlan, leg: number, from: Pt | null, wp: Pt | null): void {
+  private startLeg(t: number, plan: WordPlan, leg: number, from: Pt | null, wp: Pt[] | null): void {
     const a = from ?? this.letterPos(plan.ids[leg]);
     const b = this.letterPos(plan.ids[leg + 1]);
     if (!a || !b) return this.abort(t);
-    const len = wp ? dist(a, wp) + dist(wp, b) : dist(a, b);
+    const len = pathLength(a, wp, b);
     const m0 = leg === 0 && !from ? 0 : from ? 0.3 : 0.6;
     this.st = { k: 'drag', plan, leg, t0: t, T: legTime(this.prof, len), from, wp, m0, tension: 1, stuckSince: null, lastT: t, replans: 0 };
   }
@@ -380,10 +515,10 @@ export class Bot {
     const a = st.from ?? this.letterPos(plan.ids[leg]);
     if (!a) return this.abort(t);
     const b = this.pos(tgt);
-    const ctrl = st.wp ? [a, st.wp, b] : [a, b];
+    const ctrl = st.wp ? [a, ...st.wp, b] : [a, b];
     const prev = leg > 0 && !st.from ? this.letterPos(plan.ids[leg - 1]) : null;
     const nextLetter = !last ? this.letterPos(plan.ids[leg + 2]) : null;
-    const after = (!last && plan.waypoints[leg + 1]) || nextLetter;
+    const after = (!last && plan.waypoints[leg + 1]?.[0]) || nextLetter;
     const s = (t - st.t0) / st.T;
     const u = hermite(s, st.m0, last ? 0 : 0.6);
     const dtFrame = t - st.lastT;
@@ -408,13 +543,18 @@ export class Bot {
       const here = { x: this.cursor.x, y: this.cursor.y };
       if (obs.segmentClear(here, b, LIVE_CLEARANCE + 0.3, skip)) return this.startLeg(t, plan, leg, here, null);
       const w = obs.detour(here, b, LIVE_CLEARANCE + 0.4, skip);
-      if (w) return this.startLeg(t, plan, leg, here, w);
+      if (w) return this.startLeg(t, plan, leg, here, [w]);
+      if (plan.deep) {
+        // A message word is not given up: wind through whatever gaps the soup leaves.
+        const ws = route(obs, here, b, LIVE_CLEARANCE + 0.3, skip);
+        if (ws?.length) return this.startLeg(t, plan, leg, here, ws);
+      }
       // That letter is cut off: pick other instances for the rest of the word, keeping what's selected.
-      if (st.replans < 3 && this.replanRest(t, plan, sel.map((x) => x.id))) return;
+      if (st.replans < (plan.deep ? 8 : 3) && this.replanRest(t, plan, sel.map((x) => x.id))) return;
       // Boxed in for now: wait for the soup to open a gap. The leg's clock pauses while we wait.
       st.stuckSince ??= t;
       st.t0 += dtFrame;
-      if (t - st.stuckSince > 0.7) return this.abort(t);
+      if (t - st.stuckSince > (plan.deep ? 2.5 : 0.7)) return this.abort(t);
       return;
     }
     st.stuckSince = null;
@@ -431,7 +571,7 @@ export class Bot {
   /** Re-plan the remaining letters from the current selection. Returns false when nothing works. */
   private replanRest(t: number, plan: WordPlan, prefix: number[]): boolean {
     const v = this.view(0);
-    const re = this.planner.reassign(plan.word, v.letters, v.obstacles, { x: this.cursor.x, y: this.cursor.y }, prefix);
+    const re = this.planner.reassign(plan.word, v.letters, v.obstacles, { x: this.cursor.x, y: this.cursor.y }, prefix, plan.deep);
     if (!re) return false;
     const replans = this.st.k === 'drag' ? this.st.replans + 1 : 1;
     Object.assign(plan, { ids: re.ids, waypoints: re.waypoints });
@@ -530,6 +670,13 @@ export class Bot {
     const k = minJerk((t - w.t0) / w.T);
     this.moveTo({ x: w.from.x + (w.to.x - w.from.x) * k, y: w.from.y + (w.to.y - w.from.y) * k }, t);
   }
+}
+
+function addCounts(a: Uint8Array | null, b: Uint8Array | null): Uint8Array | null {
+  if (!a || !b) return a ?? b;
+  const out = new Uint8Array(26);
+  for (let k = 0; k < 26; k++) out[k] = a[k] + b[k];
+  return out;
 }
 
 const now = () => (typeof performance !== 'undefined' ? performance.now() : Date.now());

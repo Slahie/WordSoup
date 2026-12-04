@@ -138,7 +138,10 @@ export function FarmPanel({ farm, snap, canvas }: { farm: Farm; snap: FarmSnapsh
             onChange={(v) => setStudio({ personality: v })}
           />
           <p className="studio-dim studio-blurb">{pers?.blurb ?? 'Cycles through every personality, favouring Viral Mix.'}</p>
-          <Select label="Skill" value={s.skill} disabled={lock} options={SKILLS.map((k) => ({ value: k.id, label: k.name }))} onChange={(v) => setStudio({ skill: v })} />
+          <Select label="Skill" value={s.skill} disabled={lock || s.personality === 'normal'} options={SKILLS.map((k) => ({ value: k.id, label: k.name }))} onChange={(v) => setStudio({ skill: v })} />
+          {s.skill === 'inhuman' && s.personality !== 'normal' && (
+            <p className="studio-dim studio-blurb">Inhuman also spells sentences to the viewer, one word at a time, whenever the bowl has the letters.</p>
+          )}
           <Slider label="Min highlight quality" hint="Rounds and clips below this are discarded" value={s.minQuality} min={0} max={100} step={1} disabled={lock} onChange={(v) => setStudio({ minQuality: v })} />
         </Section>
 

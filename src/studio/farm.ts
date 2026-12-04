@@ -67,7 +67,7 @@ export function studioSeed(): number {
   }
 }
 
-const ROTATION: Personality[] = ['viral', 'viral', 'longest', 'viral', 'rarest', 'score', 'viral', 'multiplier', 'clutch', 'viral', 'speed'];
+const ROTATION: Personality[] = ['viral', 'viral', 'longest', 'viral', 'rarest', 'score', 'viral', 'multiplier', 'clutch', 'viral', 'speed', 'normal'];
 
 export class Farm {
   private snap: FarmSnapshot = { ...INITIAL };
@@ -176,7 +176,13 @@ export class Farm {
         const spec = { seed: studioSeed(), bot: { personality, skill: s.skill, seed: crypto.getRandomValues(new Uint32Array(1))[0] } };
         this.pendingView = null;
         this.set({ phase: `Simulating a round (${nameOf(personality)})`, progress: 0, view: 'sim', viewNote: `${nameOf(personality)} · ${skillName(s.skill)}` });
-        const rec = await simulateRound(this.dict, lex, spec, { signal, pause: async () => (await this.gate(), await breathe()), yieldEvery: 12 });
+        let rec = await simulateRound(this.dict, lex, spec, { signal, pause: async () => (await this.gate(), await breathe()), yieldEvery: 12 });
+        // An Inhuman round always carries a message: on the rare bowl that never offers the letters, play another.
+        for (let tries = 0; s.skill === 'inhuman' && personality !== 'normal' && !rec.messages?.length && tries < 4; tries++) {
+          this.log('No message could be spelled in that bowl: simulating another');
+          spec.seed = studioSeed();
+          rec = await simulateRound(this.dict, lex, spec, { signal, pause: async () => (await this.gate(), await breathe()), yieldEvery: 12 });
+        }
         const novelty = (w: string) => (this.featured.has(w) ? 0.55 : 1);
         const moments = detectMoments(rec, s.weights, novelty);
         const q = roundQuality(moments);

@@ -2,7 +2,7 @@
 // planner (to estimate how long a word will take) and the cursor (to actually
 // take that long), so estimates and execution agree.
 
-export type Personality = 'longest' | 'rarest' | 'score' | 'multiplier' | 'speed' | 'clutch' | 'viral';
+export type Personality = 'normal' | 'longest' | 'rarest' | 'score' | 'multiplier' | 'speed' | 'clutch' | 'viral';
 export type Skill = 'casual' | 'skilled' | 'expert' | 'master' | 'inhuman';
 
 export const PERSONALITIES: { id: Personality; name: string; blurb: string }[] = [
@@ -13,7 +13,20 @@ export const PERSONALITIES: { id: Personality; name: string; blurb: string }[] =
   { id: 'multiplier', name: 'Multiplier Master', blurb: 'Climbs to ×3.0 with quick words, then cashes in big ones.' },
   { id: 'speed', name: 'Speedrunner', blurb: 'Fires off short words in rapid succession.' },
   { id: 'clutch', name: 'Clutch Player', blurb: 'Saves a huge word for the final second.' },
+  { id: 'normal', name: 'Normal Human', blurb: 'Plays like an everyday player: simple words, human pauses, never more than 3,000 points. Ignores the skill setting.' },
 ];
+
+/** The Normal Human never finishes a round above this score. */
+export const NORMAL_SCORE_CAP = 3000;
+
+/**
+ * An everyday player, whatever the skill setting: slow to spot words, mostly common ones of 3 to 5 letters.
+ * Words stop at 5 letters, so the bot cannot stumble onto the Golden Word (6+ letters) and jump past the cap.
+ */
+const NORMAL_PROFILE: SkillProfile = {
+  think: 1.3, thinkPerLetter: 0.14, jitter: 1.1, dragSpeed: 56, legBase: 0.09, approachA: 0.2, approachB: 0.2, hold: 0.2,
+  maxLen: 5, maxTier: 1, topK: 60, beam: 8, know: [0.75, 0.1, 0, 0], longFrom: 4, longDecay: 0.45,
+};
 
 export const SKILLS: { id: Skill; name: string }[] = [
   { id: 'casual', name: 'Casual' },
@@ -69,6 +82,7 @@ export const PERSONALITY_TEMPO: Record<Personality, { think: number; speed: numb
   multiplier: { think: 0.95, speed: 1.05 },
   speed: { think: 0.55, speed: 1.3 },
   clutch: { think: 1, speed: 1 },
+  normal: { think: 1, speed: 1 },
 };
 
 export interface BotConfig {
@@ -79,6 +93,7 @@ export interface BotConfig {
 }
 
 export function effectiveProfile(cfg: BotConfig): SkillProfile {
+  if (cfg.personality === 'normal') return { ...NORMAL_PROFILE };
   const p = SKILL_PROFILES[cfg.skill];
   const t = PERSONALITY_TEMPO[cfg.personality];
   const out = { ...p, think: p.think * t.think, thinkPerLetter: p.thinkPerLetter * t.think, dragSpeed: p.dragSpeed * t.speed };

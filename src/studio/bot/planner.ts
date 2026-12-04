@@ -1,7 +1,7 @@
 import type { Pt } from '../../game/input';
 import { RARITY, comboMultiplier, COMBO_MULTIPLIERS } from '../../game/rules';
 import { DEFAULT_WEIGHTS, combineQuality, wordFactors } from '../scoring';
-import { Obstacles, PLAN_CLEARANCE, dist } from './geometry';
+import { Obstacles, PLAN_CLEARANCE, ROUTE_CLEARANCE, dist, route } from './geometry';
 import { letterCounts, type Lexicon } from './lexicon';
 import { approachTime, findTime, legTime, type SkillProfile } from './profile';
 import { hashString } from '../../game/rng';
@@ -32,6 +32,7 @@ export type PlanMode =
   | 'build' // fast words to climb the heat ladder
   | 'cash' // the biggest word while at high heat
   | 'viral' // the most entertaining word
+  | 'simple' // an everyday player's word: common, short, the first decent one they notice
   | 'finale'; // a huge word for the last second (time budget given separately)
 
 export interface PlanContext {
@@ -52,14 +53,20 @@ export interface PlanContext {
   budget?: number;
   minLen?: number;
   maxLen?: number;
+  /** Never play a word worth more than this (the Normal Human's score cap). */
+  maxPoints?: number;
+  /** Varies which word an everyday player happens to notice ('simple'). */
+  salt?: number;
 }
 
 export interface WordPlan {
   wi: number;
   word: string;
   ids: number[];
-  /** Detour waypoint for each leg (ids[i] → ids[i+1]), or null for a straight drag. */
-  waypoints: (Pt | null)[];
+  /** Detour waypoints for each leg (ids[i] → ids[i+1]), or null for a straight drag. */
+  waypoints: (Pt[] | null)[];
+  /** A message word: it must be spelled, so drags may wind between the letters. */
+  deep?: boolean;
   approachDist: number;
   dragLen: number;
   tThink: number;
@@ -74,12 +81,12 @@ export interface WordPlan {
 
 interface Seg {
   len: number;
-  w: Pt | null;
+  w: Pt[] | null;
 }
 
 interface BeamState {
   ids: number[];
-  ws: (Pt | null)[];
+  ws: (Pt[] | null)[];
   legs: number[]; // length of each leg
   cost: number;
   len: number;
@@ -89,6 +96,8 @@ const TIER_W = [0.5, 3, 8, 16];
 /** How readily a viewer recognises a word of each tier (for watchable footage). */
 const RECOGNISE = [1, 0.85, 0.55, 0.6];
 const WINDOW_MARGIN = 0.25;
+/** Beam width when drags may wind between letters (each candidate leg costs a route search). */
+const DEEP_BEAM = 5;
 
 export class Planner {
   private known: Uint8Array;
@@ -131,6 +140,7 @@ export class Planner {
         if (!lex.formable(i, avail, availMask)) continue;
         const w = lex.words[i];
         if (ctx.found.has(w) || ctx.avoid?.has(w)) continue;
+        if (ctx.maxPoints !== undefined && this.points(i, 1) > ctx.maxPoints) continue;
         const b = this.bound(i, mode, ctx);
         if (b > 0) heap.push(i, b);
       }
@@ -138,12 +148,7 @@ export class Planner {
     const cands = heap.sortedDesc();
     if (!cands.length) return null;
 
-    const byChar = new Map<string, BotLetter[]>();
-    for (const l of ctx.letters) {
-      const arr = byChar.get(l.ch);
-      if (arr) arr.push(l);
-      else byChar.set(l.ch, [l]);
-    }
+    const byChar = groupByChar(ctx.letters);
     const obs = new Obstacles(ctx.obstacles ?? ctx.letters);
     const cache = new Map<number, Seg | null>();
     const byId = new Map(ctx.letters.map((l) => [l.id, l]));
@@ -160,13 +165,27 @@ export class Planner {
     return best;
   }
 
+  /** Plan one specific word (a word of a message), ignoring the reserve. Null when it can't be spelled right now. */
+  planExact(word: string, ctx: PlanContext): WordPlan | null {
+    const i = this.lex.index.get(word);
+    if (i === undefined || ctx.found.has(word)) return null;
+    const byId = new Map(ctx.letters.map((l) => [l.id, l]));
+    const byChar = groupByChar(ctx.letters), obs = new Obstacles(ctx.obstacles ?? ctx.letters), beam = Math.max(this.prof.beam, 16);
+    // Simple drags when the bowl allows it; otherwise wind between the letters.
+    const a = assign(word.toUpperCase(), byChar, byId, obs, ctx.cursor, beam, new Map()) ??
+      assign(word.toUpperCase(), byChar, byId, obs, ctx.cursor, DEEP_BEAM, new Map(), [], true);
+    const plan = a ? this.evaluate(i, a, 'score', ctx) : null;
+    if (plan) plan.deep = true;
+    return plan;
+  }
+
   /**
    * Re-plan the letter instances for a word already chosen (letters have moved). Optionally the first
    * letter is fixed (the one the cursor is about to press).
    */
   reassign(
-    word: string, letters: BotLetter[], obstacles: BotLetter[], cursor: Pt, prefix: number[] = [],
-  ): { ids: number[]; waypoints: (Pt | null)[]; legs: number[]; approachDist: number } | null {
+    word: string, letters: BotLetter[], obstacles: BotLetter[], cursor: Pt, prefix: number[] = [], deep = false,
+  ): { ids: number[]; waypoints: (Pt[] | null)[]; legs: number[]; approachDist: number } | null {
     const byChar = new Map<string, BotLetter[]>();
     const byId = new Map<number, BotLetter>();
     for (const l of [...letters, ...obstacles]) {
@@ -179,7 +198,9 @@ export class Planner {
       else byChar.set(l.ch, [l]);
     }
     for (let k = 0; k < prefix.length; k++) if (byId.get(prefix[k])?.ch !== word[k]) return null;
-    const a = assign(word, byChar, byId, new Obstacles(obstacles), cursor, Math.max(this.prof.beam, 16), new Map(), prefix);
+    const obs = new Obstacles(obstacles), beam = Math.max(this.prof.beam, 16);
+    const a = assign(word, byChar, byId, obs, cursor, beam, new Map(), prefix) ??
+      (deep ? assign(word, byChar, byId, obs, cursor, DEEP_BEAM, new Map(), prefix, true) : null);
     return a ? { ids: a.ids, waypoints: a.ws, legs: a.legs, approachDist: a.approach } : null;
   }
 
@@ -233,6 +254,14 @@ export class Planner {
       }
       case 'finale':
         return pts * Math.sqrt(RECOGNISE[tier]) * (1 + (lex.fun[i] ? 0.2 : 0));
+      case 'simple': {
+        // People notice everyday words, short ones first, and not always the best one on the board.
+        const h = (Math.imul(i + 1, 0x9e3779b1) ^ (ctx.salt ?? 0)) >>> 0;
+        const noticed = 0.45 + (((Math.imul(h ^ (h >>> 15), 0x85ebca6b) >>> 0) % 1000) / 1000);
+        // Mostly everyday words; an odd one only now and then.
+        const everyday = lex.common[i] ? 1 : 0.12;
+        return (everyday * (len === 3 ? 0.85 : len === 5 ? 1.1 : 1) * noticed) / (tau + 0.6);
+      }
     }
   }
 
@@ -248,6 +277,7 @@ export class Planner {
       if (tApproach + tDrag > (ctx.budget ?? Infinity)) return null;
     } else if (tau + 0.2 > ctx.timeLeft) return null;
     const level = this.nextLevel(ctx, tau);
+    if (ctx.maxPoints !== undefined && this.points(i, level) > ctx.maxPoints) return null;
     const utility = this.utility(i, mode, ctx, tau, level, false);
     return {
       wi: i, word: this.lex.words[i].toUpperCase(), ids: a.ids, waypoints: a.ws, approachDist: a.approach, dragLen: a.len,
@@ -262,6 +292,7 @@ function lengthRange(mode: PlanMode, prof: SkillProfile, ctx: PlanContext): { mi
   let max = cap;
   switch (mode) {
     case 'speed':
+    case 'simple':
       max = Math.min(cap, 5);
       break;
     case 'build':
@@ -278,10 +309,20 @@ function lengthRange(mode: PlanMode, prof: SkillProfile, ctx: PlanContext): { mi
   return { min, max: Math.max(min, max) };
 }
 
+function groupByChar(letters: BotLetter[]): Map<string, BotLetter[]> {
+  const byChar = new Map<string, BotLetter[]>();
+  for (const l of letters) {
+    const arr = byChar.get(l.ch);
+    if (arr) arr.push(l);
+    else byChar.set(l.ch, [l]);
+  }
+  return byChar;
+}
+
 /** Beam search over letter instances for `word`, with a clear path between consecutive letters. */
 function assign(
   word: string, byChar: Map<string, BotLetter[]>, byId: Map<number, BotLetter>, obs: Obstacles, cursor: Pt, beamW: number,
-  cache: Map<number, Seg | null>, prefix: number[] = [],
+  cache: Map<number, Seg | null>, prefix: number[] = [], deep = false,
 ): (BeamState & { approach: number }) | null {
   let beam: BeamState[] = [];
   if (prefix.length) {
@@ -302,7 +343,7 @@ function assign(
       const prev = k === prefix.length && prefix.length ? { ...byId.get(prevId)!, x: cursor.x, y: cursor.y } : byId.get(prevId)!;
       for (const l of layer) {
         if (s.ids.includes(l.id)) continue;
-        const seg = segment(prev, l, obs, k === prefix.length ? new Map() : cache);
+        const seg = segment(prev, l, obs, k === prefix.length ? new Map() : cache, deep);
         if (!seg) continue;
         next.push({ ids: [...s.ids, l.id], ws: [...s.ws, seg.w], legs: [...s.legs, seg.len], cost: s.cost + seg.len + (seg.w ? 4 : 0), len: s.len + seg.len });
       }
@@ -315,7 +356,7 @@ function assign(
   return { ...best, approach: dist(cursor, byId.get(best.ids[0])!) };
 }
 
-function segment(a: BotLetter, b: BotLetter, obs: Obstacles, cache: Map<number, Seg | null>): Seg | null {
+function segment(a: BotLetter, b: BotLetter, obs: Obstacles, cache: Map<number, Seg | null>, deep: boolean): Seg | null {
   const key = a.id * 8192 + b.id;
   const hit = cache.get(key);
   if (hit !== undefined) return hit;
@@ -324,10 +365,23 @@ function segment(a: BotLetter, b: BotLetter, obs: Obstacles, cache: Map<number, 
   if (obs.segmentClear(a, b, PLAN_CLEARANCE, skip)) res = { len: dist(a, b), w: null };
   else {
     const w = obs.detour(a, b, PLAN_CLEARANCE, skip);
-    if (w) res = { len: dist(a, w) + dist(w, b), w };
+    if (w) res = { len: dist(a, w) + dist(w, b), w: [w] };
+    else if (deep) {
+      const ws = route(obs, a, b, ROUTE_CLEARANCE, skip);
+      if (ws) res = { len: pathLength(a, ws, b), w: ws.length ? ws : null };
+    }
   }
   cache.set(key, res);
   return res;
+}
+
+export function pathLength(a: Pt, ws: Pt[] | null, b: Pt): number {
+  let len = 0, prev = a;
+  for (const w of ws ?? []) {
+    len += dist(prev, w);
+    prev = w;
+  }
+  return len + dist(prev, b);
 }
 
 /** Fixed-capacity min-heap of (index, score), keeping the K best scores. */

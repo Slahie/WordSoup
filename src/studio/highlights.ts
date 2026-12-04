@@ -7,7 +7,7 @@ import { RESULTS_DELAY_SECONDS } from '../ui/hudModel';
 // clip windows (10–45 s, 16:9), with context before and the full scoring
 // animation after.
 
-export type MomentKind = 'word' | 'streak' | 'final';
+export type MomentKind = 'word' | 'streak' | 'final' | 'message';
 
 export interface Moment {
   kind: MomentKind;
@@ -80,6 +80,21 @@ export function detectMoments(rec: RoundRecord, weights: QualityWeights, novelty
     };
     const secs = (ws[n - 1].frame - ws[0].beginFrame) / FPS;
     out.push({ kind: 'streak', quality: combineQuality(factors, weights), factors, startF: ws[0].beginFrame, endF: ws[n - 1].frame, words: ws, title: `${n} words in ${secs.toFixed(1)}s · +${fmt(pts)}` });
+  }
+
+  // Sentences the Inhuman bot spelled to the viewer: the most shareable thing in the round.
+  for (const text of rec.messages ?? []) {
+    const parts = text.toLowerCase().split(' ');
+    const at = rec.words.findIndex((_, i) => parts.every((p, k) => rec.words[i + k]?.word === p));
+    if (at < 0) continue;
+    const ws = rec.words.slice(at, at + parts.length);
+    const factors: Factors = { length: 0, rarity: 0, points: 0, multiplier: 0, timing: 0, entertainment: 1 };
+    out.push({
+      kind: 'message', quality: Math.max(95, combineQuality(factors, weights)), factors,
+      // Start at the stare before the first word, which is part of the joke.
+      startF: Math.max(rec.startFrame, ws[0].beginFrame - 2 * FPS), endF: ws[ws.length - 1].frame,
+      words: ws, title: `“${text}” · spelled to the viewer`,
+    });
   }
 
   // The ending: a big total, lots of words, a last-second word, the golden word reveal.

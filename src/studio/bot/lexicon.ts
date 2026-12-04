@@ -1,5 +1,6 @@
 import type { Dictionary } from '../../game/dictionary';
 import { MIN_WORD_LENGTH, basePoints, letterBonus } from '../../game/rules';
+import { COMMON_WORDS } from './common-words';
 
 // A search index over the real game dictionary for the bot. Every word gets a
 // 26-letter count signature, a letter bitmask and its static score, so "which
@@ -63,6 +64,8 @@ export class Lexicon {
   readonly mask: Int32Array;
   readonly counts: Uint8Array; // 26 per word
   readonly fun: Uint8Array;
+  /** Everyday words (SCOWL 10/20): what an ordinary player reaches for. */
+  readonly common: Uint8Array;
   /** Word indices bucketed by length (index = length). */
   readonly byLength: Int32Array[] = [];
   readonly index = new Map<string, number>();
@@ -83,7 +86,9 @@ export class Lexicon {
     this.mask = new Int32Array(n);
     this.counts = new Uint8Array(n * 26);
     this.fun = new Uint8Array(n);
+    this.common = new Uint8Array(n);
     const funSet = new Set(FUN_WORDS);
+    const commonSet = new Set(COMMON_WORDS.split(/\s+/));
     const buckets: number[][] = [];
     for (let i = 0; i < n; i++) {
       const w = words[i];
@@ -99,6 +104,7 @@ export class Lexicon {
       }
       this.mask[i] = m;
       this.fun[i] = funSet.has(w) ? 1 : 0;
+      this.common[i] = commonSet.has(w) ? 1 : 0;
       (buckets[w.length] ??= []).push(i);
     }
     for (let L = 0; L <= 15; L++) this.byLength[L] = Int32Array.from(buckets[L] ?? []);

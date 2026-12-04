@@ -34,6 +34,12 @@ function forMoment(m: Moment, rec: RoundRecord): CaptionSuggestion[] {
     if (s.goldenFound) out.push({ hook: 'It found the hidden Golden Word.', caption: `Golden Word: ${up(s.golden)} (+1,000). Final score ${fmt(s.score)}.` });
     return out;
   }
+  if (m.kind === 'message') {
+    const text = m.words.map((w) => up(w.word)).join(' ');
+    out.push({ hook: 'It knows you are watching.', caption: `The bot stopped playing and spelled “${text}” out of alphabet soup.` });
+    out.push({ hook: 'Wait for what it spells…', caption: `Word by word: ${m.words.map((w) => up(w.word)).join(', ')}.` });
+    return out;
+  }
   if (m.kind === 'streak') {
     const n = m.words.length;
     const secs = (m.endF - m.startF) / 60;

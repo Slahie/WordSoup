@@ -56,6 +56,8 @@ Slahie Studios approved the public launch of Word Soup at `https://wordsoup.io`.
   - share cards mark unranked and practice bowls;
   - the results streak comes from the server;
   - the leaderboard edge cache is keyed by Eastern day.
+- Rules version 2 (December 3, 2026): the bowl's consonant mix has a little more H, M, G, B, Y, W, K, V and X, and letter bonuses rose from +25/+10 to +30/+15 (J Q X Z / K V W Y). `RULES_VERSION` 2 changes every bowl seed, including the Daily Bowl on the day of the deploy, so deploy just after midnight Eastern. Scores on the weekly and all-time boards from before the deploy used the old bonuses.
+- Soup Studio (December 3, 2026): the Inhuman skill spells sentences from `src/studio/bot/messages.ts` to the viewer whenever the bowl has the letters, with route-finding so sentence words can always be dragged. The new Normal Human personality plays everyday short words and never passes 3,000 points.
 
 ## Resume points
 
