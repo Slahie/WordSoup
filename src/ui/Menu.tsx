@@ -120,7 +120,7 @@ function Help() {
           ))}
           <tr>
             <td>Each J Q X Z / K V W Y</td>
-            <td>+25 / +10</td>
+            <td>+30 / +15</td>
           </tr>
           <tr>
             <td>Uncommon / rare / legendary word</td>

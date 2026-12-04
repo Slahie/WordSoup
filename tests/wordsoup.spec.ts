@@ -282,7 +282,7 @@ test('guest ranked result retries after a connection failure and shows the serve
   });
   await page.route('**/api/**', async (route) => {
     const url = new URL(route.request().url());
-    if (url.pathname.endsWith('/start')) return route.fulfill({ json: { id: ticket, seed, day: '2026-12-01', rules: 1002 } });
+    if (url.pathname.endsWith('/start')) return route.fulfill({ json: { id: ticket, seed, day: '2026-12-01', rules: 2002 } });
     if (url.pathname.endsWith('/finish')) {
       submissions++;
       if (!online) return route.abort('internetdisconnected');

@@ -1,7 +1,7 @@
 // Versioned game rules. Anything that changes ranked outcomes lives here.
 // Bump RULES_VERSION whenever a value below changes, so ranked results stay comparable.
 
-export const RULES_VERSION = 1;
+export const RULES_VERSION = 2;
 export const DICTIONARY_FILE = 'data/words-v1.txt'; // served from public/, resolved against the site base URL
 
 // ---- Round ----
@@ -99,8 +99,8 @@ export const TRICKY_LETTERS = 'KVWY';
 export function letterBonus(word: string): number {
   let b = 0;
   for (const ch of word.toUpperCase()) {
-    if (HARD_LETTERS.includes(ch)) b += 25;
-    else if (TRICKY_LETTERS.includes(ch)) b += 10;
+    if (HARD_LETTERS.includes(ch)) b += 30;
+    else if (TRICKY_LETTERS.includes(ch)) b += 15;
   }
   return b;
 }

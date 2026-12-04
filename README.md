@@ -33,7 +33,7 @@ npm run studio     # private Soup Studio build, served on http://localhost:4174 
 - **Undo:** slide back onto the previous letter and stop or turn there. Sliding straight past it
   on the way to the next letter doesn't undo. Each letter can be used once per word.
 - **Drag only** (mouse or touch). The keyboard only pauses (Esc).
-- **Score:** 3→30, 4→60, 5→100, 6→175, 7→275, 8→425, 9→600, 10+→1000. J/Q/X/Z +25, K/V/W/Y +10.
+- **Score:** 3→30, 4→60, 5→100, 6→175, 7→275, 8→425, 9→600, 10+→1000. J/Q/X/Z +30, K/V/W/Y +15.
   Uncommon ×1.1, rare ×1.25, legendary ×1.5.
 - **Heat:** another valid word within 6 s raises the multiplier ×1.5 → ×2 → ×2.5 → ×3.
   A wrong or repeated word resets it. The hotter you are, the harder the bowl boils on screen

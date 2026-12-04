@@ -3,10 +3,12 @@ import { Rng, stream } from './rng';
 import { CONTAIN_RADIUS, LETTER_COUNT, LETTER_RADIUS } from './rules';
 
 export const VOWELS = 'AEIOU';
-const VOWEL_KEYS = 'AEIOU';
-const VOWEL_W = [8.2, 11.0, 7.2, 7.4, 3.6];
-const CONS_KEYS = 'RTNSLCDPMHGBFYWKVXZJQ';
-const CONS_W = [6.8, 7.0, 6.6, 6.6, 5.4, 4.2, 4.2, 3.0, 3.0, 3.4, 2.6, 2.0, 2.0, 1.8, 1.6, 1.2, 1.1, 0.3, 0.3, 0.25, 0.2];
+export const VOWEL_KEYS = 'AEIOU';
+export const VOWEL_W = [8.2, 11.0, 7.2, 7.4, 3.6];
+export const CONS_KEYS = 'RTNSLCDPMHGBFYWKVXZJQ';
+//                     R    T    N    S    L    C    D    P    M    H    G    B    F    Y    W    K    V    X    Z    J     Q
+// Rules v2: a little more H, M, G, B, Y, W, K, V and X, so everyday words like HAVE, KNOW, WILL and NEVER turn up more often.
+export const CONS_W = [6.8, 7.0, 6.6, 6.6, 5.4, 4.2, 4.2, 3.0, 3.4, 4.2, 2.8, 2.2, 2.0, 2.6, 2.4, 1.6, 1.9, 0.4, 0.3, 0.25, 0.2];
 const HARD = 'QZXJ';
 const MAX_EACH = 7;
 const MAX_HARD_IN_BOWL = 2;
