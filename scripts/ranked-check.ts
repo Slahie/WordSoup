@@ -37,14 +37,20 @@ function dragAndFinish(seed: number) {
     if (session.wordStatus() === 'valid') {
       ranked.step();
       ranked.release();
-      served = true;
-      break outer;
+      // The soup moves during that tick and can break the drag; only stop once a word has scored.
+      if (session.found.length) {
+        served = true;
+        break outer;
+      }
+      continue;
     }
     ranked.cancel();
   }
-  assert.ok(served);
+  assert.ok(served, `no word could be served in bowl ${seed}`);
   while (session.status === 'playing') ranked.advance(1 / 60);
-  return { events: ranked.events, expected: session.summary() };
+  const expected = session.summary();
+  assert.ok(expected.score > 0, `bowl ${seed} finished without points`);
+  return { events: ranked.events, expected };
 }
 
 async function rpc(name: string, args: unknown[]) {
@@ -355,7 +361,7 @@ try {
   const removed = await (await request('leaderboard?period=all')).json();
   assert.deepEqual(removed.rows, []);
   const clawedBack = await (await request('leaderboard?period=points')).json();
-  assert.equal(clawedBack.rows[0].value, bonus.points, 'removing a ranked result takes back its points');
+  assert.deepEqual(clawedBack.rows.map((row: { value: number }) => row.value), [bonus.points], 'removing a ranked result takes back its points');
   await db.query("update word_soup.bonus_runs set flag = 'Several words served less than 200 ms apart', finished_at = now() where id = $1", [practice.id]);
   const bonusFlags = (await (await request('admin', 'c')).json()).flags;
   assert.deepEqual([bonusFlags[0].id, bonusFlags[0].kind], [practice.id, 'practice'], 'flagged practice bowls reach moderation');
