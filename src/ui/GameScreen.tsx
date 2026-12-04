@@ -94,10 +94,12 @@ interface Props {
 }
 
 const SIDE_PANEL = 250;
-const TOUCH_HEADER = 96;
+// Room above the bowl for the touch preview: big enough to read the letters under a finger.
+const TOUCH_HEADER = 124;
 const TOUCH_BOTTOM_BLOCK = 176;
-const TOUCH_PREVIEW_SIZE = 64;
 const TOUCH_PREVIEW_SOURCE = 44; // art pixels across, including nearby letters
+const TOUCH_PREVIEW_SIZE = TOUCH_PREVIEW_SOURCE * 3; // canvas pixels: a whole multiple keeps the pixel art even
+const TOUCH_PREVIEW_MAX = 168; // CSS px on screen
 const isPortraitTouch = (vp: Viewport) => vp.coarsePointer && vp.w < 560 && vp.w < vp.h;
 export const isLandscapePhone = (vp: Viewport) => vp.w > vp.h && vp.h < 560 && vp.w >= 560;
 /** The gameplay bowl's size for this viewport; every screen shares its pixel scale. */
@@ -135,10 +137,10 @@ function drawTouchPreview(canvas: HTMLCanvasElement, engine: SoupEngine) {
   ctx.fillRect(0, 0, size, size);
   ctx.drawImage(engine.renderer.buffer, x, y, source, source, 0, 0, size, size);
   ctx.fillStyle = PAL.gold;
-  ctx.fillRect(size / 2 - 1, 0, 2, 4);
-  ctx.fillRect(size / 2 - 1, size - 4, 2, 4);
-  ctx.fillRect(0, size / 2 - 1, 4, 2);
-  ctx.fillRect(size - 4, size / 2 - 1, 4, 2);
+  ctx.fillRect(size / 2 - 2, 0, 4, 8);
+  ctx.fillRect(size / 2 - 2, size - 8, 4, 8);
+  ctx.fillRect(0, size / 2 - 2, 8, 4);
+  ctx.fillRect(size - 8, size / 2 - 2, 8, 4);
 }
 
 export function GameScreen(p: Props) {
@@ -173,6 +175,8 @@ export function GameScreen(p: Props) {
   // Spare height goes mostly above the bowl (over the wall), so play sits low on the counter.
   const slack = landscape ? 0 : Math.max(0, p.vp.h - css * (1 + HUD_GAP_RATIO) - bottomBlock);
   const top = Math.max(portraitTouch ? TOUCH_HEADER : 10, 10 + Math.round(slack * 0.9));
+  // The preview fills the space above the bowl, between the corner buttons.
+  const previewCss = Math.round(Math.min(TOUCH_PREVIEW_MAX, top - 8, p.vp.w - 136));
   const panelW = landscape ? SIDE_PANEL : Math.min(Math.max(css * 0.9, 420), p.vp.w - 16, 600);
 
   const say = (text: string, kind: Feedback['kind']) => setFeedback({ id: uid++, text, kind });
@@ -369,7 +373,7 @@ export function GameScreen(p: Props) {
           aria-label="Soup bowl. Press a letter and drag across others to spell words."
         />
         {portraitTouch && <canvas ref={touchPreviewRef} className="pixel touch-preview"
-          width={TOUCH_PREVIEW_SIZE} height={TOUCH_PREVIEW_SIZE} aria-hidden="true" hidden />}
+          width={TOUCH_PREVIEW_SIZE} height={TOUCH_PREVIEW_SIZE} style={{ width: previewCss, height: previewCss }} aria-hidden="true" hidden />}
         <div className="popups">
           {popups.map((pp) => (
             <div key={pp.id} className={`pop ${pp.kind}`} style={{ left: pp.x, top: pp.y }} onAnimationEnd={() => setPopups((l) => l.filter((x) => x.id !== pp.id))}>

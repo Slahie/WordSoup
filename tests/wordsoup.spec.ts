@@ -113,6 +113,9 @@ test('mobile layout and unreachable API allow an unranked game without signing i
   await expect(preview).toBeVisible();
   const previewBounds = (await preview.boundingBox())!;
   expect(previewBounds.y + previewBounds.height).toBeLessThan(bounds.y);
+  expect(previewBounds.y).toBeGreaterThanOrEqual(0);
+  expect(previewBounds.width).toBeGreaterThanOrEqual(112);
+  expect(previewBounds.width).toBeCloseTo(previewBounds.height, 0);
   for (const point of touchPoints.slice(1)) {
     await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [point] });
   }

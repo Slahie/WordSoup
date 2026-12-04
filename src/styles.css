@@ -577,10 +577,9 @@ button {
 }
 .touch-preview {
   position: absolute;
-  bottom: calc(100% + 8px);
+  bottom: calc(100% + 4px);
   left: 50%;
-  width: 60px;
-  height: 60px;
+  box-sizing: border-box;
   transform: translateX(-50%);
   border: 2px solid var(--pasta);
   background: var(--bg);
