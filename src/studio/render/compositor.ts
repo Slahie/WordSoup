@@ -9,7 +9,7 @@ import { RESULTS_DELAY_SECONDS } from '../../ui/hudModel';
 import { drawPastaWord, pastaWordWidth } from '../../ui/PastaWord';
 import { DT, FPS, READY_FRAMES, type Replay, type WordMoment } from '../sim';
 import { C, HudState, drawPanel, rawText } from './hud';
-import { VIEW_H, VIEW_W, worldToCss, type GameLayout } from './layout';
+import { worldToCss, type Box, type GameLayout } from './layout';
 
 // Builds each recording frame from the real game renderers: the kitchen
 // (renderKitchen), the soup (SoupRenderer, driven by the replayed session and
@@ -49,8 +49,8 @@ export class Compositor {
   readonly height: number;
 
   constructor(readonly L: GameLayout, readonly replay: Replay, private dict: Dictionary, canvas?: HTMLCanvasElement) {
-    this.width = Math.round(VIEW_W * L.dpr);
-    this.height = Math.round(VIEW_H * L.dpr);
+    this.width = Math.round(L.view.w * L.dpr);
+    this.height = Math.round(L.view.h * L.dpr);
     this.canvas = canvas ?? makeCanvas(this.width, this.height);
     // Resizing clears the canvas: only do it when needed, so the live view never flashes black between passes.
     if (this.canvas.width !== this.width) this.canvas.width = this.width;
@@ -96,7 +96,7 @@ export class Compositor {
     g.imageSmoothingEnabled = false;
     g.drawImage(this.kitchen, 0, 0);
     g.setTransform(dpr, 0, 0, dpr, 0, 0);
-    if (o.scanlines) scanlines(g, 0, 0, VIEW_W, VIEW_H);
+    if (o.scanlines) scanlines(g, 0, 0, L.view.w, L.view.h);
 
     const j = this.hud.jolt(t);
     g.setTransform(1, 0, 0, 1, 0, 0);
@@ -110,10 +110,14 @@ export class Compositor {
     this.hud.drawBowlOverlays(g, t);
     const rec = this.replay.record;
     const cardF = rec.endFrame + Math.round(RESULTS_DELAY_SECONDS * FPS);
-    if (rec.endFrame >= 0 && f >= cardF) drawEndCard(g, rec.summary, (f - cardF) / FPS, this.bowl);
+    if (rec.endFrame >= 0 && f >= cardF) drawEndCard(g, rec.summary, (f - cardF) / FPS, this.bowl, L.view, L.band ? L.band.y + 40 : 196);
     g.setTransform(dpr, 0, 0, dpr, 0, 0);
-    if (o.hook) drawHook(g, o.hook);
-    for (const w of o.callouts) {
+    if (o.hook) {
+      if (L.caption) drawCaptionHook(g, o.hook, L.caption);
+      else drawHook(g, o.hook);
+    }
+    // The vertical frame's word band already shows every word large.
+    if (!L.band) for (const w of o.callouts) {
       const d = (f - w.frame) / FPS;
       if (d >= 0 && d < 2.8) drawCallout(g, w, d);
     }
@@ -149,13 +153,13 @@ export class Compositor {
 
 const kitchenCache = new Map<string, HTMLCanvasElement>();
 function kitchenFor(L: GameLayout): HTMLCanvasElement {
-  const key = `${L.dpr}`;
+  const key = `${L.frame}:${L.dpr}`;
   const hit = kitchenCache.get(key);
   if (hit) return hit;
   const c = makeCanvas(1, 1);
   renderKitchen(c, {
-    width: VIEW_W, height: VIEW_H, dpr: L.dpr, scale: L.device, bowl: L.bowlCircle,
-    keepOut: [L.cornerLeft, L.cornerRight, L.hud, L.below],
+    width: L.view.w, height: L.view.h, dpr: L.dpr, scale: L.device, bowl: L.bowlCircle,
+    keepOut: L.band ? [L.hud, L.band] : [L.cornerLeft, L.cornerRight, L.hud, L.below],
   });
   kitchenCache.set(key, c);
   return c;
@@ -171,13 +175,15 @@ function scanlines(g: CanvasRenderingContext2D, x: number, y: number, w: number,
  * are ("PRACTICE BOWL #n · NOT RANKED"). Every number is the real summary; nothing about the player (personal
  * best, streak) is shown, since the bot has none.
  */
-function drawEndCard(g: CanvasRenderingContext2D, s: import('../../game/session').RunSummary, d: number, bowl: number): void {
+function drawEndCard(
+  g: CanvasRenderingContext2D, s: import('../../game/session').RunSummary, d: number, bowl: number, view: { w: number; h: number }, top: number,
+): void {
   const fade = Math.min(1, Math.floor((d / 0.25) * 3) / 3);
   g.globalAlpha = fade;
   g.fillStyle = 'rgba(12, 10, 7, 0.82)';
-  g.fillRect(0, 0, VIEW_W, VIEW_H);
-  const cx = VIEW_W / 2;
-  let y = 196;
+  g.fillRect(0, 0, view.w, view.h);
+  const cx = view.w / 2;
+  let y = top;
   rawText(g, `PRACTICE BOWL ${formatBowlNumber(bowl)}`, cx, y, `14px ${PIXEL}`, 'center', C.pasta, [[2, 2]], 0);
   y += 22;
   rawText(g, 'NOT RANKED', cx, y, `9px ${PIXEL}`, 'center', C.brothHi, [[2, 2]], 0);
@@ -248,12 +254,36 @@ function drawHook(g: CanvasRenderingContext2D, hook: string): void {
   lines.forEach((l, i) => rawText(g, l, box.x + 20, box.y + 17 + 26 + i * lh, `24px ${PIXEL}`, 'left', C.gold, [[3, 3]], 0));
 }
 
+/** Vertical: the optional hook sits in the caption band, below the bowl. */
+function drawCaptionHook(g: CanvasRenderingContext2D, hook: string, band: Box): void {
+  const maxW = band.w - 72;
+  let size = 20;
+  let lines: string[] = [];
+  for (; size >= 12; size -= 2) {
+    g.font = `${size}px ${PIXEL}`;
+    lines = [];
+    let cur = '';
+    for (const w of hook.toUpperCase().split(/\s+/).filter(Boolean)) {
+      const next = cur ? `${cur} ${w}` : w;
+      if (g.measureText(next).width > maxW && cur) {
+        lines.push(cur);
+        cur = w;
+      } else cur = next;
+    }
+    if (cur) lines.push(cur);
+    if (lines.length <= 3) break;
+  }
+  const lh = size * 1.6;
+  const top = band.y + 22;
+  lines.forEach((l, i) => rawText(g, l, band.x + band.w / 2, top + size + i * lh, `${size}px ${PIXEL}`, 'center', C.gold, [[3, 3], [-3, 3], [3, -3], [-3, -3]], 0));
+}
+
 /** Optional word call-out on the right-hand counter when a highlighted word is served. */
 function drawCallout(g: CanvasRenderingContext2D, w: WordMoment, d: number): void {
   const p = Math.min(1, d / 0.4);
   const sc = 0.6 + 0.4 * (Math.floor(p * 4) / 4);
   const op = d > 2.4 ? 1 - Math.floor(((d - 2.4) / 0.4) * 4) / 4 : Math.floor(p * 4) / 4 || 0.25;
-  const cx = VIEW_W - 300, cy = 470;
+  const cx = 1920 - 300, cy = 470;
   const aw = pastaWordWidth(w.word);
   const art = makeCanvas(aw, 22);
   drawPastaWord(art.getContext('2d')!, w.word, 0, 0, d, true, w.golden || w.tier >= 2 ? 'gold' : 'valid', false);

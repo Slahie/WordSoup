@@ -107,6 +107,13 @@
   box-shadow: 0 0 0 3px var(--line), 0 7px 0 3px var(--ink);
   flex: none;
 }
+.studio-stage.vertical {
+  aspect-ratio: 9 / 16;
+  width: auto;
+  height: min(78vh, 960px);
+  max-width: 100%;
+  align-self: center;
+}
 .studio-canvas {
   width: 100%;
   height: 100%;

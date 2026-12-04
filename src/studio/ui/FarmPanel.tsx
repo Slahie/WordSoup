@@ -3,7 +3,7 @@ import { PERSONALITIES, SKILLS, type Personality } from '../bot/profile';
 import type { Farm, FarmSnapshot } from '../farm';
 import { webCodecsAvailable } from '../record/encoder';
 import { unlockMonitor } from '../record/monitor';
-import { bitrateFor, setStudio, useStudio } from '../settings';
+import { bitrateFor, frameSize, setStudio, useStudio } from '../settings';
 import { Section, Segmented, Select, Slider, Toggle, NumberField } from './controls';
 import { Stage } from './Studio';
 
@@ -23,14 +23,24 @@ export function FarmPanel({ farm, snap, canvas }: { farm: Farm; snap: FarmSnapsh
   }, [running]);
   const lock = running;
   const pers = PERSONALITIES.find((p) => p.id === s.personality);
+  const vertical = s.frame === 'vertical';
+  const size = frameSize(s);
+  const sizeFor = (resolution: '1080p' | '1440p') => {
+    const z = frameSize({ frame: s.frame, resolution });
+    return `${z.w}×${z.h} (${vertical ? '9:16' : '16:9'})`;
+  };
 
   return (
     <>
       <div className="studio-col studio-col-main">
-        <Stage canvas={canvas}>
+        <Stage canvas={canvas} vertical={vertical}>
           {!running && snap.rounds === 0 && snap.rendered === 0 && (
             <div className="studio-stage-note">
-              <p>Press Start to watch the bot play here, live: the real game at {s.resolution === '1440p' ? '2560×1440' : '1920×1080'}, 16:9.</p>
+              {vertical ? (
+                <p>Press Start to watch the bot play here, live, in a {size.w}×{size.h} vertical frame for TikTok, Reels and Shorts: the HUD on top, every word shown large, the bowl edge to edge, and the bottom kept clear for your caption.</p>
+              ) : (
+                <p>Press Start to watch the bot play here, live: the real game at {size.w}×{size.h}, 16:9.</p>
+              )}
               <p>Recordings look like normal gameplay. Studio controls and the bot label sit on top of this frame and never appear in footage.</p>
             </div>
           )}
@@ -157,7 +167,20 @@ export function FarmPanel({ farm, snap, canvas }: { farm: Farm; snap: FarmSnapsh
             ]}
             onChange={(v) => setStudio({ output: v })}
           />
-          <Select label="Resolution" value={s.resolution} disabled={lock} options={[{ value: '1080p', label: '1920×1080 (16:9)' }, { value: '1440p', label: '2560×1440 (16:9)' }]} onChange={(v) => setStudio({ resolution: v })} />
+          <Segmented
+            label="Frame"
+            value={s.frame}
+            disabled={lock}
+            options={[
+              { value: 'landscape', label: 'Landscape 16:9' },
+              { value: 'vertical', label: 'Vertical 9:16' },
+            ]}
+            onChange={(v) => setStudio({ frame: v })}
+          />
+          {vertical && (
+            <p className="studio-dim studio-blurb">For TikTok, Reels and Shorts: words appear large above the bowl, and the bottom fifth stays clear for the caption. Burned-in hook text (if on) goes in that space.</p>
+          )}
+          <Select label="Resolution" value={s.resolution} disabled={lock} options={[{ value: '1080p', label: sizeFor('1080p') }, { value: '1440p', label: sizeFor('1440p') }]} onChange={(v) => setStudio({ resolution: v })} />
           <Select label="Frame rate" value={s.fps} disabled={lock} options={[{ value: 60, label: '60 fps' }, { value: 30, label: '30 fps' }]} onChange={(v) => setStudio({ fps: v })} />
           <Select
             label="Quality"

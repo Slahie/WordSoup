@@ -28,6 +28,8 @@ export interface StudioSettings {
   skill: Skill;
   minQuality: number;
   output: 'raw' | 'highlights' | 'both';
+  /** Landscape 16:9 (the desktop game) or vertical 9:16 for TikTok, Reels and Shorts. */
+  frame: 'landscape' | 'vertical';
   resolution: '1080p' | '1440p';
   fps: 60 | 30;
   quality: 'standard' | 'high' | 'max';
@@ -57,6 +59,7 @@ export const DEFAULT_STUDIO: StudioSettings = {
   skill: 'expert',
   minQuality: 80,
   output: 'raw',
+  frame: 'landscape',
   resolution: '1080p',
   fps: 60,
   quality: 'high',
@@ -138,5 +141,12 @@ export function bitrateFor(s: StudioSettings): number {
 }
 
 export function dprFor(s: StudioSettings): number {
+  if (s.frame === 'vertical') return s.resolution === '1440p' ? 8 / 3 : 2;
   return s.resolution === '1440p' ? 4 / 3 : 1;
+}
+
+/** Output size in pixels, as the resolution menu describes it. */
+export function frameSize(s: Pick<StudioSettings, 'frame' | 'resolution'>): { w: number; h: number } {
+  const [long, short] = s.resolution === '1440p' ? [2560, 1440] : [1920, 1080];
+  return s.frame === 'vertical' ? { w: short, h: long } : { w: long, h: short };
 }

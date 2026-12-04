@@ -1,7 +1,7 @@
 import type { AudioMix } from '../../audio/audio';
 import type { Dictionary } from '../../game/dictionary';
 import { Compositor, thumbnail, type FrameOptions } from '../render/compositor';
-import { measureGameLayout } from '../render/layout';
+import { measureGameLayout, type FrameKind } from '../render/layout';
 import { FPS, Replay, type RoundRecord } from '../sim';
 import { renderAudio } from './audioRender';
 import { VideoWriter, choosePlan, type Container, type EncodePlan } from './encoder';
@@ -15,7 +15,9 @@ import { MonitorTrack } from './monitor';
 // as fast as it can while still letting the browser paint the preview.
 
 export interface RenderSettings {
-  dpr: number; // 1 = 1920×1080, 4/3 = 2560×1440
+  /** Landscape: 1 = 1920×1080, 4/3 = 2560×1440. Vertical: 2 = 1080×1920, 8/3 = 1440×2560. */
+  dpr: number;
+  frame: FrameKind;
   fps: 60 | 30;
   bitrate: number;
   container: Container;
@@ -57,8 +59,8 @@ const WARMUP_FRAMES = 4 * FPS; // effects (bubbles, steam, heat glow) settle bef
 export async function renderClip(
   dict: Dictionary, record: RoundRecord, startF: number, endF: number, frame: FrameOptions, set: RenderSettings, ctl: RenderControl = {},
 ): Promise<RenderResult> {
-  const L = await measureGameLayout(set.dpr);
-  const width = Math.round(1920 * set.dpr), height = Math.round(1080 * set.dpr);
+  const L = await measureGameLayout(set.dpr, set.frame);
+  const width = Math.round(L.view.w * set.dpr), height = Math.round(L.view.h * set.dpr);
   const plan = await choosePlan(width, height, set.fps, set.bitrate, set.container);
   const audio = await renderAudio(record.cues, startF, endF, set.mix);
   throwIfAborted(ctl.signal);
@@ -110,10 +112,10 @@ export async function renderClip(
  * of rounds that aren't kept). Returns early as soon as `stopWhen()` turns true, e.g. live view switched off.
  */
 export async function previewRound(
-  dict: Dictionary, record: RoundRecord, frame: FrameOptions, set: { dpr: number; mix: AudioMix }, ctl: RenderControl & { stopWhen: () => boolean },
+  dict: Dictionary, record: RoundRecord, frame: FrameOptions, set: { dpr: number; frame: FrameKind; mix: AudioMix }, ctl: RenderControl & { stopWhen: () => boolean },
 ): Promise<void> {
   if (ctl.stopWhen()) return;
-  const L = await measureGameLayout(set.dpr);
+  const L = await measureGameLayout(set.dpr, set.frame);
   const end = record.totalFrames;
   const track = ctl.listen ? new MonitorTrack(await renderAudio(record.cues, 0, end, set.mix)) : null;
   throwIfAborted(ctl.signal);
@@ -253,7 +255,7 @@ export function throwIfAborted(signal?: AbortSignal): void {
 async function recordRealtime(
   dict: Dictionary, record: RoundRecord, startF: number, endF: number, frame: FrameOptions, set: RenderSettings, ctl: RenderControl, audio: AudioBuffer,
 ): Promise<RenderResult> {
-  const L = await measureGameLayout(set.dpr);
+  const L = await measureGameLayout(set.dpr, set.frame);
   const replay = new Replay(dict, record);
   const comp = new Compositor(L, replay, dict, ctl.canvas);
   const fps = set.fps;

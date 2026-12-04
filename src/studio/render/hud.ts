@@ -1,5 +1,8 @@
 import type { Dictionary } from '../../game/dictionary';
+import { rarityName } from '../../game/engine';
 import { COMBO_WINDOW_SECONDS, comboMultiplier } from '../../game/rules';
+import { makeCanvas } from '../../render/palette';
+import { drawPastaWord, pastaWordWidth } from '../../ui/PastaWord';
 import type { GameSession, SessionEvent } from '../../game/session';
 import {
   COOK_BANNER, HINT_TEXT, READY_BANNER, TIMES_UP_BANNER, feedbackFor, fmtTime, phaseBanner, potentialParts, wordBanner, wordPopup,
@@ -58,8 +61,23 @@ function mixHex(a: string, b: string, k: number): string {
   return `rgb(${ch(16)}, ${ch(8)}, ${ch(0)})`;
 }
 
+/** The last served word, shown large in the vertical frame's word band. */
+interface Served {
+  word: string;
+  points: number;
+  tier: number;
+  golden: boolean;
+  mult: number;
+  born: number;
+}
+
+/** How long a served word stays in the band (unless the next drag starts first). */
+const SERVED_SECONDS = 1.8;
+
 export class HudState {
   stage: 'ready' | 'playing' | 'over' = 'ready';
+  served: Served | null = null;
+  private art = makeCanvas(1, 22);
   popups: Popup[] = [];
   banner: (BannerModel & { born: number }) | null = null;
   feedback: { born: number; text: string; kind: FeedbackKind } | null = null;
@@ -89,6 +107,7 @@ export class HudState {
     switch (e.type) {
       case 'word': {
         if (e.comboUp) this.joltAt = t;
+        this.served = { word: e.found.word.toUpperCase(), points: e.found.points, tier: e.found.tier, golden: e.found.golden, mult: e.score.comboMult, born: t };
         const cx = e.removed.reduce((s, b) => s + b.rx, 0) / e.removed.length;
         const cy = e.removed.reduce((s, b) => s + b.ry, 0) / e.removed.length;
         const p = worldToCss(this.L, cx, cy);
@@ -135,8 +154,10 @@ export class HudState {
 
   draw(ctx: CanvasRenderingContext2D, s: GameSession, dict: Dictionary, t: number): void {
     const L = this.L;
-    drawButton(ctx, L.btnLeft, 'pause');
-    drawButton(ctx, L.btnRight, 'sound');
+    if (L.buttons) {
+      drawButton(ctx, L.btnLeft, 'pause');
+      drawButton(ctx, L.btnRight, 'sound');
+    }
 
     // ---- HUD bar ----
     const heat = s.comboLevel;
@@ -158,7 +179,7 @@ export class HudState {
     ctx.globalAlpha = 1;
 
     // Heat: flame + label, multiplier (pops on change, flashes at ×3.0), pips, drain bar.
-    drawIcon(ctx, 'flame', L.flame, C.muted, 2);
+    drawIcon(ctx, 'flame', L.flame, C.muted, 2 * L.ui);
     text(ctx, ' HEAT', L.heatLabel, 'left', C.muted, SH2);
     const since = t - this.heatAt;
     let multColor = HEAT_COLORS[Math.min(heat, 5)];
@@ -198,7 +219,11 @@ export class HudState {
     const fw = d.w * frac;
     ctx.fillRect(d.x + d.w - fw, d.y, fw, d.h);
 
-    // ---- The line under the HUD ----
+    // ---- The line under the HUD (the vertical frame has a large word band instead) ----
+    if (L.band) {
+      this.drawBand(ctx, L.band, s, dict, t);
+      return;
+    }
     const word = s.selecting ? s.currentWord : '';
     if (word) {
       const status = s.wordStatus();
@@ -213,6 +238,72 @@ export class HudState {
       ctx.globalAlpha = 1;
     } else if (this.stage === 'playing' && s.found.length === 0) {
       text(ctx, HINT_TEXT.toUpperCase(), L.hint, 'center', C.muted, SH2);
+    }
+  }
+
+  /**
+   * Vertical word band: the word being dragged, in large letters coloured by whether it counts; then each served
+   * word as pasta letters with what it earned, so a phone viewer can read every word from across the room.
+   */
+  private drawBand(ctx: CanvasRenderingContext2D, B: Box, s: GameSession, dict: Dictionary, t: number): void {
+    const cx = B.x + B.w / 2;
+    const asc = this.L.pixelAscent;
+    const fit = (str: string, max: number) => Math.max(10, Math.min(max, Math.floor((B.w - 8) / Math.max(1, str.length))));
+    const word = s.selecting ? s.currentWord : '';
+    // A later message (a rejected word, the heat cooling off) replaces the served word.
+    const newer = this.feedback && this.served && this.feedback.born > this.served.born;
+    const served = this.served && !newer && t - this.served.born < SERVED_SECONDS ? this.served : null;
+    if (word) {
+      const status = s.wordStatus();
+      const size = fit(word, 36);
+      const parts = potentialParts(true, s.potentialBase(), status, status === 'valid' ? dict.tier(word) : -1, s.nextComboLevel());
+      const sub = 13;
+      const h = asc * size + (parts ? 10 + asc * sub : 0);
+      const top = B.y + (B.h - h) / 2;
+      rawText(ctx, word, cx, top + asc * size, `${size}px ${PIXEL}`, 'center', status === 'valid' ? C.good : status === 'duplicate' ? C.muted : C.text, SH3X4, 0);
+      if (parts) {
+        const line = [parts[0], ...parts.slice(1)].join(' · ');
+        rawText(ctx, line, cx, top + asc * size + 10 + asc * sub, `${sub}px ${PIXEL}`, 'center', C.pasta, SH2X4, 0);
+      }
+      return;
+    }
+    if (served) {
+      const d = t - served.born;
+      const aw = pastaWordWidth(served.word);
+      if (this.art.width !== aw) this.art.width = aw;
+      const a = this.art.getContext('2d')!;
+      a.clearRect(0, 0, aw, 22);
+      const gold = served.golden || served.tier >= 2;
+      drawPastaWord(a, served.word, 0, 0, d, true, gold ? 'gold' : 'valid', false);
+      // Whole device pixels per art pixel keep the pasta letters crisp.
+      const dpr = this.L.dpr;
+      const ds = Math.max(1, Math.min(Math.floor(3 * dpr), Math.floor(((B.w - 8) * dpr) / aw)));
+      const sc = ds / dpr;
+      const tags = [`+${served.points.toLocaleString()}`, served.tier > 0 ? rarityName(served.tier) : '', served.mult > 1 ? `HEAT ×${served.mult.toFixed(1)}` : '']
+        .filter(Boolean).join(' · ');
+      const sub = 14;
+      const h = 22 * sc + 8 + asc * sub;
+      const top = B.y + (B.h - h) / 2;
+      const pop = keyframes(Math.min(1, d / 0.24), [[0, 0.55], [0.6, 1.08], [1, 1]], 4);
+      const fade = d > SERVED_SECONDS - 0.3 ? 1 - Math.floor(((d - (SERVED_SECONDS - 0.3)) / 0.3) * 4) / 4 : 1;
+      ctx.save();
+      ctx.globalAlpha = fade;
+      ctx.translate(cx, top + h / 2);
+      ctx.scale(pop, pop);
+      ctx.translate(-cx, -(top + h / 2));
+      ctx.imageSmoothingEnabled = false;
+      ctx.drawImage(this.art, cx - (aw * sc) / 2, top, aw * sc, 22 * sc);
+      rawText(ctx, tags, cx, top + 22 * sc + 8 + asc * sub, `${sub}px ${PIXEL}`, 'center', gold ? C.gold : C.good, SH2X4, 0);
+      ctx.restore();
+      return;
+    }
+    if (this.feedback && t - this.feedback.born < 1.6) {
+      const size = fit(this.feedback.text, 16);
+      const color = { bad: C.bad, good: C.good, gold: C.gold, info: C.muted }[this.feedback.kind];
+      rawText(ctx, this.feedback.text, cx, B.y + (B.h + asc * size) / 2, `${size}px ${PIXEL}`, 'center', color, SH2X4, 0);
+    } else if (this.stage === 'playing' && s.found.length === 0) {
+      const size = fit(HINT_TEXT, 13);
+      rawText(ctx, HINT_TEXT.toUpperCase(), cx, B.y + (B.h + asc * size) / 2, `${size}px ${PIXEL}`, 'center', C.muted, SH2X4, 0);
     }
   }
 

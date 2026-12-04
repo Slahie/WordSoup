@@ -289,7 +289,7 @@ export class Farm {
     this.set({ phase: 'Watching live', progress: 0 });
     this.pendingView = { view: 'watch', viewNote: note };
     try {
-      await previewRound(this.dict, rec, this.frameOptions(s, rec, null), { dpr: dprFor(s), mix: s.mix }, {
+      await previewRound(this.dict, rec, this.frameOptions(s, rec, null), { dpr: dprFor(s), frame: s.frame, mix: s.mix }, {
         ...this.control(canvas, signal), stopWhen: () => !this.watching(canvas),
       });
     } catch (e) {
@@ -353,7 +353,7 @@ export class Farm {
 }
 
 export function settingsFor(s: StudioSettings) {
-  return { dpr: dprFor(s), fps: s.fps, bitrate: bitrateFor(s), container: s.container, mix: s.mix } as const;
+  return { dpr: dprFor(s), frame: s.frame, fps: s.fps, bitrate: bitrateFor(s), container: s.container, mix: s.mix } as const;
 }
 
 function nameOf(p: Personality): string {

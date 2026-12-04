@@ -1,15 +1,36 @@
-import { HUD_GAP_RATIO, fitGameBowl } from '../../game/engine';
+import { HUD_GAP_RATIO, bowlScale, fitGameBowl } from '../../game/engine';
 import { BOWL_CX, BOWL_CY, BUFFER_SIZE, RIM_OUTER_RADIUS } from '../../game/rules';
 import { GAME_BOTTOM_BLOCK } from '../../ui/GameScreen';
 
-// The recording frame is the real desktop game screen at a 1920×1080 CSS
-// viewport. Rather than hard-coding where the HUD sits, we build a hidden copy
-// of GameScreen's markup with the same classes, let the game's own stylesheet
-// lay it out, and measure it. Text baselines come from zero-height probes, so
-// canvas text lands exactly where the browser would put it.
+// The landscape recording frame is the real desktop game screen at a 1920×1080
+// CSS viewport. Rather than hard-coding where the HUD sits, we build a hidden
+// copy of GameScreen's markup with the same classes, let the game's own
+// stylesheet lay it out, and measure it. Text baselines come from zero-height
+// probes, so canvas text lands exactly where the browser would put it.
+//
+// The vertical frame (9:16, for TikTok, Reels and Shorts) is a 540×960 CSS
+// view at 2× or more. It reuses the measured HUD, enlarged, but arranges the
+// screen for a phone: the HUD under the platform's top overlay, a band where
+// each word is shown large, the bowl as wide as the frame, and a clear band at
+// the bottom for the platform's caption.
 
 export const VIEW_W = 1920;
 export const VIEW_H = 1080;
+const LANDSCAPE_W = VIEW_W, LANDSCAPE_H = VIEW_H;
+
+export type FrameKind = 'landscape' | 'vertical';
+
+/** Vertical view, CSS px. Output is 1080×1920 at dpr 2 and 1440×2560 at dpr 8/3. */
+export const VERTICAL_W = 540;
+export const VERTICAL_H = 960;
+/** Kept clear at the bottom for the platform caption (380 px of a 1080×1920 frame). */
+export const VERTICAL_CAPTION = 190;
+/** Under the platform's top overlay (tabs, search). */
+const VERTICAL_TOP = 66;
+/** Height of the word band between the HUD and the bowl. */
+const VERTICAL_BAND = 96;
+/** Largest vertical bowl: the rim (174 art px) then spans 97% of the frame width. */
+const VERTICAL_BOWL_CSS = 564;
 
 export interface Box {
   x: number;
@@ -26,7 +47,18 @@ export interface TextSlot {
 }
 
 export interface GameLayout {
+  frame: FrameKind;
+  /** The frame in CSS px (the output is this times dpr). */
+  view: { w: number; h: number };
   dpr: number;
+  /** Corner buttons (pause, sound) are drawn: landscape only, as on the desktop screen. */
+  buttons: boolean;
+  /** HUD enlargement (icon pixel size scales with it). */
+  ui: number;
+  /** Vertical only: the band between the HUD and the bowl where the current and last word are shown large. */
+  band: Box | null;
+  /** Vertical only: the clear caption band at the bottom. */
+  caption: Box | null;
   device: number; // device px per art px for the bowl
   css: number; // bowl size in CSS px
   bowl: Box; // bowl-wrap
@@ -70,13 +102,18 @@ export async function ensureFonts(): Promise<void> {
   ]);
 }
 
-/** Measures the game screen at 1920×1080 CSS px. dpr scales it to the output resolution. */
-export async function measureGameLayout(dpr: number): Promise<GameLayout> {
-  const key = String(dpr);
+/** Measures the game screen (1920×1080 CSS px, or the 540×960 vertical view). dpr scales it to the output resolution. */
+export async function measureGameLayout(dpr: number, frame: FrameKind = 'landscape'): Promise<GameLayout> {
+  const key = `${frame}:${dpr}`;
   if (cache?.key === key) return cache.layout;
   await ensureFonts();
-  const { device, css } = fitGameBowl(VIEW_W, VIEW_H, dpr, GAME_BOTTOM_BLOCK);
-  const panelW = Math.min(Math.max(css * 0.9, 420), VIEW_W - 16, 600);
+  const vertical = frame === 'vertical';
+  const VIEW_W = vertical ? VERTICAL_W : LANDSCAPE_W, VIEW_H = vertical ? VERTICAL_H : LANDSCAPE_H;
+  const { device, css } = vertical
+    ? { device: Math.round((VERTICAL_BOWL_CSS * dpr) / BUFFER_SIZE), css: VERTICAL_BOWL_CSS }
+    : fitGameBowl(VIEW_W, VIEW_H, dpr, GAME_BOTTOM_BLOCK);
+  // The vertical HUD is measured at its narrowest and then enlarged to the frame width.
+  const panelW = vertical ? 420 : Math.min(Math.max(css * 0.9, 420), VIEW_W - 16, 600);
 
   const host = document.createElement('div');
   host.setAttribute('aria-hidden', 'true');
@@ -126,6 +163,7 @@ export async function measureGameLayout(dpr: number): Promise<GameLayout> {
     probeCtx.font = '100px "Press Start 2P"';
     const m = probeCtx.measureText('Hg');
     const layout: GameLayout = {
+      frame, view: { w: VIEW_W, h: VIEW_H }, buttons: true, ui: 1, band: null, caption: null,
       dpr, device, css, bowl,
       bowlCircle: { cx: bowl.x + (bowl.w * BOWL_CX) / BUFFER_SIZE, cy: bowl.y + (bowl.h * BOWL_CY) / BUFFER_SIZE, r: (bowl.w * RIM_OUTER_RADIUS) / BUFFER_SIZE },
       cornerLeft: box('cornerLeft'), cornerRight: box('cornerRight'), btnLeft: box('btnLeft'), btnRight: box('btnRight'),
@@ -139,11 +177,52 @@ export async function measureGameLayout(dpr: number): Promise<GameLayout> {
       pixelAscent: (m.fontBoundingBoxAscent ?? 100) / 100,
       pixelDescent: (m.fontBoundingBoxDescent ?? 0) / 100,
     };
-    cache = { key, layout };
-    return layout;
+    const out = vertical ? arrangeVertical(layout) : layout;
+    cache = { key, layout: out };
+    return out;
   } finally {
     host.remove();
   }
+}
+
+
+/**
+ * Rearranges a layout measured in the vertical view for a phone screen, top to bottom: the platform's top overlay,
+ * the HUD (enlarged to the frame width), the word band, the bowl (rim nearly edge to edge) and the caption band.
+ */
+function arrangeVertical(m: GameLayout): GameLayout {
+  const W = VERTICAL_W, H = VERTICAL_H;
+  const k = Math.min((W - 24) / m.hud.w, 1.1);
+  const hx = (W - m.hud.w * k) / 2, hy = VERTICAL_TOP;
+  const px = (x: number) => hx + (x - m.hud.x) * k;
+  const py = (y: number) => hy + (y - m.hud.y) * k;
+  const box = (b: Box): Box => ({ x: px(b.x), y: py(b.y), w: b.w * k, h: b.h * k });
+  const slot = (s: TextSlot): TextSlot => ({
+    box: box(s.box), baseline: py(s.baseline), letterSpacing: s.letterSpacing * k,
+    font: s.font.replace(/([\d.]+)px/, (_, n: string) => `${Math.round(Number(n) * k * 10) / 10}px`),
+  });
+  const hud = box(m.hud);
+  const band: Box = { x: 12, y: hud.y + hud.h + 8, w: W - 24, h: VERTICAL_BAND };
+  // The bowl fills what is left down to the caption band, rim nearly edge to edge. Like the game on a phone, the
+  // scale may be fractional when whole pixels would shrink it noticeably.
+  const rimTop = band.y + band.h + 4;
+  const rimH = H - VERTICAL_CAPTION - rimTop;
+  const { device, css } = bowlScale(Math.min(VERTICAL_BOWL_CSS, (rimH * BUFFER_SIZE) / (2 * RIM_OUTER_RADIUS)), m.dpr);
+  const art = css / BUFFER_SIZE;
+  const bowl: Box = { x: (W - css) / 2, y: rimTop - (BOWL_CY - RIM_OUTER_RADIUS) * art, w: css, h: css };
+  const off: Box = { x: -100, y: -100, w: 0, h: 0 };
+  return {
+    ...m,
+    buttons: false, ui: k, band, caption: { x: 0, y: H - VERTICAL_CAPTION, w: W, h: VERTICAL_CAPTION },
+    device, css, bowl,
+    bowlCircle: { cx: bowl.x + (bowl.w * BOWL_CX) / BUFFER_SIZE, cy: bowl.y + (bowl.h * BOWL_CY) / BUFFER_SIZE, r: (bowl.w * RIM_OUTER_RADIUS) / BUFFER_SIZE },
+    cornerLeft: off, cornerRight: off, btnLeft: off, btnRight: off,
+    hud,
+    scoreLabel: slot(m.scoreLabel), scoreVal: slot(m.scoreVal), timeLabel: slot(m.timeLabel), timeVal: slot(m.timeVal),
+    heatLabel: slot(m.heatLabel), flame: box(m.flame), heatMult: slot(m.heatMult),
+    pips: m.pips.map(box), drain: box(m.drain),
+    below: band,
+  };
 }
 
 /** World (bowl) coordinates → CSS px in the recording frame. */

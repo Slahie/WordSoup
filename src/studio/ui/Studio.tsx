@@ -104,7 +104,7 @@ export default function Studio({ dict, onClose }: { dict: Dictionary | null; onC
 }
 
 /** Hosts the persistent recording canvas (it keeps rendering while you browse other tabs). */
-export function Stage({ canvas, children }: { canvas: HTMLCanvasElement; children?: React.ReactNode }) {
+export function Stage({ canvas, vertical = false, children }: { canvas: HTMLCanvasElement; vertical?: boolean; children?: React.ReactNode }) {
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const el = ref.current!;
@@ -114,7 +114,7 @@ export function Stage({ canvas, children }: { canvas: HTMLCanvasElement; childre
     };
   }, [canvas]);
   return (
-    <div className="studio-stage" ref={ref}>
+    <div className={`studio-stage${vertical ? ' vertical' : ''}`} ref={ref}>
       {children}
     </div>
   );
