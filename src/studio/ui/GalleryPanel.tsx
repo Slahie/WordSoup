@@ -6,6 +6,7 @@ import { deleteItems, getBlob, listItems, newId, onGalleryChange, saveItem, stor
 import { canPickFolder, downloadItem, exportToFolder, exportZip } from '../gallery/exporter';
 import { bitrateFor, getStudio } from '../settings';
 import { Segmented } from './controls';
+import { TrimDialog } from './TrimDialog';
 
 type SortKey = 'quality' | 'rarity' | 'length' | 'score' | 'date';
 
@@ -36,6 +37,7 @@ export function GalleryPanel({ onFacecam }: { onFacecam: (id: string) => void })
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [busy, setBusy] = useState<string>('');
   const [confirmBulk, setConfirmBulk] = useState(false);
+  const [trimming, setTrimming] = useState<GalleryItem | null>(null);
   const [usage, setUsage] = useState<{ bytes: number; quota: number | null; usage: number | null }>({ bytes: 0, quota: null, usage: null });
 
   useEffect(() => {
@@ -157,15 +159,21 @@ export function GalleryPanel({ onFacecam }: { onFacecam: (id: string) => void })
       ) : (
         <div className="studio-grid">
           {shown.map((i) => (
-            <Card key={i.id} item={i} selected={selected.has(i.id)} onSelect={() => toggle(i.id)} onFacecam={() => onFacecam(i.kind === 'facecam' && i.parentId ? i.parentId : i.id)} />
+            <Card
+              key={i.id} item={i} selected={selected.has(i.id)} onSelect={() => toggle(i.id)} onTrim={() => setTrimming(i)}
+              onFacecam={() => onFacecam(i.kind === 'facecam' && i.parentId ? i.parentId : i.id)}
+            />
           ))}
         </div>
       )}
+      {trimming && <TrimDialog item={trimming} onClose={() => setTrimming(null)} />}
     </div>
   );
 }
 
-function Card({ item, selected, onSelect, onFacecam }: { item: GalleryItem; selected: boolean; onSelect: () => void; onFacecam: () => void }) {
+function Card({ item, selected, onSelect, onTrim, onFacecam }: {
+  item: GalleryItem; selected: boolean; onSelect: () => void; onTrim: () => void; onFacecam: () => void;
+}) {
   const [thumb, setThumb] = useState<string | null>(null);
   const [video, setVideo] = useState<string | null>(null);
   const [cap, setCap] = useState(0);
@@ -258,6 +266,9 @@ function Card({ item, selected, onSelect, onFacecam }: { item: GalleryItem; sele
           </button>
           <button className="btn studio-small" onClick={() => void downloadItem(item).catch((e) => setNote(e.message))}>
             Download
+          </button>
+          <button className="btn studio-small" onClick={onTrim} title="Cut out just the part you want">
+            Trim…
           </button>
           {(item.kind === 'raw' || item.kind === 'clip' || item.kind === 'facecam') && (
             <button className="btn studio-small" onClick={onFacecam}>

@@ -667,3 +667,151 @@
     flex: none;
   }
 }
+
+/* Trim dialog (gallery). */
+.studio-trim-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 120;
+  display: grid;
+  place-items: center;
+  padding: 16px;
+  background: rgba(8, 6, 4, 0.78);
+}
+.studio-trim {
+  width: min(1100px, 100%);
+  max-height: calc(100vh - 32px);
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 16px;
+  outline: none;
+}
+.studio-trim-head {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+}
+.studio-trim-head h3 {
+  margin: 0;
+  font-family: 'Press Start 2P', monospace;
+  font-size: 14px;
+  color: var(--pasta);
+}
+.studio-trim-head .studio-dim {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.studio-trim-video {
+  align-self: center;
+  max-width: 100%;
+  max-height: 58vh;
+  background: #0c0a07;
+  box-shadow: 0 0 0 3px var(--line);
+}
+.studio-trim-video video {
+  display: block;
+  width: 100%;
+  height: 100%;
+  cursor: pointer;
+}
+.studio-trim-timeline {
+  padding: 0 10px;
+}
+.studio-trim-track {
+  position: relative;
+  height: 44px;
+  background: #2a2119;
+  box-shadow: 0 0 0 3px var(--line);
+  cursor: pointer;
+  touch-action: none;
+}
+.studio-trim-sel {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  background: rgba(255, 207, 69, 0.22);
+  box-shadow: inset 0 3px 0 var(--gold), inset 0 -3px 0 var(--gold);
+}
+.studio-trim-out {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  background: repeating-linear-gradient(135deg, rgba(0, 0, 0, 0.45) 0 6px, rgba(0, 0, 0, 0.25) 6px 12px);
+}
+.studio-trim-head-line {
+  position: absolute;
+  top: -6px;
+  bottom: -6px;
+  width: 2px;
+  margin-left: -1px;
+  background: #fff0d0;
+  pointer-events: none;
+}
+.studio-trim-handle {
+  position: absolute;
+  top: -8px;
+  bottom: -8px;
+  width: 16px;
+  margin-left: -8px;
+  background: var(--gold);
+  box-shadow: 0 0 0 3px var(--ink);
+  cursor: ew-resize;
+  touch-action: none;
+}
+.studio-trim-handle::after {
+  content: '';
+  position: absolute;
+  left: 6px;
+  top: 14px;
+  bottom: 14px;
+  width: 4px;
+  background: var(--ink);
+}
+.studio-trim-handle:focus-visible {
+  outline: 3px solid #fff0d0;
+  outline-offset: 3px;
+}
+.studio-trim-times {
+  display: flex;
+  justify-content: space-between;
+  margin-top: 12px;
+  font-size: 14px;
+  color: var(--muted);
+}
+.studio-trim-now {
+  color: var(--text);
+}
+.studio-trim-controls,
+.studio-trim-actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  align-items: center;
+}
+.studio-trim-gap {
+  flex: 1;
+}
+.studio-trim-facts {
+  display: flex;
+  gap: 24px;
+  margin: 0;
+}
+.studio-trim-facts div {
+  display: flex;
+  gap: 8px;
+  align-items: baseline;
+}
+.studio-trim-facts dt {
+  color: var(--muted);
+}
+.studio-trim-facts dd {
+  margin: 0;
+  font-family: 'Press Start 2P', monospace;
+  font-size: 12px;
+  color: var(--pasta);
+}
