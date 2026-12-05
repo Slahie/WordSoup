@@ -1,5 +1,5 @@
 import { ChipAudio, soundForEvent, type AudioMix } from '../../audio/audio';
-import { FPS, type AudioCue } from '../sim';
+import { FPS, READY_FRAMES, type AudioCue } from '../sim';
 
 // The recording's soundtrack: the game's own chiptune synth, rendered offline
 // at the exact frame times of every gameplay event (no microphone, no screen
@@ -12,6 +12,7 @@ export const SAMPLE_RATE = 48000;
 // render, even before they start: that took ~20 s for a 98 s round; windowed, it takes a fraction of that.
 const WINDOW = 1; // seconds
 const LEAD = 0.25; // schedule this far past the next suspend point
+const FADE_OUT = 0.35; // seconds
 
 export async function renderAudio(cues: AudioCue[], startF: number, endF: number, mix: AudioMix): Promise<AudioBuffer> {
   const dur = (endF - startF) / FPS;
@@ -47,13 +48,15 @@ function play(a: ChipAudio, cue: AudioCue): void {
     case 'ambient':
       a.startAmbient();
       a.setIntensity(0);
+      // In the game the song is already playing when a round begins. Here it is placed so that the tune arrives
+      // on "cook", out of the drum roll that ends the introduction.
+      a.startMusic(READY_FRAMES / FPS);
       break;
     case 'ready':
       a.countdown(false);
       break;
     case 'cook':
       a.countdown(true);
-      a.startMusic();
       break;
     case 'tick':
       a.tick();
@@ -62,8 +65,7 @@ function play(a: ChipAudio, cue: AudioCue): void {
       a.reveal();
       break;
     case 'stop':
-      a.stopMusic();
-      a.stopAmbient();
+      a.stopAmbient(); // the song plays on under the end card
       break;
   }
 }
@@ -83,9 +85,11 @@ function normalize(buf: AudioBuffer): AudioBuffer {
   }
   if (peak < 1e-4) return buf;
   const g = Math.min(4, 0.891 / peak);
+  // The song plays to the end of the clip, so the last moment fades rather than cutting mid-note.
+  const fade = Math.min(buf.length, Math.round(FADE_OUT * buf.sampleRate));
   for (let c = 0; c < buf.numberOfChannels; c++) {
     const d = buf.getChannelData(c);
-    for (let i = 0; i < d.length; i++) d[i] *= g;
+    for (let i = 0; i < d.length; i++) d[i] *= g * Math.min(1, (d.length - i) / fade);
   }
   return buf;
 }

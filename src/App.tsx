@@ -84,6 +84,10 @@ export default function App() {
   }, []);
   useEffect(loadDict, [loadDict]);
 
+  // One song for the whole visit, from the menu on. It waits while Soup Studio is open (which has its own sound).
+  useEffect(() => audio.autoplay(), []);
+  useEffect(() => audio.hold(studioOpen), [studioOpen]);
+
   useEffect(() => {
     const id = window.setInterval(() => setDateKey(easternDateKey()), 30_000);
     return () => clearInterval(id);

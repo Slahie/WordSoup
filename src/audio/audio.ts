@@ -1,13 +1,160 @@
 import type { SessionEvent } from '../game/session';
 import { getSettings, subscribeSettings } from '../store/settings';
 
-// Original chiptune audio, synthesised live with Web Audio: no sample files.
+// Original audio, synthesised live with Web Audio: no sample files.
 // Three buses (music, effects, ambient) with independent volume controls.
 // The same synth can also render into an OfflineAudioContext at explicit
 // timestamps, which is how Soup Studio puts the real game audio in recordings.
+//
+// Everything is in G major. The song is written in it, and the effects (letter
+// selection, served words, heat runs) climb the G major pentatonic scale from
+// G, the same five notes the song's drum fills climb. Keep both in that key if
+// either is changed.
 
 const midi = (m: number) => 440 * Math.pow(2, (m - 69) / 12);
+/** G major pentatonic (G A B D E), as semitones above the G the effects climb from. */
 const PENTA = [0, 2, 4, 7, 9, 12, 14, 16, 19, 21, 24, 26, 28, 31, 33, 36];
+/** The G the effects climb from. */
+const SFX_BASE = 67;
+
+// ---------- The song ----------
+//
+// One long, hypnotic loop in 7/4, G major, 105 beats a minute, built from
+// 16-bit console voices: soft, low keys, an FM bass, a muted pulse arpeggio, a
+// dark pad, noise drums and tuned toms. There is no lead instrument: the keys
+// carry the song, and the sections differ in the shape of the keys' figure.
+//
+// It is in a major key for focus: in listening studies, the same music in a
+// major mode lifts mood and task performance against its minor version. To
+// keep it mellow rather than bright, every chord is a seventh or ninth (the
+// soft, lo-fi colour of major-seventh harmony), the IV is played Lydian (C
+// with an F#) for a dreamy lift, and the dominant is mostly suspended, so the
+// loop floats instead of resolving hard. It never leaves the key: every chord
+// is diatonic to G major, so the effects' pentatonic sits on all of them.
+//
+// It is mixed to sit under a voice (people talk over recordings of the game):
+// every pitched part goes through one low-pass well below the high mids, and
+// the song is dipped again where speech is clearest. Heat adds rhythm and
+// weight, not treble.
+//
+// Why it never seems to end:
+//   - Each bar is counted 2 + 2 + 2 + 1. The backbeat lands on beats 2, 4 and 6,
+//     and the odd seventh beat is always a drum pick-up: toms climbing the
+//     G major pentatonic into the next downbeat. Every fourth bar the climb is
+//     a long roll, and at the end of a section it comes with a noise riser and
+//     a crash. The bar line is therefore always an arrival, never a stop.
+//   - The keys' figures are accented 3 + 3 + 2 + 3 + 3 across the drums'
+//     2 + 2 + 2 + 1, so the two only agree once a bar.
+//   - Every section ends on the dominant, and the last one runs back into the
+//     first (the introduction is only ever heard once).
+//   - It is one song for the whole visit: it starts on the menu and keeps going
+//     through rounds and results. The heat of the soup only adds and removes
+//     layers; the tempo and the place in the song never jump.
+//
+// Form (bars): introduction 4 | first figure 8 | chord hits 4 | arpeggios 8 |
+// second figure 8 | breakdown 4 | third figure 8 | back to the first figure.
+
+const BAR = 14; // eighth notes: seven quarter beats
+const BPM = 105;
+/** One eighth note, in seconds. The tempo never changes, so layers can come and go without a seam. */
+const EIGHTH = 30 / BPM;
+/** Level of the whole song under the effects. */
+const SONG_LEVEL = 0.49;
+/**
+ * Room for a voice over the song. Every pitched part is rolled off above TOP_HZ (drums above DRUMS_TOP_HZ), and
+ * the whole song is dipped by VOICE_DIP_DB around 2.5 kHz, where speech is clearest. Lower them if the song still
+ * crowds a voice; raise them if it sounds muffled.
+ */
+const TOP_HZ = 2600;
+const DRUMS_TOP_HZ = 7000;
+const VOICE_DIP_DB = -5;
+/**
+ * The keys (the figure that opens the song and runs through it): the level of an accented note, and how far their
+ * filter opens (Hz). They are deliberately soft, round and low. KEYS_GAIN = 0 silences them.
+ */
+const KEYS_GAIN = 0.045;
+const KEYS_TOP_HZ = 850;
+
+interface Chord {
+  /** Eighth of the bar this chord starts on. */
+  at: number;
+  bass: number;
+  /** Four-note voicing, low to high (G3 to B4): the pad and the keys both play it as written. */
+  v: number[];
+  /** The note the bass uses for its "fifth", in semitones above its root (a slash chord's bass needs another). */
+  fifth: number;
+}
+type Bar = Chord[];
+const c = (at: number, bass: number, v: number[], fifth = 7): Chord => ({ at, bass, v, fifth });
+
+/** The main progression: I - vi - IV - ii V, then iii - vi - IV(Lydian) ii - a suspended V that floats back to I. */
+const PROG_A: Bar[] = [
+  [c(0, 43, [57, 59, 62, 66])], // Gmaj9
+  [c(0, 40, [55, 59, 62, 66])], // Em9
+  [c(0, 48, [55, 59, 62, 64])], // Cmaj9
+  [c(0, 45, [55, 60, 64, 71]), c(8, 50, [57, 60, 64, 67])], // Am9, D9sus4
+  [c(0, 47, [57, 62, 66, 69])], // Bm7
+  [c(0, 40, [55, 59, 62, 66])], // Em9
+  [c(0, 48, [55, 59, 64, 66]), c(8, 45, [55, 60, 62, 64])], // Cmaj7#11, Am11
+  [c(0, 38, [57, 60, 64, 67]), c(8, 38, [54, 57, 60, 64])], // D9sus4, D9
+];
+/** The arpeggio section's progression: a bass line stepping down C B A G, then again to the dominant. */
+const PROG_B: Bar[] = [
+  [c(0, 48, [55, 59, 62, 64])], // Cmaj9
+  [c(0, 47, [57, 62, 66, 69])], // Bm7
+  [c(0, 45, [55, 60, 64, 71])], // Am9
+  [c(0, 43, [57, 59, 62, 66])], // Gmaj9
+  [c(0, 48, [55, 59, 64, 66])], // Cmaj7#11
+  [c(0, 47, [57, 62, 66, 69]), c(8, 40, [55, 59, 62, 66])], // Bm7, Em9
+  [c(0, 45, [55, 60, 64, 71])], // Am9
+  [c(0, 38, [57, 60, 64, 67]), c(8, 38, [54, 57, 60, 64])], // D9sus4, D9
+];
+/** The breakdown. */
+const PROG_C: Bar[] = [
+  [c(0, 36, [59, 62, 64, 66])], // Cmaj9#11
+  [c(0, 40, [55, 59, 62, 66])], // Em9
+  [c(0, 45, [55, 60, 62, 64])], // Am11
+  [c(0, 38, [57, 60, 64, 67]), c(8, 38, [54, 57, 60, 64])], // D9sus4, D9
+];
+
+/**
+ * The keys' figures: which note of the chord (0 lowest, 3 highest) on each eighth. All three share their accents
+ * (3 + 3 + 2 + 3 + 3); the first holds the top note on them, the others let the accented note move.
+ */
+const FIGURES = [
+  [3, 0, 1, 3, 0, 2, 3, 1, 3, 0, 1, 2, 0, 1],
+  [2, 0, 1, 3, 0, 1, 2, 1, 3, 0, 2, 3, 0, 1],
+  [3, 1, 0, 2, 1, 0, 3, 0, 2, 1, 0, 3, 1, 2],
+];
+const ACCENT = [0, 3, 6, 8, 11];
+
+type Kind = 'intro' | 'groove' | 'hits' | 'arp' | 'break';
+/** `figure` picks the shape the keys play (an index into FIGURES). */
+const SECTIONS: { kind: Kind; bars: number; prog: Bar[]; figure: number }[] = [
+  { kind: 'intro', bars: 4, prog: PROG_A, figure: 0 },
+  { kind: 'groove', bars: 8, prog: PROG_A, figure: 0 },
+  { kind: 'hits', bars: 4, prog: PROG_A, figure: 0 },
+  { kind: 'arp', bars: 8, prog: PROG_B, figure: 0 },
+  { kind: 'groove', bars: 8, prog: PROG_A, figure: 1 },
+  { kind: 'break', bars: 4, prog: PROG_C, figure: 0 },
+  { kind: 'groove', bars: 8, prog: PROG_A, figure: 2 },
+];
+/** The song bar by bar. `last` marks the final bar of a section. */
+const FORM = SECTIONS.flatMap((s) => Array.from({ length: s.bars }, (_, bar) => ({
+  kind: s.kind, bar, chords: s.prog[bar], figure: FIGURES[s.figure], last: bar === s.bars - 1,
+})));
+const INTRO_BARS = SECTIONS[0].bars;
+/** The bar of the song at a bar count since it started: the introduction once, then the rest round and round. */
+const formAt = (bar: number) => FORM[bar < FORM.length ? bar : INTRO_BARS + ((bar - INTRO_BARS) % (FORM.length - INTRO_BARS))];
+
+/** The arpeggio section: positions in the chord spread over two octaves, one per sixteenth, and which sixteenths sound. */
+const ARP_RUNS = [
+  [0, 2, 4, 3, 1, 3, 5, 4, 2, 4, 6, 5, 3, 5, 7, 6, 4, 6, 5, 3, 4, 2, 3, 1, 2, 0, 1, 3],
+  [7, 5, 6, 4, 5, 3, 4, 2, 3, 1, 2, 0, 1, 3, 2, 4, 3, 5, 4, 6, 5, 7, 6, 4, 5, 3, 4, 6],
+];
+const ARP_RHYTHM = ['x.xxx.xx.xxx.xxx.xx.xxxx.xxx', 'xxx.xx.xxxx.x.xxx.xxx.xx.xxx'];
+/** The toms' climb at the end of a bar: G major pentatonic from the low G. */
+const CLIMB = [43, 45, 47, 50, 52, 55, 57, 59, 62, 64, 67];
 
 type Wave = OscillatorType;
 
@@ -23,16 +170,30 @@ export class ChipAudio {
   private clock: number | null = null;
   private master!: GainNode;
   private musicBus!: GainNode;
+  /** Music inputs: rhythm is dry (bass, drums); lush is a stereo chorus (the pad); keys is a flanger; melodic feeds the echo. */
+  private rhythm!: GainNode;
+  private lush!: GainNode;
+  private keys!: GainNode;
+  private melodic!: GainNode;
+  /** A slow, uneven pitch drift (in cents) shared by every pitched voice of the song: the wobble of a worn tape. */
+  private wow!: GainNode;
+  private pulse12!: PeriodicWave;
+  /** Fades the music in and out, instead of cutting held notes. */
+  private musicGate!: GainNode;
   private sfxBus!: GainNode;
   private ambBus!: GainNode;
   private noiseBuf!: AudioBuffer;
   private musicOn = false;
   private ambientOn = false;
-  private intensity = 0; // 0 simmer, 1 boil, 2 rolling boil
+  private intensity = 0; // 0 simmer (and the menu), 1 boil, 2 rolling boil
   private nextNote = 0;
   private step = 0;
   private nextBubble = 0;
   private bed: { src: AudioBufferSourceNode; gain: GainNode } | null = null;
+  private autoplaying = false;
+  /** Live only: the music waits while the tab is hidden or Soup Studio is open. */
+  private held = false;
+  private quiet = false;
 
   /** Must be called from a user gesture (browser autoplay rules). */
   unlock(): void {
@@ -43,9 +204,36 @@ export class ChipAudio {
       this.applyVolumes();
       subscribeSettings(() => this.applyVolumes());
       window.setInterval(() => this.schedule(), 25);
+      // Timers slow to a crawl in a hidden tab: hold the music the moment the tab goes away, not a second later.
+      document.addEventListener('visibilitychange', () => this.schedule());
     }
     const live = this.ctx as AudioContext;
     if (live.state === 'suspended') void live.resume();
+  }
+
+  /**
+   * Play the song from the menu onwards. Browsers only allow sound after the visitor has touched the page, so
+   * this starts at once where that is already true and otherwise on the first tap, click or key press anywhere.
+   */
+  autoplay(): void {
+    if (this.autoplaying) return;
+    this.autoplaying = true;
+    const gestures = ['pointerdown', 'pointerup', 'touchend', 'click', 'keydown'];
+    const attempt = () => {
+      this.unlock();
+      const ctx = this.ctx as AudioContext | null;
+      if (!ctx) return;
+      this.startMusic();
+      if (ctx.state === 'running') for (const g of gestures) window.removeEventListener(g, attempt, true);
+    };
+    for (const g of gestures) window.addEventListener(g, attempt, { capture: true, passive: true });
+    if ((navigator as Navigator & { userActivation?: { hasBeenActive: boolean } }).userActivation?.hasBeenActive) attempt();
+  }
+
+  /** Live only: hold the music (it fades out and keeps its place) or let it carry on. */
+  hold(on: boolean): void {
+    this.held = on;
+    this.schedule();
   }
 
   private init(ctx: BaseAudioContext): void {
@@ -60,6 +248,114 @@ export class ChipAudio {
     this.noiseBuf = ctx.createBuffer(1, len, ctx.sampleRate);
     const data = this.noiseBuf.getChannelData(0);
     for (let i = 0; i < len; i++) data[i] = Math.random() * 2 - 1;
+    this.initMusic(ctx);
+  }
+
+  /** The music's voices and effects: voices → (rhythm | lush | keys | melodic) → a warm low-pass → the music bus. */
+  private initMusic(ctx: BaseAudioContext): void {
+    this.musicGate = ctx.createGain();
+    this.musicGate.connect(this.musicBus);
+    const level = ctx.createGain();
+    level.gain.value = SONG_LEVEL;
+    level.connect(this.musicGate);
+    // Room for a voice: a dip where speech is clearest; every pitched part rolled off well below the high mids
+    // (`warm`), the drums more gently (so the hats keep a little air, above where a voice sits).
+    const room = ctx.createBiquadFilter();
+    room.type = 'peaking';
+    room.frequency.value = 2500;
+    room.Q.value = 0.7;
+    room.gain.value = VOICE_DIP_DB;
+    room.connect(level);
+    const warm = ctx.createBiquadFilter();
+    warm.type = 'lowpass';
+    warm.frequency.value = TOP_HZ;
+    warm.Q.value = 0.5;
+    warm.connect(room);
+    const drumsTop = ctx.createBiquadFilter();
+    drumsTop.type = 'lowpass';
+    drumsTop.frequency.value = DRUMS_TOP_HZ;
+    drumsTop.Q.value = 0.5;
+    drumsTop.connect(room);
+    this.rhythm = ctx.createGain();
+    this.rhythm.connect(drumsTop);
+    // The bass and the low toms are pitched too, but they live far below any of this: they share the drums' path.
+
+    // A thin pulse wave (an eighth of the cycle high): the arpeggios.
+    const partials = 48;
+    const real = new Float32Array(partials);
+    for (let k = 1; k < partials; k++) real[k] = (2 / (k * Math.PI)) * Math.sin(k * Math.PI * 0.125);
+    this.pulse12 = ctx.createPeriodicWave(real, new Float32Array(partials));
+
+    // Tape drift: two slow sweeps that never line up, a few cents each, added to every pitched voice.
+    this.wow = ctx.createGain();
+    for (const [rate, cents] of [[0.37, 4], [0.11, 5]]) {
+      const lfo = ctx.createOscillator();
+      lfo.frequency.value = rate;
+      const depth = ctx.createGain();
+      depth.gain.value = cents;
+      lfo.connect(depth).connect(this.wow);
+      lfo.start();
+    }
+
+    // Chorus for the pad: two short delay lines, left and right, swept in opposite directions by one slow LFO.
+    this.lush = ctx.createGain();
+    const dry = ctx.createGain();
+    dry.gain.value = 0.8;
+    this.lush.connect(dry).connect(warm);
+    const lfo = ctx.createOscillator();
+    lfo.frequency.value = 0.31;
+    for (const side of [-1, 1]) {
+      const delay = ctx.createDelay(0.05);
+      delay.delayTime.value = 0.017;
+      const depth = ctx.createGain();
+      depth.gain.value = side * 0.003;
+      lfo.connect(depth).connect(delay.delayTime);
+      const wet = ctx.createGain();
+      wet.gain.value = 0.5;
+      this.lush.connect(delay).connect(wet);
+      if (ctx.createStereoPanner) {
+        const pan = ctx.createStereoPanner();
+        pan.pan.value = side * 0.7;
+        wet.connect(pan).connect(warm);
+      } else wet.connect(warm);
+    }
+    lfo.start();
+
+    // Echo for the arpeggios and, more quietly, the keys: three sixteenths late, each repeat darker and quieter.
+    this.melodic = ctx.createGain();
+    this.melodic.connect(warm);
+    const echo = ctx.createDelay(1);
+    echo.delayTime.value = EIGHTH * 1.5;
+    const damp = ctx.createBiquadFilter();
+    damp.type = 'lowpass';
+    damp.frequency.value = 1500;
+    const feedback = ctx.createGain();
+    feedback.gain.value = 0.36;
+    const echoLevel = ctx.createGain();
+    echoLevel.gain.value = 0.34;
+    this.melodic.connect(echo).connect(damp).connect(feedback).connect(echo);
+    damp.connect(echoLevel).connect(warm);
+
+    // A slow sweep on the keys: a very short delay, barely fed back, so they shimmer without any metallic ring.
+    this.keys = ctx.createGain();
+    this.keys.connect(warm);
+    const flange = ctx.createDelay(0.02);
+    flange.delayTime.value = 0.0055;
+    const sweep = ctx.createOscillator();
+    sweep.frequency.value = 0.13;
+    const sweepDepth = ctx.createGain();
+    sweepDepth.gain.value = 0.002;
+    sweep.connect(sweepDepth).connect(flange.delayTime);
+    sweep.start();
+    const regen = ctx.createGain();
+    regen.gain.value = 0.15;
+    const flangeLevel = ctx.createGain();
+    flangeLevel.gain.value = 0.5;
+    this.keys.connect(flange).connect(regen).connect(flange);
+    flange.connect(flangeLevel).connect(warm);
+    const keysEcho = ctx.createGain();
+    keysEcho.gain.value = 0.3;
+    this.keys.connect(keysEcho).connect(echo);
   }
 
   /** A synth bound to an offline context with a fixed mix. Drive it with at() and advanceTo(). */
@@ -107,12 +403,24 @@ export class ChipAudio {
     return Math.max(0, this.now);
   }
 
-  private tone(freq: number, t0: number, dur: number, opts: { type?: Wave; gain?: number; slide?: number; bus?: GainNode; filter?: number } = {}): void {
+  /** Add the tape drift to a voice of the song. Returns the undo, for when the voice has finished. */
+  private drift(...oscs: OscillatorNode[]): () => void {
+    for (const o of oscs) this.wow.connect(o.detune);
+    return () => {
+      for (const o of oscs) this.wow.disconnect(o.detune);
+    };
+  }
+
+  private tone(
+    freq: number, t0: number, dur: number,
+    opts: { type?: Wave; wave?: PeriodicWave; gain?: number; slide?: number; bus?: GainNode; filter?: number; drift?: boolean } = {},
+  ): void {
     const ctx = this.ctx;
     if (!ctx || t0 < 0) return; // t0 < 0 only offline: before the rendered window
     const osc = ctx.createOscillator();
     const g = ctx.createGain();
-    osc.type = opts.type ?? 'square';
+    if (opts.wave) osc.setPeriodicWave(opts.wave);
+    else osc.type = opts.type ?? 'square';
     osc.frequency.setValueAtTime(freq, t0);
     if (opts.slide) osc.frequency.exponentialRampToValueAtTime(opts.slide, t0 + dur);
     const peak = opts.gain ?? 0.08;
@@ -131,7 +439,109 @@ export class ChipAudio {
     g.connect(opts.bus ?? this.sfxBus);
     osc.start(t0);
     osc.stop(t0 + dur + 0.02);
-    release(osc, node, g);
+    if (opts.drift) release(osc, node, g, this.drift(osc));
+    else release(osc, node, g);
+  }
+
+  /**
+   * A two-operator FM voice, the sound of a 16-bit bass: one sine bends the pitch of another, hard at
+   * the start of the note and less as it rings. `ratio` is the bending sine's pitch relative to the note,
+   * `index` how hard it bends. Plucked by default; `hold` keeps the note at level until it ends.
+   */
+  private fm(freq: number, t0: number, dur: number, o: { ratio: number; index: number; gain: number; bus: GainNode; hold?: boolean }): void {
+    const ctx = this.ctx;
+    if (!ctx || t0 < 0) return;
+    const carrier = ctx.createOscillator();
+    const bender = ctx.createOscillator();
+    const depth = ctx.createGain();
+    const g = ctx.createGain();
+    carrier.frequency.value = freq;
+    bender.frequency.value = freq * o.ratio;
+    depth.gain.setValueAtTime(freq * o.index, t0);
+    depth.gain.exponentialRampToValueAtTime(freq * o.index * 0.08, t0 + Math.min(dur * 0.6, 0.5));
+    bender.connect(depth).connect(carrier.frequency);
+    let end = t0 + dur;
+    if (o.hold) {
+      g.gain.setValueAtTime(0, t0);
+      g.gain.linearRampToValueAtTime(o.gain, t0 + 0.006);
+      g.gain.setTargetAtTime(o.gain * 0.6, t0 + 0.006, 0.14);
+      g.gain.setTargetAtTime(0, t0 + dur, 0.025);
+      end += 0.15;
+    } else {
+      g.gain.setValueAtTime(0.0001, t0);
+      g.gain.exponentialRampToValueAtTime(o.gain, t0 + 0.005);
+      g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+    }
+    carrier.connect(g).connect(o.bus);
+    carrier.start(t0);
+    bender.start(t0);
+    carrier.stop(end + 0.02);
+    bender.stop(end + 0.02);
+    release(carrier, bender, depth, g, this.drift(carrier, bender));
+  }
+
+  /**
+   * A note on the keys: a triangle wave behind a low filter, with a soft attack (no click, no bell) and a round
+   * decay. Nothing of it reaches the mids a voice uses.
+   */
+  private key(note: number, t0: number, dur: number, gain: number): void {
+    const ctx = this.ctx;
+    if (!ctx || t0 < 0 || gain <= 0) return;
+    const freq = midi(note);
+    const osc = ctx.createOscillator();
+    osc.type = 'triangle';
+    osc.frequency.value = freq;
+    const f = ctx.createBiquadFilter();
+    f.type = 'lowpass';
+    f.Q.value = 0.5;
+    f.frequency.value = Math.min(KEYS_TOP_HZ, freq * 2.5);
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0, t0);
+    g.gain.linearRampToValueAtTime(gain, t0 + 0.018);
+    g.gain.setTargetAtTime(gain * 0.2, t0 + 0.018, dur * 0.35);
+    g.gain.setTargetAtTime(0, t0 + dur, 0.06);
+    osc.connect(f).connect(g).connect(this.keys);
+    osc.start(t0);
+    osc.stop(t0 + dur + 0.4);
+    release(osc, f, g, this.drift(osc));
+  }
+
+  /**
+   * A held chord of the song: every frequency as a detuned pair of saws through one low-pass filter that moves
+   * from cutoff[0] to cutoff[1], with a soft attack and release. Offline, a chord that is already sounding when
+   * the clip opens fades in at the clip's first sample rather than being dropped.
+   */
+  private swell(
+    freqs: number[], t0: number, dur: number,
+    o: { gain: number; attack: number; release: number; cutoff: [number, number]; detune: number; bus: GainNode },
+  ): void {
+    const ctx = this.ctx;
+    if (!ctx || t0 + dur < 0.06) return;
+    const start = Math.max(0, t0);
+    const stop = t0 + dur + o.release;
+    const f = ctx.createBiquadFilter();
+    f.type = 'lowpass';
+    f.frequency.setValueAtTime(o.cutoff[0], start);
+    f.frequency.linearRampToValueAtTime(o.cutoff[1], t0 + dur);
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0, start);
+    g.gain.linearRampToValueAtTime(o.gain, start + (t0 < 0 ? 0.03 : o.attack));
+    g.gain.setTargetAtTime(0, t0 + dur, o.release / 4);
+    f.connect(g).connect(o.bus);
+    const oscs: OscillatorNode[] = [];
+    for (const freq of freqs) {
+      for (const cents of [-o.detune, o.detune]) {
+        const osc = ctx.createOscillator();
+        osc.type = 'sawtooth';
+        osc.frequency.value = freq;
+        osc.detune.value = cents;
+        osc.connect(f);
+        osc.start(start);
+        osc.stop(stop);
+        oscs.push(osc);
+      }
+    }
+    release(oscs[oscs.length - 1], ...oscs, f, g, this.drift(...oscs));
   }
 
   private noise(t0: number, dur: number, gain: number, freq: number, type: BiquadFilterType, bus: GainNode): void {
@@ -151,16 +561,43 @@ export class ChipAudio {
     release(src, f, g);
   }
 
+  /**
+   * A cymbal played backwards: noise that grows and brightens all the way to `t0 + dur`, then stops dead.
+   * Offline, one already under way when the clip opens starts part-way up.
+   */
+  private riser(t0: number, dur: number, gain: number): void {
+    const ctx = this.ctx;
+    if (!ctx || t0 + dur < 0.1) return;
+    const start = Math.max(0, t0);
+    const done = (start - t0) / dur; // how far up it already is
+    const src = ctx.createBufferSource();
+    src.buffer = this.noiseBuf;
+    src.loop = true;
+    const f = ctx.createBiquadFilter();
+    f.type = 'bandpass';
+    f.Q.value = 0.9;
+    f.frequency.setValueAtTime(400 * Math.pow(9, done), start);
+    f.frequency.exponentialRampToValueAtTime(2400, t0 + dur);
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.0004 * Math.pow(gain / 0.0004, done), start);
+    g.gain.exponentialRampToValueAtTime(gain, t0 + dur);
+    g.gain.setTargetAtTime(0, t0 + dur, 0.012);
+    src.connect(f).connect(g).connect(this.rhythm);
+    src.start(start);
+    src.stop(t0 + dur + 0.1);
+    release(src, f, g);
+  }
+
   // ---------- Effects ----------
 
   select(index: number): void {
     const t = this.now;
-    this.tone(midi(72 + PENTA[Math.min(index, PENTA.length - 1)]), t, 0.07, { gain: 0.06 });
+    this.tone(midi(SFX_BASE + PENTA[Math.min(index, PENTA.length - 1)]), t, 0.07, { gain: 0.06 });
   }
 
   deselect(): void {
     const t = this.now;
-    this.tone(midi(67), t, 0.07, { gain: 0.05, slide: midi(60) });
+    this.tone(midi(74), t, 0.07, { gain: 0.05, slide: midi(67) });
   }
 
   word(length: number): void {
@@ -168,8 +605,8 @@ export class ChipAudio {
     const n = Math.min(Math.max(length, 3), 9);
     for (let i = 0; i < n; i++) {
       const last = i === n - 1;
-      this.tone(midi(72 + PENTA[i + 1]), t + i * 0.045, last ? 0.22 : 0.08, { gain: 0.07 });
-      if (last) this.tone(midi(60 + PENTA[i + 1]), t + i * 0.045, 0.26, { type: 'triangle', gain: 0.12 });
+      this.tone(midi(SFX_BASE + PENTA[i + 1]), t + i * 0.045, last ? 0.22 : 0.08, { gain: 0.07 });
+      if (last) this.tone(midi(SFX_BASE - 12 + PENTA[i + 1]), t + i * 0.045, 0.26, { type: 'triangle', gain: 0.12 });
     }
   }
 
@@ -185,56 +622,58 @@ export class ChipAudio {
 
   combo(level: number): void {
     const t = this.now + 0.18;
-    const runs: Record<number, number[]> = { 2: [76, 79, 84], 3: [77, 81, 84, 89], 4: [79, 83, 86, 91], 5: [84, 88, 91, 96, 100] };
+    // G, Em, D and G again an octave up: each level's run starts higher than the last.
+    const runs: Record<number, number[]> = { 2: [74, 79, 83], 3: [76, 79, 83, 88], 4: [78, 81, 86, 90], 5: [79, 83, 86, 91, 95] };
     (runs[Math.min(level, 5)] ?? []).forEach((m, i) => this.tone(midi(m), t + i * 0.06, 0.1, { gain: 0.05, type: 'square' }));
   }
 
   rare(): void {
     const t = this.now + 0.12;
-    [96, 93, 91, 88, 96].forEach((m, i) => this.tone(midi(m), t + i * 0.05, 0.12, { type: 'triangle', gain: 0.1 }));
+    [95, 93, 91, 88, 95].forEach((m, i) => this.tone(midi(m), t + i * 0.05, 0.12, { type: 'triangle', gain: 0.1 }));
   }
 
   golden(): void {
     const t = this.now + 0.1;
-    const run = [79, 84, 88, 91, 96];
+    // Up the G major chord.
+    const run = [79, 83, 86, 91, 95];
     run.forEach((m, i) => {
       this.tone(midi(m), t + i * 0.09, 0.14, { gain: 0.07 });
       this.tone(midi(m - 12), t + i * 0.09, 0.14, { type: 'triangle', gain: 0.1 });
     });
-    const c = t + run.length * 0.09;
-    for (const m of [88, 91, 96]) this.tone(midi(m), c, 0.7, { gain: 0.045 });
-    this.tone(midi(60), c, 0.8, { type: 'triangle', gain: 0.14 });
-    [100, 103, 108, 103, 108].forEach((m, i) => this.tone(midi(m), c + 0.3 + i * 0.06, 0.1, { type: 'triangle', gain: 0.06 }));
+    const end = t + run.length * 0.09;
+    for (const m of [86, 91, 95]) this.tone(midi(m), end, 0.7, { gain: 0.045 });
+    this.tone(midi(55), end, 0.8, { type: 'triangle', gain: 0.14 });
+    [98, 103, 107, 103, 107].forEach((m, i) => this.tone(midi(m), end + 0.3 + i * 0.06, 0.1, { type: 'triangle', gain: 0.06 }));
   }
 
   phase(index: number): void {
     const t = this.now;
-    for (let i = 0; i < (index + 1) * 2; i++) this.tone(midi(i % 2 ? 81 : 76), t + i * 0.09, 0.08, { gain: 0.045 });
+    for (let i = 0; i < (index + 1) * 2; i++) this.tone(midi(i % 2 ? 79 : 74), t + i * 0.09, 0.08, { gain: 0.045 });
   }
 
   countdown(go: boolean): void {
-    this.tone(midi(go ? 84 : 72), this.now, go ? 0.3 : 0.1, { gain: 0.06 });
+    this.tone(midi(go ? 91 : 79), this.now, go ? 0.3 : 0.1, { gain: 0.06 });
   }
 
   timeUp(): void {
     const t = this.now;
-    [84, 79, 76, 72, 67].forEach((m, i) => this.tone(midi(m), t + i * 0.08, 0.12, { gain: 0.06 }));
-    this.tone(midi(48), t + 0.4, 0.5, { type: 'triangle', gain: 0.14 });
+    [86, 83, 79, 74, 67].forEach((m, i) => this.tone(midi(m), t + i * 0.08, 0.12, { gain: 0.06 }));
+    this.tone(midi(55), t + 0.4, 0.5, { type: 'triangle', gain: 0.14 });
   }
 
   tick(): void {
-    this.tone(1600, this.now, 0.025, { gain: 0.025 });
+    this.tone(midi(91), this.now, 0.025, { gain: 0.025 });
   }
 
   reveal(): void {
     const t = this.now;
     this.tone(200, t, 0.5, { gain: 0.04, slide: 1200 });
-    for (const m of [72, 76, 79, 84]) this.tone(midi(m), t + 0.5, 0.6, { gain: 0.04 });
-    this.tone(midi(48), t + 0.5, 0.7, { type: 'triangle', gain: 0.14 });
+    for (const m of [74, 79, 83, 86]) this.tone(midi(m), t + 0.5, 0.6, { gain: 0.04 });
+    this.tone(midi(55), t + 0.5, 0.7, { type: 'triangle', gain: 0.14 });
   }
 
   click(): void {
-    this.tone(midi(84), this.now, 0.04, { gain: 0.035 });
+    this.tone(midi(83), this.now, 0.04, { gain: 0.035 });
   }
 
   // ---------- Music & ambience ----------
@@ -244,15 +683,26 @@ export class ChipAudio {
     if (this.bed && this.ctx) this.bed.gain.gain.setTargetAtTime(0.035 + i * 0.025, this.nowParam, 0.5);
   }
 
-  startMusic(): void {
+  /**
+   * Start the song, from its introduction. Recordings pass `leadIn`: the song is then placed so that its first full section
+   * arrives that many seconds from now, at the end of the introduction's drum roll.
+   */
+  startMusic(leadIn?: number): void {
     if (!this.ctx || this.musicOn) return;
     this.musicOn = true;
+    this.quiet = false;
     this.step = 0;
-    this.nextNote = this.now + 0.1;
+    this.nextNote = leadIn === undefined ? this.now + 0.1 : this.now + leadIn - INTRO_BARS * BAR * EIGHTH;
+    const gate = this.musicGate.gain;
+    gate.cancelScheduledValues(this.nowParam);
+    gate.setTargetAtTime(1, this.nowParam, 0.01);
   }
 
   stopMusic(): void {
+    if (!this.ctx || !this.musicOn) return;
     this.musicOn = false;
+    this.musicGate.gain.cancelScheduledValues(this.nowParam);
+    this.musicGate.gain.setTargetAtTime(0, this.nowParam, 0.3);
   }
 
   startAmbient(): void {
@@ -287,6 +737,7 @@ export class ChipAudio {
   private schedule(until?: number): void {
     const ctx = this.ctx;
     if (!ctx) return;
+    const live = until === undefined;
     const horizon = until ?? ctx.currentTime + 0.12;
 
     if (this.ambientOn) {
@@ -299,28 +750,149 @@ export class ChipAudio {
       }
     }
 
-    if (this.musicOn) {
-      // A minor, 4 bars: Am | F | Dm | E. Eighth notes.
-      const chords = [[57, 60, 64], [53, 57, 60], [50, 53, 57], [52, 56, 59]];
-      const bpm = [88, 96, 108][this.intensity] ?? 88;
-      const eighth = 30 / bpm;
-      while (this.nextNote < horizon) {
-        const t = this.nextNote;
-        const bar = Math.floor(this.step / 8) % 4;
-        const pos = this.step % 8;
-        const chord = chords[bar];
-        if (pos === 0 || pos === 4 || (this.intensity >= 1 && pos % 2 === 0)) {
-          this.tone(midi(chord[0] - 12), t, eighth * 1.8, { type: 'triangle', gain: 0.16, bus: this.musicBus });
-        }
-        const arp = [0, 1, 2, 1, 0, 1, 2, 1][pos];
-        if (this.intensity >= 1 || pos % 2 === 0) {
-          this.tone(midi(chord[arp] + 12), t, eighth * 0.9, { type: 'square', gain: 0.03, bus: this.musicBus, filter: 1800 });
-        }
-        if (this.intensity >= 1 && pos % 2 === 1) this.noise(t, 0.03, 0.05, 7000, 'highpass', this.musicBus);
-        if (this.intensity >= 2) this.noise(t + eighth / 2, 0.02, 0.03, 8000, 'highpass', this.musicBus);
-        this.nextNote += eighth;
-        this.step++;
+    if (!this.musicOn) return;
+    const quiet = live && (this.held || document.hidden);
+    if (quiet !== this.quiet) {
+      this.quiet = quiet;
+      const gate = this.musicGate.gain;
+      gate.cancelScheduledValues(ctx.currentTime);
+      gate.setTargetAtTime(quiet ? 0 : 1, ctx.currentTime, quiet ? 0.06 : 0.2);
+    }
+    if (quiet) return;
+    // After a hold, or a stall of the page, carry on from now rather than playing the missed notes in a burst.
+    if (live && this.nextNote < ctx.currentTime - 0.2) this.nextNote = ctx.currentTime + 0.08;
+    while (this.nextNote < horizon) {
+      this.playStep(this.step, this.nextNote);
+      this.nextNote += EIGHTH;
+      this.step++;
+    }
+  }
+
+  /** Everything the song plays on one eighth note. */
+  private playStep(step: number, t: number): void {
+    if (t < -6) return; // offline, long before the clip: nothing here can still be sounding
+    const e = EIGHTH;
+    const pos = step % BAR;
+    const barNo = Math.floor(step / BAR);
+    const { kind, bar, chords, figure, last } = formAt(barNo);
+    let ci = 0;
+    while (ci + 1 < chords.length && chords[ci + 1].at <= pos) ci++;
+    const chord = chords[ci];
+    const chordEnd = ci + 1 < chords.length ? chords[ci + 1].at : BAR;
+    const heat = this.intensity;
+    const accent = ACCENT.includes(pos);
+    const calm = kind === 'break';
+    // The introduction builds one part per bar: the keys alone, then the bass, then the drums and the pad.
+    const entered = kind === 'intro' ? bar : 9;
+
+    // Pad: the atmosphere. The whole chord, dark and slow, kept well under where a voice sits.
+    if (entered >= 2 && pos === chord.at) {
+      const open = (calm || kind === 'hits' ? 920 : 720) + heat * 60;
+      this.swell(chord.v.map(midi), t, (chordEnd - chord.at) * e - 0.05, {
+        gain: calm ? 0.027 : kind === 'hits' ? 0.024 : 0.02, attack: 0.5, release: 0.6,
+        cutoff: [open * 0.8, open * 1.15], detune: 7, bus: this.lush,
+      });
+    }
+
+    // Keys: one note of the chord per eighth in the section's shape, or the whole chord on the accents.
+    if (kind === 'hits') {
+      if (accent) for (const n of chord.v) this.key(n, t, e * 2.2, KEYS_GAIN * 0.5);
+    } else if (calm) {
+      // The breakdown: only the figure's accents are left, quietly.
+      if (accent) this.key(chord.v[figure[pos]], t, e * 4, KEYS_GAIN * 0.7);
+    } else {
+      const soft = kind === 'arp' ? 0.75 : 1;
+      this.key(chord.v[figure[pos]], t, e * 3, (accent ? KEYS_GAIN : KEYS_GAIN * 0.65) * soft);
+      // As the soup heats up, the rest of the chord lands under the figure's accents.
+      if (heat >= 1 && accent) {
+        for (const n of chord.v.slice(0, 3)) this.key(n, t, e * 1.6, KEYS_GAIN * (heat >= 2 ? 0.45 : 0.32));
       }
+    }
+
+    // Bass: an FM bass that follows the keys' accents, with more notes between them as the soup heats up.
+    if (entered >= 1) {
+      const bass = (note: number, eighths: number, gain: number) =>
+        this.fm(midi(note), t, e * eighths - 0.03, { ratio: 1, index: 2.6, gain, bus: this.rhythm, hold: true });
+      const fifth = chord.bass + chord.fifth;
+      if (calm && heat === 0) {
+        if (pos === chord.at) bass(chord.bass, chordEnd - chord.at, 0.12);
+      } else {
+        if (pos === 0 || pos === 8) bass(chord.bass, 2.7, 0.16);
+        if (pos === 3) bass(chord.bass + 12, 0.9, 0.11);
+        if (pos === 5) bass(chord.bass, 0.9, 0.13);
+        if (pos === 6) bass(fifth, 1.7, 0.13);
+        if (pos === 11) bass(fifth, 0.9, 0.13);
+        if (pos === 12) bass(chord.bass + 12, 1.7, 0.12);
+        if (heat >= 1 && (pos === 4 || pos === 10)) bass(chord.bass, 0.8, 0.11);
+        if (heat >= 2 && (pos === 2 || pos === 7)) bass(chord.bass + 12, 0.7, 0.1);
+      }
+    }
+
+    // Arpeggios: a thin, muted pulse running through the chord in sixteenths. It has a section of its own (two
+    // bars' shapes taking turns), and at a rolling boil it chatters quietly under everything else.
+    if (kind === 'arp') {
+      const spread = [...chord.v, ...chord.v.map((n) => n + 12)].sort((a, b) => a - b); // G3 to B5 at most, filtered dark
+      for (const half of [0, 1]) {
+        const q = pos * 2 + half;
+        if (ARP_RHYTHM[bar % 2][q] !== 'x') continue;
+        this.tone(midi(spread[ARP_RUNS[bar % 2][q]]), t + (half * e) / 2, 0.24, {
+          wave: this.pulse12, gain: half ? 0.04 : 0.052, bus: this.melodic, filter: 1300, drift: true,
+        });
+      }
+    } else if (heat >= 2 && entered >= 2) {
+      for (const half of [0, 1]) {
+        const q = pos * 2 + half;
+        this.tone(midi(chord.v[[0, 2, 1, 3][q % 4]]), t + (half * e) / 2, 0.16, { wave: this.pulse12, gain: 0.017, bus: this.melodic, filter: 1000, drift: true });
+      }
+    }
+
+    // ----- Drums -----
+    if (entered < 1) return;
+    const drums = this.rhythm;
+    if (entered >= 2) {
+      const kick = (g: number) => this.tone(125, t, 0.21, { type: 'sine', gain: g, slide: 45, bus: drums });
+      const snare = (g: number) => {
+        this.noise(t, 0.14, 0.085 * g, 1300, 'bandpass', drums);
+        this.tone(196, t, 0.09, { type: 'triangle', gain: 0.055 * g, slide: 147, bus: drums });
+      };
+      const sparse = calm && heat === 0;
+
+      // The arrival: a crash on the first beat after a section's closing roll.
+      if (pos === 0 && barNo > 0 && formAt(barNo - 1).last) this.noise(t, 0.9, 0.028, 5000, 'highpass', drums);
+
+      // Kick on one, and pushing the keys' accents; backbeat on beats two, four and six.
+      if (sparse) {
+        if (pos === 0 || pos === 8) kick(0.24);
+        if (pos === 2 || pos === 6 || pos === 10) this.noise(t, 0.05, 0.035, 1500, 'bandpass', drums);
+      } else {
+        if (pos === 0 || pos === 8) kick(0.3);
+        if (pos === 3 || pos === 11) kick(0.21);
+        if (heat >= 1 && (pos === 5 || (pos === 7 && bar % 2 === 1))) kick(0.19);
+        if (pos === 2 || pos === 6 || pos === 10) snare(1);
+        if (heat >= 2 && pos === 9) snare(0.32);
+      }
+      // Hats: every eighth, louder off the beat; sixteenths once it boils, and an open one in the middle of the bar.
+      this.noise(t, 0.035, pos % 2 ? 0.027 : 0.015, 5000, 'highpass', drums);
+      if (heat >= 1) this.noise(t + e / 2, 0.022, 0.015, 5000, 'highpass', drums);
+      if (heat >= 2 && pos === 7) this.noise(t, 0.16, 0.018, 5000, 'highpass', drums);
+      // The breakdown's last bar builds through the whole bar.
+      if (calm && last && (pos === 0 || pos === 2 || pos === 4 || pos === 6 || pos === 7)) snare(0.3 + pos * 0.06);
+    }
+
+    // The seventh beat: toms climb into the next bar. A few notes most bars, a long roll every fourth bar, and at
+    // the end of a section a longer one under a riser. (In the introduction, the first climb brings the drums in.)
+    const build = calm && last;
+    const climbFrom = last ? 16 : barNo % 4 === 3 ? 18 : barNo % 4 === 1 ? 24 : 25; // the sixteenth the climb starts on
+    const hits = BAR * 2 - climbFrom;
+    if (last && pos === (build ? 0 : 6)) this.riser(t, (BAR - pos) * e, build ? 0.05 : 0.04);
+    for (const half of [0, 1]) {
+      const k = pos * 2 + half - climbFrom;
+      if (k < 0) continue;
+      const at = t + (half * e) / 2;
+      const rise = (k + 1) / hits;
+      const note = CLIMB[hits > 4 ? Math.max(0, k + CLIMB.length - hits) : k + 6 - hits];
+      this.tone(midi(note) * 1.5, at, 0.17, { type: 'sine', gain: 0.17 * (0.35 + 0.65 * Math.pow(rise, 1.5)), slide: midi(note), bus: drums });
+      if (hits > 4) this.noise(at, 0.05, 0.06 * rise, 1400, 'bandpass', drums);
     }
   }
 }
@@ -328,11 +900,15 @@ export class ChipAudio {
 /**
  * Disconnect a voice once its source has stopped. Finished voices otherwise stay wired into the mix and keep
  * being processed: harmless for a few notes, but a whole round's worth made offline rendering take ~20 s.
+ * A function in the chain is called instead (to undo a connection into a parameter).
  */
-function release(src: AudioScheduledSourceNode, ...chain: AudioNode[]): void {
+function release(src: AudioScheduledSourceNode, ...chain: (AudioNode | (() => void))[]): void {
   src.onended = () => {
     src.disconnect();
-    for (const n of chain) n.disconnect();
+    for (const n of chain) {
+      if (typeof n === 'function') n();
+      else n.disconnect();
+    }
   };
 }
 
@@ -363,7 +939,8 @@ export function soundForEvent(a: ChipAudio, e: SessionEvent): void {
       break;
     case 'end':
       a.timeUp();
-      a.stopMusic();
+      // The song carries on into the results, back at its simmering arrangement.
+      a.setIntensity(0);
       break;
   }
 }

@@ -264,7 +264,7 @@ export function GameScreen(p: Props) {
       if (!video) recording?.stop(true);
       eng.stop();
       engineRef.current = null;
-      audio.stopMusic();
+      audio.setIntensity(0); // the song itself carries on, into the results and the menu
       audio.stopAmbient();
       document.removeEventListener('visibilitychange', onVis);
     };
