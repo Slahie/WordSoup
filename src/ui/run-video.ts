@@ -2,10 +2,15 @@ import { PAL } from '../render/palette';
 
 const fps = 24;
 const formats = ['video/mp4;codecs=avc1.42001f', 'video/mp4', 'video/webm;codecs=vp8', 'video/webm'];
+/** Players post these videos: the site address tells viewers where to play. */
+const WATERMARK = 'wordsoup.io';
 
 export type RunVideo = Promise<File | null>;
 
-/** Record the same bowl pixels the player sees, without adding a soundtrack or overlays. */
+/**
+ * Record the same bowl pixels the player sees, without a soundtrack. The only thing added is the site address,
+ * in small white text in the strip under the bowl's rim.
+ */
 export function recordRun(bowl: HTMLCanvasElement) {
   const canvas = document.createElement('canvas');
   if (typeof MediaRecorder === 'undefined' || !canvas.captureStream) return;
@@ -17,10 +22,17 @@ export function recordRun(bowl: HTMLCanvasElement) {
     const ctx = canvas.getContext('2d', { alpha: false });
     if (!ctx) return;
     ctx.imageSmoothingEnabled = false;
-    ctx.fillStyle = PAL.bg;
+    ctx.font = '10px "Press Start 2P", monospace';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'alphabetic';
     const draw = () => {
+      ctx.fillStyle = PAL.bg;
       ctx.fillRect(0, 0, canvas.width, canvas.height);
       ctx.drawImage(bowl, 4, 4, 376, 376);
+      ctx.fillStyle = '#0c0a07';
+      for (const [dx, dy] of [[1, 1], [-1, 1], [1, -1], [-1, -1]]) ctx.fillText(WATERMARK, 192 + dx, 379 + dy);
+      ctx.fillStyle = '#ffffff';
+      ctx.fillText(WATERMARK, 192, 379);
     };
     draw();
     stream = canvas.captureStream(fps);

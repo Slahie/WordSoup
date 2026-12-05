@@ -2,7 +2,7 @@ import { bowlNumber, easternDateKey, formatBowlNumber } from '../../game/daily';
 import type { Dictionary } from '../../game/dictionary';
 import { bindSessionEffects, rarityName } from '../../game/engine';
 import { BUFFER_SIZE, comboMultiplier } from '../../game/rules';
-import { renderKitchen } from '../../render/kitchen';
+import { renderKitchen, type Rect } from '../../render/kitchen';
 import { makeCanvas } from '../../render/palette';
 import { SoupRenderer } from '../../render/renderer';
 import { RESULTS_DELAY_SECONDS } from '../../ui/hudModel';
@@ -15,9 +15,10 @@ import { worldToCss, type Box, type GameLayout } from './layout';
 // (renderKitchen), the soup (SoupRenderer, driven by the replayed session and
 // its real session effects), the HUD, a cursor, and the end card. The footage
 // looks like an ordinary screen recording of a practice game: no zoom, no
-// labels, a standard mouse pointer. Developer UI (including the live view's
-// "automated gameplay" tag) never touches this canvas, so it can never appear
-// in footage.
+// labels, a standard mouse pointer. The one thing added is the site address
+// (WATERMARK), small, so viewers on social media know where to play. Developer
+// UI (including the live view's "automated gameplay" tag) never touches this
+// canvas, so it can never appear in footage.
 
 export interface FrameOptions {
   cursor: boolean;
@@ -30,6 +31,9 @@ export interface FrameOptions {
 const PIXEL = '"Press Start 2P", monospace';
 const BODY = '"Pixelify Sans", "Courier New", monospace';
 
+/** Shown in every recording frame. */
+export const WATERMARK = 'wordsoup.io';
+
 // The standard arrow pointer (tip at 0,0), in screen pixels at 100% scaling. Drawn at 150%, a common
 // Windows display scale, so it reads like the system cursor in a 1080p screen capture.
 const ARROW: [number, number][] = [[0, 0], [0, 16.5], [4.1, 12.6], [6.9, 18.9], [9.6, 17.8], [6.9, 11.8], [12.1, 11.8]];
@@ -41,6 +45,7 @@ export class Compositor {
   readonly hud: HudState;
   private ctx: CanvasRenderingContext2D;
   private kitchen: HTMLCanvasElement;
+  private spoon: Rect | null;
   private off: () => void;
   private t = 0;
   /** Bot bowls use random seeds, like practice: the end card is titled the way a practice game's results are. */
@@ -56,7 +61,9 @@ export class Compositor {
     if (this.canvas.width !== this.width) this.canvas.width = this.width;
     if (this.canvas.height !== this.height) this.canvas.height = this.height;
     this.ctx = this.canvas.getContext('2d', { alpha: false })!;
-    this.kitchen = kitchenFor(L);
+    const kitchen = kitchenFor(L);
+    this.kitchen = kitchen.canvas;
+    this.spoon = kitchen.spoon;
     this.hud = new HudState(L);
     const s = replay.session;
     const offFx = bindSessionEffects(s, this.renderer, () => false);
@@ -121,6 +128,7 @@ export class Compositor {
       const d = (f - w.frame) / FPS;
       if (d >= 0 && d < 2.8) drawCallout(g, w, d);
     }
+    drawWatermark(g, L, this.spoon);
     // The pointer is on top of everything, as the system cursor is in a screen capture.
     if (o.cursor) this.drawCursor(g, f);
   }
@@ -151,18 +159,44 @@ export class Compositor {
   }
 }
 
-const kitchenCache = new Map<string, HTMLCanvasElement>();
-function kitchenFor(L: GameLayout): HTMLCanvasElement {
+interface Kitchen {
+  canvas: HTMLCanvasElement;
+  /** Where the soup spoon lies, CSS px. */
+  spoon: Rect | null;
+}
+const kitchenCache = new Map<string, Kitchen>();
+function kitchenFor(L: GameLayout): Kitchen {
   const key = `${L.frame}:${L.dpr}`;
   const hit = kitchenCache.get(key);
   if (hit) return hit;
-  const c = makeCanvas(1, 1);
-  renderKitchen(c, {
+  const canvas = makeCanvas(1, 1);
+  const { spoon } = renderKitchen(canvas, {
     width: L.view.w, height: L.view.h, dpr: L.dpr, scale: L.device, bowl: L.bowlCircle,
     keepOut: L.band ? [L.hud, L.band] : [L.cornerLeft, L.cornerRight, L.hud, L.below],
   });
-  kitchenCache.set(key, c);
-  return c;
+  const kitchen = { canvas, spoon };
+  kitchenCache.set(key, kitchen);
+  return kitchen;
+}
+
+/**
+ * The site address in small white text, on every frame (over the end card too). Vertical: directly under the
+ * spoon, which lies below the bowl, so it reads as part of the scene and stays above the platform's caption.
+ * Landscape: bottom centre of the frame.
+ */
+function drawWatermark(g: CanvasRenderingContext2D, L: GameLayout, spoon: Rect | null): void {
+  const size = L.caption ? 10 : 16;
+  const outline: [number, number][] = [[1, 1], [-1, 1], [1, -1], [-1, -1], [0, 2]];
+  let cx = L.view.w / 2;
+  let baseline = L.view.h - 16;
+  if (L.caption) {
+    baseline = L.caption.y + 16 + size;
+    if (spoon) {
+      cx = spoon.x + spoon.w / 2;
+      baseline = spoon.y + spoon.h + 8 + size;
+    }
+  }
+  rawText(g, WATERMARK, Math.round(cx), Math.round(baseline), `${size}px ${PIXEL}`, 'center', '#ffffff', outline, 0);
 }
 
 function scanlines(g: CanvasRenderingContext2D, x: number, y: number, w: number, h: number): void {

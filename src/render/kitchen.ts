@@ -74,7 +74,13 @@ function vine(ctx: CanvasRenderingContext2D, pts: [number, number][], thick = 1)
   sm.forEach(([x, y], i) => i % 5 === 0 && ctx.fillRect(Math.round(x), Math.round(y), 1, 1));
 }
 
-export function renderKitchen(canvas: HTMLCanvasElement, L: KitchenLayout): void {
+/** Where things ended up, in CSS px, for callers that draw beside them. */
+export interface KitchenPlacement {
+  /** The soup spoon, or null when there was no room for it. */
+  spoon: Rect | null;
+}
+
+export function renderKitchen(canvas: HTMLCanvasElement, L: KitchenLayout): KitchenPlacement {
   const devW = Math.round(L.width * L.dpr), devH = Math.round(L.height * L.dpr);
   canvas.width = devW;
   canvas.height = devH;
@@ -156,16 +162,16 @@ export function renderKitchen(canvas: HTMLCanvasElement, L: KitchenLayout): void
     const visW = Math.min(r.x + r.w, W) - Math.max(r.x, 0), visH = Math.min(r.y + r.h, H) - Math.max(r.y, 0);
     return visW > r.w * 0.5 && visH > r.h * 0.5 && r.y >= splash + 3;
   };
-  const place = (w: number, h: number, candidates: [number, number][], draw: (x: number, y: number) => void) => {
+  const place = (w: number, h: number, candidates: [number, number][], draw: (x: number, y: number) => void): Rect | null => {
     for (const [x, yy] of candidates) {
       const r = { x: Math.round(x), y: Math.round(yy), w, h };
       if (free(r)) {
         draw(r.x, r.y);
         keep.push({ x: r.x - 3, y: r.y - 3, w: w + 6, h: h + 6 });
-        return true;
+        return r;
       }
     }
-    return false;
+    return null;
   };
   const top = splash + 6;
   const placeProp = (p: Prop, candidates: [number, number][]) =>
@@ -174,18 +180,19 @@ export function renderKitchen(canvas: HTMLCanvasElement, L: KitchenLayout): void
   // The soup spoon rests beside the bowl (placed first so nothing takes its spot).
   // On narrow screens it lies flat on the counter above or below the bowl instead.
   // Only beside the full-size gameplay bowl: next to the small title preview it looks oversized.
+  let spoonAt: Rect | null = null;
   if (bowl && bowl.r >= 60) {
     const upright = spoon(78, 0.12);
     const ub = upright.bounds;
-    const placed = placeProp(upright, [
+    spoonAt = placeProp(upright, [
       [bowl.x + bowl.r + 14, bowl.y - ub.h / 2],
       [bowl.x + bowl.r + 24, bowl.y - ub.h / 2 + 8],
       [bowl.x - bowl.r - 14 - ub.w, bowl.y - ub.h / 2],
     ]);
-    if (!placed) {
+    if (!spoonAt) {
       const flat = spoon(70, -1.42);
       const fb = flat.bounds;
-      placeProp(flat, [
+      spoonAt = placeProp(flat, [
         [bowl.x - fb.w / 2 + 10, bowl.y - bowl.r - 14 - fb.h],
         [bowl.x - fb.w / 2 + 10, bowl.y + bowl.r + 14],
       ]);
@@ -264,6 +271,7 @@ export function renderKitchen(canvas: HTMLCanvasElement, L: KitchenLayout): void
   const out = canvas.getContext('2d')!;
   out.imageSmoothingEnabled = false;
   out.drawImage(art, 0, 0, W * L.scale, H * L.scale);
+  return { spoon: spoonAt && { x: spoonAt.x * k, y: spoonAt.y * k, w: spoonAt.w * k, h: spoonAt.h * k } };
 }
 
 /** Ordered-dither vignette: no smooth gradients. */

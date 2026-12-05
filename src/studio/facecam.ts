@@ -5,12 +5,14 @@ import {
 import { makeCanvas } from '../render/palette';
 import { choosePlan } from './record/encoder';
 import { SAMPLE_RATE } from './record/audioRender';
+import { WATERMARK } from './render/compositor';
 import { throwIfAborted, nextTask } from './record/render';
 import type { FacecamSettings } from './settings';
 
 // Optional vertical (1080×1920) composition: the developer's own facecam in one
 // band, the untouched 16:9 gameplay below it (never stretched; at most a slight
-// zoom), optional hook/caption text inside platform safe zones. Facecam comes
+// zoom), optional hook/caption text inside platform safe zones, and the site
+// address in small white text on a bar along the gameplay's bottom edge. Facecam comes
 // from an imported file or the webcam (explicit permission, recorded in sync
 // with gameplay playback). Nothing is generated or synthesised.
 
@@ -34,11 +36,20 @@ export interface VerticalGeometry {
   game: { x: number; y: number; w: number; h: number }; // drawn rect (may extend past the frame by the zoom crop)
   gameVisible: { y: number; h: number };
   hookY: number;
+  /** The bar along the gameplay's bottom edge that carries the site address. */
+  foot: { y: number; h: number };
   captionY: number;
 }
 
 export const HOOK_SIZE = 40;
 export const CAPTION_SIZE = 30;
+/**
+ * The 16:9 gameplay is shown at about half size here, so the address recorded into it is too small to read. A
+ * dark bar covers that strip of the gameplay (its bottom 40 of 1080 px: counter and the small address, nothing
+ * of the game) and shows the address again at this size.
+ */
+const MARK_SIZE = 20;
+const FOOT_BELOW = 10; // how far the bar extends under the gameplay
 const LINE = 1.5;
 
 /** Where everything goes. hookLines/captionLines = wrapped line counts (0 when the text is off). */
@@ -57,10 +68,13 @@ export function verticalGeometry(cfg: FacecamSettings, hasCam: boolean, hookLine
   let y = Math.max(freeTop, top + Math.round((freeBottom - top - gh) / 2));
   if (y + gh > freeBottom) y = Math.max(freeTop, freeBottom - gh);
   if (y + gh > bottom - 8) y = bottom - 8 - gh;
+  const footIn = Math.round((gh * 40) / 1080);
+  const foot = { y: y + gh - footIn, h: footIn + FOOT_BELOW };
+  const textTop = foot.y + foot.h;
   const capH = captionLines * CAPTION_SIZE * LINE;
-  const captionY = Math.min(y + gh + 30, Math.max(y + gh + 12, V_H - safe.bottom - capH - 10));
+  const captionY = Math.min(textTop + 24, Math.max(textTop + 8, V_H - safe.bottom - capH - 10));
   const cam = cfg.position === 'top' ? { x: 0, y: 0, w: V_W, h: camH } : { x: 0, y: V_H - camH, w: V_W, h: camH };
-  return { cam, game: { x: Math.round((V_W - gw) / 2), y, w: gw, h: gh }, gameVisible: { y, h: gh }, hookY, captionY };
+  return { cam, game: { x: Math.round((V_W - gw) / 2), y, w: gw, h: gh }, gameVisible: { y, h: gh }, hookY, foot, captionY };
 }
 
 function wrapLines(ctx: CanvasRenderingContext2D, text: string, size: number, maxW: number): string[] {
@@ -113,7 +127,7 @@ export function drawVertical(
     ctx.drawImage(game, g.game.x, g.game.y, g.game.w, g.game.h);
     ctx.fillStyle = '#0c0a07';
     ctx.fillRect(0, g.game.y - 4, V_W, 4);
-    ctx.fillRect(0, g.game.y + g.game.h, V_W, 4);
+    ctx.fillRect(0, g.foot.y, V_W, g.foot.h);
   }
   if (opts.hasCam && g.cam.h > 0) {
     ctx.fillStyle = '#0c0a07';
@@ -133,6 +147,8 @@ export function drawVertical(
     ctx.fillStyle = '#f5d58b';
     ctx.fillRect(0, cfg.position === 'top' ? g.cam.h - 6 : g.cam.y, V_W, 6);
   }
+  // After the facecam, which can overlap the end of the bar when the gameplay sits right against it.
+  if (game) drawLines(ctx, [WATERMARK], g.foot.y + Math.round((g.foot.h - MARK_SIZE) / 2) + 1, MARK_SIZE, { left: 0, right: 0 }, '#ffffff', 0);
   drawLines(ctx, hookLines, g.hookY, HOOK_SIZE, safe, '#ffcf45');
   drawLines(ctx, capLines, g.captionY, CAPTION_SIZE, safe, '#fff0d0');
   if (opts.safeOverlay) {
@@ -145,7 +161,9 @@ export function drawVertical(
   ctx.restore();
 }
 
-function drawLines(ctx: CanvasRenderingContext2D, lines: string[], y: number, size: number, safe: { left: number; right: number }, color: string): void {
+function drawLines(
+  ctx: CanvasRenderingContext2D, lines: string[], y: number, size: number, safe: { left: number; right: number }, color: string, outline = 4,
+): void {
   if (!lines.length) return;
   ctx.font = `${size}px "Press Start 2P", monospace`;
   ctx.textBaseline = 'top';
@@ -154,7 +172,8 @@ function drawLines(ctx: CanvasRenderingContext2D, lines: string[], y: number, si
   lines.forEach((l, i) => {
     const ly = y + i * size * LINE;
     ctx.fillStyle = '#0c0a07';
-    for (const [dx, dy] of [[4, 4], [-4, 4], [4, -4], [-4, -4], [0, 5], [5, 0], [0, -5], [-5, 0]]) ctx.fillText(l, cx + dx, ly + dy);
+    const o = outline, p = outline * 1.25;
+    if (o) for (const [dx, dy] of [[o, o], [-o, o], [o, -o], [-o, -o], [0, p], [p, 0], [0, -p], [-p, 0]]) ctx.fillText(l, cx + dx, ly + dy);
     ctx.fillStyle = color;
     ctx.fillText(l, cx, ly);
   });
