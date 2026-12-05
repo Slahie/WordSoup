@@ -180,23 +180,17 @@ function kitchenFor(L: GameLayout): Kitchen {
 }
 
 /**
- * The site address in small white text, on every frame (over the end card too). Vertical: directly under the
- * spoon, which lies below the bowl, so it reads as part of the scene and stays above the platform's caption.
- * Landscape: bottom centre of the frame.
+ * The site address in small white text, on every frame (over the end card too), centred horizontally. Vertical:
+ * at the height just under the spoon, which lies below the bowl, so it stays above the platform's caption.
+ * Landscape: at the bottom of the frame.
  */
 function drawWatermark(g: CanvasRenderingContext2D, L: GameLayout, spoon: Rect | null): void {
   const size = L.caption ? 10 : 16;
   const outline: [number, number][] = [[1, 1], [-1, 1], [1, -1], [-1, -1], [0, 2]];
-  let cx = L.view.w / 2;
+  // Always centred across the frame; in vertical clips only its height follows the spoon.
   let baseline = L.view.h - 16;
-  if (L.caption) {
-    baseline = L.caption.y + 16 + size;
-    if (spoon) {
-      cx = spoon.x + spoon.w / 2;
-      baseline = spoon.y + spoon.h + 8 + size;
-    }
-  }
-  rawText(g, WATERMARK, Math.round(cx), Math.round(baseline), `${size}px ${PIXEL}`, 'center', '#ffffff', outline, 0);
+  if (L.caption) baseline = spoon ? spoon.y + spoon.h + 8 + size : L.caption.y + 16 + size;
+  rawText(g, WATERMARK, Math.round(L.view.w / 2), Math.round(baseline), `${size}px ${PIXEL}`, 'center', '#ffffff', outline, 0);
 }
 
 function scanlines(g: CanvasRenderingContext2D, x: number, y: number, w: number, h: number): void {
