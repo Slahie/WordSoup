@@ -1400,6 +1400,14 @@ button {
 
 /* ---------- Croutons & My Kitchen ---------- */
 .pixel-art { display: inline-block; vertical-align: middle; flex: none; }
+/* A crouton and its count at one height. Press Start 2P digits fill the top 7/8 of the font size, so the
+   count's box is cut to that and its font size is 8/7 of the picture: 32px beside 28, 24 beside 21, 16 beside 14. */
+.crouton-count { display: inline-flex; align-items: center; gap: 10px; vertical-align: middle; }
+.crouton-count b { font-family: var(--pixel); font-weight: normal; font-size: 32px; line-height: 1; height: 0.875em; letter-spacing: 0; }
+.crouton-count.md { gap: 8px; }
+.crouton-count.md b { font-size: 24px; }
+.crouton-count.sm { gap: 6px; }
+.crouton-count.sm b { font-size: 16px; }
 .crouton-reward { text-align: center; position: relative; overflow: visible; cursor: default; }
 .crouton-stage { position: relative; display: flex; align-items: center; justify-content: space-between; padding: 10px 18px 4px; min-height: 64px; }
 .crouton-source { line-height: 0; transform-origin: 50% 85%; }
@@ -1408,7 +1416,7 @@ button {
 @keyframes wobble { 0% { transform: translateX(-2px) rotate(-4deg); } 100% { transform: translateX(2px) rotate(4deg); } }
 @keyframes squash { to { transform: scale(1.12, 0.9); } }
 .crouton-fly {
-  position: absolute; left: 26px; top: 18px; z-index: 2; line-height: 0; pointer-events: none;
+  position: absolute; left: 32px; top: 24px; z-index: 2; line-height: 0; pointer-events: none;
   animation: crouton-fly 0.62s cubic-bezier(0.45, 0, 0.7, 1) both;
 }
 @keyframes crouton-fly {
@@ -1417,11 +1425,7 @@ button {
   38% { transform: translate(var(--sx), -46px) scale(1.2) rotate(90deg); }
   100% { transform: translate(var(--dx), var(--dy)) scale(0.6) rotate(220deg); }
 }
-.crouton-jar {
-  display: inline-flex; align-items: center; gap: 8px; padding: 6px 12px;
-  background: #00000055; box-shadow: 0 0 0 3px var(--line);
-  font-family: var(--pixel); font-size: 14px; color: var(--pasta);
-}
+.crouton-jar { display: inline-flex; padding: 10px 12px; background: #00000055; box-shadow: 0 0 0 3px var(--line); color: var(--pasta); }
 .crouton-jar.bump { animation: jar-bump 0.16s ease-out; }
 @keyframes jar-bump { 40% { transform: scale(1.18, 0.86); } 100% { transform: scale(1); } }
 .crouton-gain {
@@ -1442,11 +1446,13 @@ button {
 .mode-kitchen .ready-badge { position: static; display: inline-grid; width: 18px; height: 18px; box-shadow: 0 0 0 2px var(--ink); }
 
 .kitchen-dialog { width: min(560px, calc(100vw - 24px)); }
+/* The word sits on the same line as the bottom of the digits. */
 .kitchen-balance {
-  display: flex; align-items: center; justify-content: center; gap: 12px; margin: 4px 0 6px;
+  display: flex; align-items: flex-end; justify-content: center; gap: 12px; margin: 8px 0 12px;
   font-family: var(--pixel); font-size: 12px; color: var(--muted);
 }
-.kitchen-balance b { font-size: 22px; color: var(--gold); text-shadow: 2px 2px 0 var(--ink); }
+.kitchen-balance > span:last-child { line-height: 1; height: 0.875em; }
+.kitchen-balance b { color: var(--gold); text-shadow: 3px 3px 0 var(--ink); }
 .kitchen-intro { text-align: center; color: var(--muted); margin: 0 0 14px; }
 .upgrade-list { list-style: none; padding: 0; margin: 0; display: grid; gap: 14px; }
 .upgrade-card {
@@ -1470,7 +1476,11 @@ button {
 .pips i.new { animation: pip-pop 0.5s cubic-bezier(0.2, 1.8, 0.4, 1) 0.15s both; }
 @keyframes pip-pop { 0% { transform: scale(0); background: #fff; } 100% { transform: scale(1); } }
 .buy-btn, .upgrade-max { grid-column: 1 / -1; justify-self: stretch; text-align: center; }
-.buy-btn small { display: block; margin-top: 4px; font-size: 8px; color: var(--muted); }
+/* One size whether or not it can be afforded yet, so the word, the crouton and the price always match. */
+.buy-btn { font-size: 16px; padding: 12px 14px 11px; }
+/* The word and the count both start at the top of the row, so their letters line up exactly. */
+.buy-line { display: flex; align-items: flex-start; justify-content: center; gap: 10px; line-height: 1; height: 0.875em; }
+.buy-btn small { display: block; margin-top: 8px; font-size: 8px; line-height: 1; color: var(--muted); }
 .upgrade-max { font-family: var(--pixel); font-size: 10px; color: var(--gold); padding: 8px; }
 /* Level up: the card flashes, stepped light rays turn behind it, sparkles burst and a banner drops in. */
 .upgrade-card.leveled { animation: card-flash 0.6s ease-out; }

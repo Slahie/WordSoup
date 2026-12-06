@@ -35,6 +35,10 @@ const buyErrors: Record<string, [number, string]> = {
 };
 /** Point-earning extra bowls per player per day, for each kind. */
 export const BONUS_CAP = 10;
+const readRoutes = ['profile', 'admin', 'around'];
+const writeRoutes = ['start', 'finish', 'bonus', 'bonusfinish', 'username', 'moderate', 'error', 'share-run', 'buy'];
+/** Every route this API serves. The Pages Function forwards these and nothing else, so a new route needs no second list. */
+export const ROUTES: ReadonlySet<string> = new Set(['leaderboard', 'watch', ...readRoutes, ...writeRoutes]);
 const periods = ['daily', 'weekly', 'all', 'skill', 'points'];
 
 class HttpError extends Error {
@@ -208,8 +212,8 @@ export function makeApi(config: ApiConfig, requestUpstream = fetch) {
         return Response.json(board, { headers: { 'Cache-Control': 'public, max-age=30, s-maxage=60' } });
       }
 
-      const isRead = (route === 'profile' || route === 'admin' || route === 'around') && request.method === 'GET';
-      const isWrite = ['start', 'finish', 'bonus', 'bonusfinish', 'username', 'moderate', 'error', 'share-run', 'buy'].includes(route ?? '') && request.method === 'POST';
+      const isRead = readRoutes.includes(route ?? '') && request.method === 'GET';
+      const isWrite = writeRoutes.includes(route ?? '') && request.method === 'POST';
       if (!isRead && !isWrite) throw new HttpError(404, 'missing', 'Route unavailable.');
 
       const ipBucket = hex(await sign(`ip:${day}:${ip}`)).slice(0, 32);

@@ -456,6 +456,9 @@ try {
       assert.equal((await finished.json()).score, fixture.expected.score);
       assert.equal((await page('profile')).status, 200);
       assert.equal((await page('profile', undefined, 'Bearer not.a.real.session.token')).status, 401);
+      const purchase = await page('buy', { upgrade: 'pot' });
+      assert.equal(purchase.status, 200, 'the Pages Function forwards kitchen purchases to the API');
+      assert.equal((await purchase.json()).levels.pot, 1, 'a finished Daily Bowl pays for a first upgrade');
       assert.equal(dictionaryLoads, 1, 'the isolate keeps the parsed dictionary');
     } finally {
       globalThis.fetch = fetchBefore;

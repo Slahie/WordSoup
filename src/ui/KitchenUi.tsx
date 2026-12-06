@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { audio } from '../audio/audio';
 import { MAX_LEVEL, NO_UPGRADES, UPGRADES, priceOf, type UpgradeId, type Upgrades } from '../game/upgrades';
 import { ApiError, buyUpgrade, onlineEnabled, type KitchenState } from '../online/client';
@@ -10,6 +10,19 @@ import { PixelArt, type ArtName } from './PixelArt';
 // Croutons, the kitchen shop and the moments that reward them. The pacing follows what makes
 // reward screens satisfying (a beat of anticipation, rewards revealed one at a time, each landing
 // with a sound and a bump, a big number to finish) but stays short and can be tapped through.
+
+/**
+ * A crouton with a count beside it, the digits exactly as tall as the bread.
+ * lg is the kitchen's balance, md the jar on the results screen, sm a price.
+ */
+function CroutonCount({ size, children }: { size: 'lg' | 'md' | 'sm'; children: ReactNode }) {
+  return (
+    <span className={`crouton-count ${size}`}>
+      <PixelArt name={size === 'lg' ? 'crouton' : 'croutonSmall'} scale={size === 'md' ? 3 : 2} />
+      <b>{children}</b>
+    </span>
+  );
+}
 
 /** A number that rolls to its new value, ticking as it goes. */
 export function RollingNumber({ value, quiet = false }: { value: number; quiet?: boolean }) {
@@ -99,12 +112,11 @@ export function CroutonReward({ croutons, balance, fresh, onKitchen }: {
             style={{ '--dx': `${path.dx}px`, '--dy': `${path.dy}px`, '--sx': `${(i % 2 ? 1 : -1) * (14 + (i * 23) % 40)}px`,
               animationDelay: `${i * 0.11}s` } as CSSProperties}
             onAnimationEnd={() => { audio.crunch(i); setLanded((n) => n + 1); }}>
-            <PixelArt name="crouton" scale={2} />
+            <PixelArt name="croutonSmall" scale={3} />
           </span>
         ))}
         <span className={`crouton-jar ${landed && !done ? 'bump' : ''}`} key={landed} ref={jarRef}>
-          <PixelArt name="crouton" scale={2} />
-          <b>{counted.toLocaleString()}</b>
+          <CroutonCount size="md">{counted.toLocaleString()}</CroutonCount>
         </span>
       </div>
       {done && <div className="crouton-gain">+{croutons} <small>{croutons === 1 ? 'crouton' : 'croutons'}</small></div>}
@@ -161,8 +173,8 @@ export function KitchenDialog({ onClose }: { onClose: () => void }) {
         <button type="button" className="btn close-btn" onClick={onClose}>Close</button>
       </header>
       <div className="kitchen-balance" aria-live="polite">
-        <PixelArt name="crouton" scale={3} />
-        <span><b><RollingNumber value={croutons} quiet /></b> croutons</span>
+        <CroutonCount size="lg"><RollingNumber value={croutons} quiet /></CroutonCount>
+        <span>{croutons === 1 ? 'crouton' : 'croutons'}</span>
       </div>
       <p className="kitchen-intro">
         {!onlineEnabled ? 'Upgrades need an internet connection.'
@@ -197,7 +209,7 @@ export function KitchenDialog({ onClose }: { onClose: () => void }) {
               {price === null ? <span className="upgrade-max">Fully upgraded</span> : (
                 <button className={`btn ${short <= 0 && kitchen ? 'btn-primary' : ''} buy-btn`} disabled={!kitchen || short > 0 || busy !== null}
                   onClick={() => { void buy(u.id); }}>
-                  {busy === u.id ? 'Cooking…' : <>Upgrade <PixelArt name="croutonSmall" scale={2} /> {price}</>}
+                  <span className="buy-line">{busy === u.id ? 'Cooking…' : <>Upgrade <CroutonCount size="sm">{price}</CroutonCount></>}</span>
                   {kitchen && short > 0 && <small>Need {short} more</small>}
                 </button>
               )}

@@ -1,6 +1,8 @@
-// Full-colour pixel art for the kitchen: each picture is a 16×16 grid (the small crouton is 8×8),
-// one character per pixel, drawn as crisp SVG rectangles. Light comes from the top left; outlines
-// are a dark shade of the object's own colour rather than black, which keeps them warm.
+// Full-colour pixel art for the kitchen: each picture is a 16×16 grid, one character per pixel,
+// drawn as crisp SVG rectangles. Light comes from the top left; outlines are a dark shade of the
+// object's own colour rather than black, which keeps them warm.
+// The croutons are 14×14 and 7×7 with no empty edge: a count beside one is set to the same height
+// (see .crouton-count), which only works if the bread fills its picture.
 
 interface Art { rows: string[]; colors: Record<string, string> }
 
@@ -10,27 +12,25 @@ export const ART = {
   crouton: {
     colors: BREAD,
     rows: [
-      '................',
-      '................',
-      '...oooooooooo...',
-      '..ohhhhhhhhhlo..',
-      '.ohhllllllllllo.',
-      '.ohllmlllgllllo.',
-      '.ohlllllllmlllo.',
-      '.ohlglllllllllo.',
-      '.ollllmllllglmo.',
-      '.olmllllllllmmo.',
-      '.osmmmmmmmmmmso.',
-      '.ossmsssssmssdo.',
-      '.osssssmssssddo.',
-      '.odssssssssdddo.',
-      '..oddddddddddo..',
-      '...oooooooooo...',
+      '..oooooooooo..',
+      '.ohhhhhhhhhlo.',
+      'ohhllllllllllo',
+      'ohllmlllgllllo',
+      'ohlllllllmlllo',
+      'ohlglllllllllo',
+      'ollllmllllglmo',
+      'olmllllllllmmo',
+      'osmmmmmmmmmmso',
+      'ossmsssssmssdo',
+      'osssssmssssddo',
+      'odssssssssdddo',
+      '.oddddddddddo.',
+      '..oooooooooo..',
     ],
   },
   croutonSmall: {
     colors: BREAD,
-    rows: ['.oooooo.', 'ohhllllo', 'ohlglmlo', 'ollllllo', 'ommmmmso', 'ossmssdo', 'odsssddo', '.oooooo.'],
+    rows: ['.ooooo.', 'ohhlllo', 'ohlgllo', 'ollllmo', 'ommmmso', 'ossmsdo', '.ooooo.'],
   },
   bowl: {
     colors: {

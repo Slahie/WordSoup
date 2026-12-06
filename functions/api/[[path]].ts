@@ -1,5 +1,5 @@
 import blockedNames from '../../scripts/blocklist.txt';
-import { makeApi } from '../../server/api';
+import { ROUTES, makeApi } from '../../server/api';
 import { easternDateKey } from '../../src/game/daily';
 import { DICTIONARY_FILE } from '../../src/game/rules';
 
@@ -17,7 +17,6 @@ interface Env {
   ASSETS?: { fetch(input: Request | string | URL): Promise<Response> };
 }
 
-const routes = new Set(['leaderboard', 'profile', 'admin', 'start', 'finish', 'bonus', 'bonusfinish', 'around', 'username', 'moderate', 'error', 'share-run', 'watch']);
 const error = (status: number, code: string, message: string) => Response.json({ code, error: message }, {
   status, headers: { 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' },
 });
@@ -47,7 +46,7 @@ export async function onRequest({ request, env, waitUntil }: {
 }): Promise<Response> {
   const url = new URL(request.url);
   const route = url.pathname.split('/').at(-1) ?? '';
-  if (url.pathname !== `/api/${route}` || !routes.has(route)) return error(404, 'missing', 'Route unavailable.');
+  if (url.pathname !== `/api/${route}` || !ROUTES.has(route)) return error(404, 'missing', 'Route unavailable.');
   const origin = request.headers.get('Origin');
   if (request.method !== 'GET' && origin !== url.origin) return error(403, 'origin', 'Request origin is not allowed.');
   if (Number(request.headers.get('content-length')) > 1_200_000) return error(413, 'size', 'Request is too large.');
