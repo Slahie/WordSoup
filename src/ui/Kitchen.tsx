@@ -21,8 +21,12 @@ export function sameLayout(a: SceneLayout, b: SceneLayout): boolean {
 
 export function KitchenBackground({ layout, vp, scanlines }: { layout: SceneLayout; vp: Viewport; scanlines: boolean }) {
   const ref = useRef<HTMLCanvasElement>(null);
+  // Layout often changes several times in one frame while the screen settles: draw only the last.
   useEffect(() => {
-    renderKitchen(ref.current!, { width: vp.w, height: vp.h, dpr: vp.dpr, scale: layout.scale, bowl: layout.bowl, keepOut: layout.keepOut });
+    const id = requestAnimationFrame(() => {
+      if (ref.current) renderKitchen(ref.current, { width: vp.w, height: vp.h, dpr: vp.dpr, scale: layout.scale, bowl: layout.bowl, keepOut: layout.keepOut });
+    });
+    return () => cancelAnimationFrame(id);
   }, [layout, vp]);
   return (
     <div className={`kitchen-wrap ${scanlines ? 'scan' : ''}`} aria-hidden="true">

@@ -3,8 +3,9 @@ import type { Dictionary } from './dictionary';
 import { createBowl, type BowlSetup } from './letters';
 import { World, type Body } from './physics';
 import { stream } from './rng';
+import { NO_UPGRADES, comboWindow, flowScale, gameSeconds, type Upgrades } from './upgrades';
 import {
-  COMBO_MULTIPLIERS, COMBO_WINDOW_SECONDS, GAME_SECONDS, LETTER_RADIUS, MIN_WORD_LENGTH, PHYSICS,
+  COMBO_MULTIPLIERS, LETTER_RADIUS, MIN_WORD_LENGTH, PHYSICS,
   RULES_VERSION, SLOWMO_RELEASE_SECONDS, SLOWMO_SCALE, basePoints, comboMultiplier, letterBonus,
   motionAt, phaseIndexAt, scoreWord, type WordScore,
 } from './rules';
@@ -27,6 +28,8 @@ export interface SessionOptions {
   mode: SessionMode;
   seed: number;
   dict: Dictionary | null;
+  /** Kitchen upgrades for this bowl. The Daily Bowl, 1v1 and attract bowls never have any. */
+  upgrades?: Upgrades;
 }
 
 export type SessionEvent =
@@ -72,6 +75,12 @@ export class GameSession {
   readonly world: World;
   readonly setup: BowlSetup;
   readonly timed: boolean;
+  readonly upgrades: Upgrades;
+  /** Length of this bowl in seconds (90, plus the Bigger Pot). */
+  readonly duration: number;
+  /** Seconds a hot streak waits for the next word. */
+  readonly comboWindow: number;
+  private readonly flowScale: number;
   status: SessionStatus = 'ready';
   paused = false;
 
@@ -104,6 +113,10 @@ export class GameSession {
     this.mode = opts.mode;
     this.dict = opts.dict;
     this.timed = opts.mode !== 'attract';
+    this.upgrades = opts.upgrades ?? NO_UPGRADES;
+    this.duration = gameSeconds(this.upgrades);
+    this.comboWindow = comboWindow(this.upgrades);
+    this.flowScale = flowScale(this.upgrades);
     this.setup = createBowl(opts.seed, opts.dict && opts.mode !== 'attract' ? opts.dict.goldenCandidates : null);
     this.world = new World(stream(opts.seed, 'flow').next() * 2 ** 31);
     this.spawnRng = stream(opts.seed, 'spawn');
@@ -124,7 +137,7 @@ export class GameSession {
   }
 
   get timeLeft(): number {
-    return Math.max(0, GAME_SECONDS - this.elapsed);
+    return Math.max(0, this.duration - this.elapsed);
   }
   /** Interpolation factor between the previous and current physics step. */
   get alpha(): number {
@@ -169,12 +182,12 @@ export class GameSession {
         this.phase = ph;
         this.emit({ type: 'phase', index: ph });
       }
-      if (this.elapsed >= GAME_SECONDS) {
+      if (this.elapsed >= this.duration) {
         this.end();
         return;
       }
     }
-    this.world.flow.motion = this.timed ? motionAt(this.elapsed) : 1;
+    this.world.flow.motion = this.timed ? motionAt(this.elapsed) * this.flowScale : 1;
 
     // World clock: exactly 10% while selecting, eased back to 100% on release.
     if (this.selecting) {
@@ -313,7 +326,7 @@ export class GameSession {
     const comboUp = level > 1;
     this.score += score.total;
     this.comboLevel = level;
-    this.comboTimer = COMBO_WINDOW_SECONDS;
+    this.comboTimer = this.comboWindow;
     this.maxComboLevel = Math.max(this.maxComboLevel, level);
     if (golden) this.goldenFound = true;
     const found: FoundWord = { word: lower, points: score.total, tier, comboLevel: level, golden, t: this.elapsed };

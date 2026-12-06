@@ -12,6 +12,8 @@ import { useNow } from './hooks';
 import { Icon } from './Icon';
 import type { SceneLayout } from './Kitchen';
 import { PastaWord, pastaWordWidth } from './PastaWord';
+import { canAffordUpgrade } from './KitchenUi';
+import { useMe } from '../online/me';
 
 interface Props {
   vp: Viewport;
@@ -20,7 +22,8 @@ interface Props {
   record: DailyRecord | null;
   onStart: () => void;
   starting: boolean;
-  onUnranked?: () => void;
+  /** Opens the kitchen upgrade shop (online only). */
+  onKitchen?: () => void;
   onOnline: (screen: 'leaderboard' | 'account') => void;
   pending: boolean;
   restoring: boolean;
@@ -47,6 +50,7 @@ export function TitleScreen(p: Props) {
   const [engineReady, setEngineReady] = useState(false);
   const [mid, setMid] = useState<{ w: number; h: number } | null>(null);
   useNow(1000);
+  const upgradeReady = canAffordUpgrade(useMe(false)?.kitchen);
 
   // Three zones: the title pinned to the top, the buttons pinned to the bottom, and
   // the bowl filling everything in between, sized from the measured space.
@@ -171,9 +175,11 @@ export function TitleScreen(p: Props) {
         </div>
 
         <div className="modes" data-keep>
-          {p.onUnranked && (
-            <button className="btn" onClick={p.onUnranked} disabled={p.dictState !== 'ready' || p.starting}>
-              <Icon name="bowl" size={2} /> Practice
+          {p.onKitchen && (
+            <button className="btn mode-kitchen" onClick={p.onKitchen}>
+              {upgradeReady
+                ? <span className="ready-badge" role="img" aria-label="Upgrade ready:"><Icon name="up" size={2} /></span>
+                : <Icon name="pot" size={2} />} My Kitchen
             </button>
           )}
           <button className="btn" onClick={() => p.onOnline('leaderboard')}><Icon name="trophy" size={2} /> Leaderboard</button>
@@ -186,7 +192,7 @@ export function TitleScreen(p: Props) {
             ? "Couldn't load the dictionary. Check your connection."
             : played
               ? `NEXT DAILY BOWL IN ${formatCountdown(secondsUntilNextBowl())}`
-              : p.onUnranked ? 'Your first online bowl today counts for the leaderboard.' : 'Daily scores are saved on this device.'}
+              : p.onKitchen ? 'Your first game each day is the Daily Bowl. After that, your kitchen upgrades kick in.' : 'Daily scores are saved on this device.'}
         </div>
         <div className="title-credit" data-keep>
           <span>Slahie Studios</span>

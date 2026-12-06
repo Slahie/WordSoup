@@ -5,7 +5,8 @@ import { rarityName } from '../game/engine';
 import type { RunSummary } from '../game/session';
 import { ApiError, sendPending, type BonusTicket, type RankedResult, type Ticket } from '../online/client';
 import type { ReplayEvent } from '../game/ranked';
-import { noteLifetime } from '../online/me';
+import { noteLifetime, refreshMe, useMe } from '../online/me';
+import { onlineEnabled } from '../online/client';
 import { AwardLine, PointsPanel, useBonusClaim } from './PointsPanel';
 import { PlacementLadder } from './PlacementLadder';
 import { showPostGameAd } from '../online/ads';
@@ -19,6 +20,7 @@ import { RunShare } from './RunShare';
 import type { RunVideo } from './run-video';
 import { rectOf } from './TitleScreen';
 import { ResultAds } from './ResultAds';
+import { CroutonReward } from './KitchenUi';
 
 interface Props {
   vp: Viewport;
@@ -39,6 +41,9 @@ interface Props {
   events?: ReplayEvent[];
   video?: RunVideo;
   onLeaderboard: () => void;
+  /** Opens the account dialog; `name` jumps straight to the username field. */
+  onAccount: (focus?: 'name') => void;
+  onKitchen: () => void;
   onMenu: () => void;
   onLayout: (l: SceneLayout) => void;
   toast: (msg: string) => void;
@@ -70,6 +75,8 @@ export function ResultsScreen(p: Props) {
 
   const practice = p.mode === 'practice';
   const points = useBonusClaim(p.bonus, p.events);
+  // Croutons come with the verified award, from the Daily's ranking or an extra bowl's points.
+  const award = rank ?? (points.claim.state === 'done' ? points.claim.award : null);
   const top = rank ? Math.ceil(rank.rank * 100 / rank.players) : null;
   // The server's streak (verified ranked days) once it is known; this device's count until then.
   const streak = rank?.streak ?? p.streak;
@@ -85,7 +92,7 @@ export function ResultsScreen(p: Props) {
     setRankError('');
     try {
       const result = await sendPending(p.ticket.id);
-      if (result.lifetime != null) noteLifetime(result.lifetime);
+      if (result.lifetime != null) noteLifetime(result.lifetime, result.balance);
       setRank(result);
     } catch (error) {
       setRankRetry(!(error instanceof ApiError) || !['replay', 'closed', 'ticket', 'pending'].includes(error.code));
@@ -144,12 +151,12 @@ export function ResultsScreen(p: Props) {
     <div className="screen results">
       <div className="col" ref={colRef}>
         <h1>
-          {practice ? 'PRACTICE BOWL' : `THE DAILY BOWL ${formatBowlNumber(p.bowl)}`}
+          {practice ? 'KITCHEN BOWL' : `THE DAILY BOWL ${formatBowlNumber(p.bowl)}`}
           {practice && (
             <>
               <br />
               <span style={{ color: p.bonus ? 'var(--gold)' : 'var(--broth-hi)', fontSize: 9 }}>
-                {p.bonus ? 'EARNS LIFETIME POINTS' : 'NOT RANKED'}
+                {p.bonus ? 'EARNS POINTS AND CROUTONS' : 'JUST FOR FUN'}
               </span>
             </>
           )}
@@ -161,6 +168,9 @@ export function ResultsScreen(p: Props) {
           </span>
           <span className="label">{p.outcome?.newBest && s.score > 0 ? 'NEW PERSONAL BEST!' : 'POINTS'}</span>
         </div>
+
+        {award?.croutons != null && award.balance != null &&
+          <CroutonReward croutons={award.croutons} balance={award.balance} fresh={p.fresh} onKitchen={p.onKitchen} />}
 
         {practice && p.bonus ? <PointsPanel {...points} /> : (
         <div className={`panel rank ${rank?.newBest || rank?.climbed ? 'rank-earned' : ''}`} aria-live="polite">
@@ -182,6 +192,8 @@ export function ResultsScreen(p: Props) {
           <button className="btn" onClick={p.onLeaderboard}>Leaderboard</button>
         </div>
         )}
+
+        <SaveScore onAccount={p.onAccount} />
 
         {s.golden && (
           <div className="panel golden">
@@ -247,7 +259,7 @@ export function ResultsScreen(p: Props) {
         {card && <img className="share-preview" src={card} alt="Your Word Soup share card" />}
         <div className="buttons">
           <button className="btn" disabled={leaving || p.starting} onClick={() => { void leave(p.onPractice); }}>
-            {p.starting ? 'Serving…' : 'New bowl'}
+            {p.starting ? 'Serving…' : 'Play again'}
           </button>
           <button className="btn" disabled={leaving} onClick={() => { void leave(p.onMenu); }}>
             Menu
@@ -257,6 +269,30 @@ export function ResultsScreen(p: Props) {
           NEXT BOWL IN {formatCountdown(secondsUntilNextBowl())}
         </p>
         {rank && p.fresh && <ResultAds />}
+      </div>
+    </div>
+  );
+}
+
+/** Shown only to guests (no session, or an anonymous one): log in, or pick a username. */
+function SaveScore({ onAccount }: { onAccount: (focus?: 'name') => void }) {
+  const me = useMe();
+  const [checked, setChecked] = useState(false);
+  // Wait for the profile check, so signed-in players never see the panel flash.
+  useEffect(() => {
+    let active = true;
+    void refreshMe().then(() => { if (active) setChecked(true); });
+    return () => { active = false; };
+  }, []);
+  if (!onlineEnabled || !checked || me?.registered) return null;
+  const unnamed = !!me && me.username.startsWith('guest_');
+  return (
+    <div className="panel save-score">
+      <div className="label">Keep your score</div>
+      <p>Log in to keep your points, streak and rank, and play from any device.</p>
+      <div className="buttons">
+        <button className="btn btn-primary" onClick={() => { audio.click(); onAccount(); }}>Log in</button>
+        {unnamed && <button className="btn" onClick={() => { audio.click(); onAccount('name'); }}>Pick a username</button>}
       </div>
     </div>
   );

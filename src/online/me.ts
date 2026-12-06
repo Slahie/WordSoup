@@ -1,5 +1,5 @@
 import { useEffect, useSyncExternalStore } from 'react';
-import { currentSession, getProfile, onlineEnabled, type PlayerProfile } from './client';
+import { currentSession, getProfile, onlineEnabled, type KitchenState, type PlayerProfile } from './client';
 
 /**
  * The signed-in player's profile, shared by the home screen, leaderboard and results.
@@ -16,9 +16,20 @@ function set(next: PlayerProfile | null) {
   for (const fn of listeners) fn();
 }
 
+/** Supabase keeps the session under this key (client.ts `storageKey`). */
+const AUTH_KEY = 'wordsoup:auth';
+
+function noStoredSession(): boolean {
+  try {
+    return localStorage.getItem(AUTH_KEY) === null && !new URLSearchParams(location.search).has('code');
+  } catch { return false; }
+}
+
 export function refreshMe(force = false): Promise<void> {
   if (!onlineEnabled) return Promise.resolve();
   if (!force && Date.now() - fetchedAt < FRESH_MS) return Promise.resolve();
+  // Never been online in this browser: no profile, and no need to download the auth library to learn that.
+  if (noStoredSession()) { set(null); return Promise.resolve(); }
   inflight ??= (async () => {
     try {
       const session = await currentSession();
@@ -35,16 +46,24 @@ export function rememberMe(profile: PlayerProfile) {
   set(profile);
 }
 
-/** Apply a fresh lifetime total straight from a verified result. */
-export function noteLifetime(points: number) {
-  if (value) set({ ...value, points });
+/** Apply a fresh lifetime total (and crouton balance) straight from a verified result. */
+export function noteLifetime(points: number, croutons?: number) {
+  if (!value) { void refreshMe(true); return; }
+  const kitchen = croutons != null && value.kitchen ? { ...value.kitchen, croutons } : value.kitchen;
+  set({ ...value, points, kitchen });
 }
 
-export function useMe(): PlayerProfile | null {
+/** Apply the kitchen as a purchase left it. */
+export function noteKitchen(kitchen: KitchenState) {
+  if (value) set({ ...value, kitchen });
+}
+
+/** `refresh: false` reads what is already known without asking the server (the title screen). */
+export function useMe(refresh = true): PlayerProfile | null {
   const me = useSyncExternalStore(
     (fn) => { listeners.add(fn); return () => { listeners.delete(fn); }; },
     () => value,
   );
-  useEffect(() => { void refreshMe(); }, []);
+  useEffect(() => { if (refresh) void refreshMe(); }, [refresh]);
   return me;
 }

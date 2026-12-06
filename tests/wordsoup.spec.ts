@@ -322,7 +322,14 @@ test('guest ranked result retries after a connection failure and shows the serve
   await expect(page.getByText('New ranked personal best!')).toBeVisible();
   expect(recordedScore).toBeGreaterThan(0);
   expect(submissions).toBe(2);
-  await page.clock.resume();
+  // Guests get a log-in shortcut under the scorecard; this one already has a name.
+  const saveScore = page.locator('.save-score');
+  await expect(saveScore.getByRole('button', { name: 'Log in' })).toBeVisible();
+  await expect(saveScore.getByRole('button', { name: 'Pick a username' })).toHaveCount(0);
+  await page.clock.resume(); // the auth client waits on timers
+  await saveScore.getByRole('button', { name: 'Log in' }).click();
+  await expect(page.getByRole('heading', { name: 'Save your progress' })).toBeVisible();
+  await page.getByRole('button', { name: 'Close' }).click();
   await page.reload();
   await page.getByRole('button', { name: 'Account' }).click();
   await expect(page.getByText('soup_taster')).toBeVisible();
@@ -338,6 +345,7 @@ test('practice bowls come from the server and earn verified lifetime points', as
   let clipType = '';
   let clip: Buffer | null = null;
   const mediaHost = 'https://clips.supabase.co';
+  let kitchen = { croutons: 3, earned: 3, levels: { pot: 0, simmer: 0, stove: 0, basket: 0 } };
   const now = new Date('2026-12-01T19:00:00Z');
   await page.clock.install({ time: now });
   await page.clock.pauseAt(new Date(now.getTime() + 1000));
@@ -370,7 +378,20 @@ test('practice bowls come from the server and earn verified lifetime points', as
       expect(replay.score).toBeGreaterThan(0); // the drag only scores on the server's bowl
       verified = replay.score;
       const points = Math.floor(replay.score * 1.1);
-      return route.fulfill({ json: { id: bonusId, kind: 'practice', score: replay.score, points, multiplier: 1.1, streak: 3, lifetime: 9990 + points } });
+      return route.fulfill({ json: { id: bonusId, kind: 'practice', score: replay.score, points, multiplier: 1.1, streak: 3, lifetime: 9990 + points,
+        croutons: 3, balance: 3 } });
+    }
+    // Today's Daily is already used up, so the main button serves a kitchen bowl.
+    if (url.pathname.endsWith('/start')) return route.fulfill({ status: 409, json: { code: 'attempt', error: 'Already started' } });
+    if (url.pathname.endsWith('/leaderboard')) return route.fulfill({ json: { rows: [], more: false } });
+    if (url.pathname.endsWith('/profile')) return route.fulfill({ json: {
+      username: 'me', registered: false, games: 2, words: 3, best: verified, division: null, rating: null, admin: false, history: [],
+      points: 9990 + Math.floor(verified * 1.1), kitchen,
+    } });
+    if (url.pathname.endsWith('/buy')) {
+      expect(route.request().postDataJSON()).toEqual({ upgrade: 'pot' });
+      kitchen = { croutons: kitchen.croutons - 2, earned: 3, levels: { ...kitchen.levels, pot: 1 } };
+      return route.fulfill({ json: kitchen });
     }
     if (url.pathname.endsWith('/around')) {
       const rows = [[1, 'chef_mo', 912000], [2, 'ladle_lord', 640000], [3, 'brothy', 410500],
@@ -399,9 +420,9 @@ test('practice bowls come from the server and earn verified lifetime points', as
     return route.fulfill({ status: 503, json: { code: 'unavailable', error: 'Offline' } });
   });
   await page.goto('/');
-  const practice = page.getByRole('button', { name: 'Practice', exact: true });
-  await expect(practice).toBeEnabled();
-  await practice.evaluate((button: HTMLButtonElement) => button.click());
+  const start = page.getByRole('button', { name: 'Start cooking' });
+  await expect(start).toBeEnabled();
+  await start.evaluate((button: HTMLButtonElement) => button.click());
   await expect(page.locator('.game .bowl-wrap canvas')).toBeVisible();
   await expect(page.locator('.game .bowl-status')).toHaveCount(0);
   await page.clock.runFor(1400);
@@ -415,7 +436,7 @@ test('practice bowls come from the server and earn verified lifetime points', as
   await page.screenshot({ path: 'test-results/game-portrait.png' });
   await page.setViewportSize({ width: 1280, height: 720 });
   await page.clock.runFor(92_500);
-  await expect(page.getByText('EARNS LIFETIME POINTS')).toBeVisible();
+  await expect(page.getByText('EARNS POINTS AND CROUTONS')).toBeVisible();
   await page.clock.runFor(2500); // the first send is spread by up to 2 s
   await expect.poll(() => verified).toBeGreaterThan(0);
   await expect(page.getByText(`+${Math.floor(verified * 1.1).toLocaleString()}`, { exact: false })).toBeVisible();
@@ -425,6 +446,16 @@ test('practice bowls come from the server and earn verified lifetime points', as
   const ladder = page.getByRole('list', { name: 'Lifetime leaderboard around you' });
   await expect(ladder.locator('li.me')).toContainText('You');
   await expect(page.getByText('#42', { exact: true })).toBeVisible();
+  // Croutons pour into the jar; a tap skips to the total.
+  const reward = page.locator('.crouton-reward');
+  await expect(reward).toBeVisible();
+  await reward.scrollIntoViewIfNeeded();
+  await page.clock.runFor(600); // the bowl's wobble, then the croutons pour (in real time)
+  await page.waitForTimeout(300);
+  await page.screenshot({ path: 'test-results/crouton-pour.png' });
+  await reward.click();
+  await expect(reward.locator('.crouton-gain')).toContainText('+3');
+  await expect(reward.getByText('Spend them on kitchen upgrades', { exact: false })).toBeVisible();
   await page.clock.runFor(2000);
   await page.screenshot({ path: 'test-results/practice-points.png' });
   await page.setViewportSize({ width: 390, height: 844 });
@@ -435,6 +466,17 @@ test('practice bowls come from the server and earn verified lifetime points', as
   await page.screenshot({ path: 'test-results/results-landscape.png' });
   await page.setViewportSize({ width: 390, height: 844 });
   await page.clock.resume();
+  await reward.getByRole('button', { name: 'Upgrade my kitchen' }).click();
+  const shop = page.getByRole('dialog', { name: 'My Kitchen' });
+  const pot = shop.locator('.upgrade-card').filter({ hasText: 'Bigger Pot' });
+  await expect(pot.getByText('Now: 90 seconds per game')).toBeVisible();
+  await expect(shop.locator('.upgrade-card').filter({ hasText: 'Low Flame' }).getByRole('button')).toBeEnabled();
+  await pot.getByRole('button', { name: /Upgrade/ }).click();
+  await expect(pot.getByText('Level 1 of 5')).toBeVisible();
+  await expect(pot.getByText('Now: 95 seconds per game')).toBeVisible();
+  await expect(shop.locator('.upgrade-card').filter({ hasText: 'Low Flame' }).getByText('Need 1 more')).toBeVisible();
+  await page.screenshot({ path: 'test-results/kitchen-levelup.png' });
+  await shop.getByRole('button', { name: 'Close' }).click();
   await page.getByRole('button', { name: 'Share result' }).click();
   const share = page.getByRole('dialog', { name: 'Share result' });
   await expect(share.getByRole('link', { name: 'Save video' })).toHaveAttribute('download', /^word-soup-run\.(mp4|webm)$/);

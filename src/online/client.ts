@@ -1,5 +1,6 @@
 import type { Session, SupabaseClient } from '@supabase/supabase-js';
 import { RANKED_VERSION, type ReplayEvent } from '../game/ranked';
+import { cleanUpgrades, type UpgradeId, type Upgrades } from '../game/upgrades';
 import { captchaToken } from './captcha';
 
 export { CaptchaCancelled } from './captcha';
@@ -11,14 +12,18 @@ let client: Promise<SupabaseClient> | undefined;
 let guest: Promise<Session> | undefined;
 
 export interface Ticket { id: string; seed: number; day: string; rules: number; player: string }
-/** Lifetime points awarded for one verified bowl. */
-export interface Award { points: number; multiplier: number; streak: number; lifetime: number }
+/** Lifetime points (and croutons) awarded for one verified bowl. */
+export interface Award { points: number; multiplier: number; streak: number; lifetime: number; croutons?: number; balance?: number }
+/** A player's croutons and kitchen upgrade levels. */
+export interface KitchenState { croutons: number; earned: number; levels: Upgrades }
 export interface RankedResult extends Partial<Award> {
   id: string; score: number; rank: number; players: number; newBest: boolean; best: number; climbed: number;
 }
 /** An extra bowl. Without an id it is still a fresh bowl, it just earns no points (daily allowance used). */
 export interface BonusTicket {
   id: string | null; seed: number; sig?: string; kind: 'practice' | 'versus'; remaining: number; cap: number; player: string;
+  /** Kitchen upgrade levels the server will replay this bowl with. */
+  upgrades: Upgrades;
 }
 export interface BonusResult extends Award { id: string; kind: 'practice' | 'versus'; score: number }
 export type Period = 'daily' | 'weekly' | 'all' | 'skill' | 'points';
@@ -31,6 +36,7 @@ export interface PlayerProfile {
   best: number; games: number; words: number; admin: boolean;
   points?: number; pointGames?: number; streak?: number; multiplier?: number;
   bonusToday?: { practice: number; versus: number };
+  kitchen?: KitchenState;
   history: { day: string; score: number; points?: number | null; summary: { wordCount: number; longest: string; maxCombo: number; goldenFound: boolean } }[];
 }
 export interface AdminReport {
@@ -165,7 +171,7 @@ export async function startBonus(kind: 'practice' | 'versus', signal?: AbortSign
   const ticket = await api<Omit<BonusTicket, 'player'>>('bonus', {
     session, signal, body: { version: RANKED_VERSION, kind, source: trafficSource(), ...shared },
   });
-  return { ...ticket, player: session.user.id };
+  return { ...ticket, upgrades: cleanUpgrades(ticket.upgrades), player: session.user.id };
 }
 
 /** Submit an extra bowl's replay. Waits out the server's 90-second clock if we finish a moment early. */
@@ -273,6 +279,13 @@ export interface Around {
 export const getAround = (session: Session, period: 'daily' | 'points') => api<Around | null>(`around?period=${period}`, { session });
 export const getProfile = (session: Session, offset: number) => api<PlayerProfile>(`profile?offset=${offset}`, { session });
 export const setUsername = (session: Session, name: string) => api<{ username: string }>('username', { session, body: { name } });
+/** Buys the next level of an upgrade with croutons. */
+export async function buyUpgrade(upgrade: UpgradeId): Promise<KitchenState> {
+  const session = await currentSession();
+  if (!session) throw new ApiError(409, 'buy', 'Play a game to earn your first croutons.');
+  const kitchen = await api<KitchenState>('buy', { session, body: { upgrade } });
+  return { ...kitchen, levels: cleanUpgrades(kitchen.levels) };
+}
 export const getAdmin = (session: Session) => api<AdminReport>('admin', { session });
 export const moderate = (session: Session, id: string, action: string) => api<{ ok: boolean }>('moderate', { session, body: { id, action } });
 

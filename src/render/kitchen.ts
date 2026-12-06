@@ -27,7 +27,39 @@ function disc(ctx: CanvasRenderingContext2D, cx: number, cy: number, r: number, 
     }
 }
 
+// Every piece below is drawn pixel by pixel, and the title screen re-lays out several times while
+// fonts and the word list arrive. Each piece is drawn once and stamped from then on.
+const props = new Map<Function, Map<string, Prop>>();
+/** A prop from the cache; the same maker and arguments always draw the same pixels. */
+function cached<A extends number[]>(make: (...args: A) => Prop, ...args: A): Prop {
+  let byArgs = props.get(make);
+  if (!byArgs) props.set(make, byArgs = new Map());
+  const key = args.join(',');
+  let p = byArgs.get(key);
+  if (!p) byArgs.set(key, p = make(...args));
+  return p;
+}
+
+const stamps = new Map<string, HTMLCanvasElement>();
+/** Draws `paint` once into a cached canvas whose origin sits `pad` px in, then stamps it at (x, y). */
+function stamp(ctx: CanvasRenderingContext2D, key: string, x: number, y: number, pad: number, size: number,
+  paint: (c: CanvasRenderingContext2D) => void): void {
+  let c = stamps.get(key);
+  if (!c) {
+    c = makeCanvas(size, size);
+    const sctx = c.getContext('2d')!;
+    sctx.translate(pad, pad);
+    paint(sctx);
+    stamps.set(key, c);
+  }
+  ctx.drawImage(c, x - pad, y - pad);
+}
+
 function shaker(ctx: CanvasRenderingContext2D, cx: number, cy: number, dark: boolean): void {
+  stamp(ctx, `shaker:${dark}`, cx, cy, 7, 7 * 2 + 4, (c) => shakerArt(c, 0, 0, dark));
+}
+
+function shakerArt(ctx: CanvasRenderingContext2D, cx: number, cy: number, dark: boolean): void {
   disc(ctx, cx + 1, cy + 2, 7, () => 'rgba(0,0,0,0.45)');
   disc(ctx, cx, cy, 7, (dx, dy, d) => {
     if (d > 6.4) return '#141412';
@@ -39,6 +71,10 @@ function shaker(ctx: CanvasRenderingContext2D, cx: number, cy: number, dark: boo
 }
 
 function mat(ctx: CanvasRenderingContext2D, cx: number, cy: number, r: number): void {
+  stamp(ctx, `mat:${r}`, cx, cy, r, r * 2 + 5, (c) => matArt(c, 0, 0, r));
+}
+
+function matArt(ctx: CanvasRenderingContext2D, cx: number, cy: number, r: number): void {
   disc(ctx, cx + 2, cy + 3, r, () => 'rgba(0,0,0,0.4)');
   disc(ctx, cx, cy, r, (dx, dy, d) => {
     if (d > r - 0.8) return '#120C07';
@@ -182,7 +218,7 @@ export function renderKitchen(canvas: HTMLCanvasElement, L: KitchenLayout): Kitc
   // Only beside the full-size gameplay bowl: next to the small title preview it looks oversized.
   let spoonAt: Rect | null = null;
   if (bowl && bowl.r >= 60) {
-    const upright = spoon(78, 0.12);
+    const upright = cached(spoon, 78, 0.12);
     const ub = upright.bounds;
     spoonAt = placeProp(upright, [
       [bowl.x + bowl.r + 14, bowl.y - ub.h / 2],
@@ -190,7 +226,7 @@ export function renderKitchen(canvas: HTMLCanvasElement, L: KitchenLayout): Kitc
       [bowl.x - bowl.r - 14 - ub.w, bowl.y - ub.h / 2],
     ]);
     if (!spoonAt) {
-      const flat = spoon(70, -1.42);
+      const flat = cached(spoon, 70, -1.42);
       const fb = flat.bounds;
       spoonAt = placeProp(flat, [
         [bowl.x - fb.w / 2 + 10, bowl.y - bowl.r - 14 - fb.h],
@@ -200,7 +236,7 @@ export function renderKitchen(canvas: HTMLCanvasElement, L: KitchenLayout): Kitc
   }
 
   // Top left: tomatoes on the vine, a garlic bulb and a loose clove.
-  const t1 = tomato(19, 0.4), t2 = tomato(17, 1.7), t3 = tomato(15, 2.9);
+  const t1 = cached(tomato, 19, 0.4), t2 = cached(tomato, 17, 1.7), t3 = cached(tomato, 15, 2.9);
   place(92, 70, [[-6, top], [-14, top + 10], [-20, top + 30], [-38, top], [-44, top + 8]], (x, yy) => {
     const a: [number, number] = [x + 4, yy + 8], b: [number, number] = [x + 38, yy + 2], c: [number, number] = [x + 34, yy + 34];
     drawProp(ctx, t3, c[0], c[1]);
@@ -216,9 +252,9 @@ export function renderKitchen(canvas: HTMLCanvasElement, L: KitchenLayout): Kitc
     vine(ctx, [cc, [cc[0] + 8, cc[1] - 6], hub]);
     vine(ctx, [hub, [hub[0] + 8, hub[1] - 2], [hub[0] + 16, hub[1] - 8], [hub[0] + 20, hub[1] - 16]], 2);
   });
-  const bulb = garlic(13);
+  const bulb = cached(garlic, 13);
   place(bulb.w + 18, bulb.h + 10, [[8, top + 78], [70, top + 10], [6, top + 110], [W - 64, top + 80]], (x, yy) => {
-    drawProp(ctx, garlicClove(16, 0.9), x + bulb.w - 6, yy + bulb.h - 12);
+    drawProp(ctx, cached(garlicClove, 16, 0.9), x + bulb.w - 6, yy + bulb.h - 12);
     drawProp(ctx, bulb, x, yy);
   });
 
@@ -227,9 +263,9 @@ export function renderKitchen(canvas: HTMLCanvasElement, L: KitchenLayout): Kitc
   place(16, 16, [[W - 44, top + 8], [W - 24, top + 54]], (x, yy) => shaker(ctx, x + 7, yy + 7, true));
 
   // Bottom left: cutting board with a halved tomato, a chef's knife and chopped basil.
-  const boardP = cuttingBoard(124, 78);
-  const knifeP = knife(84, -0.32);
-  const halfP = tomatoHalf(14, 0.5);
+  const boardP = cached(cuttingBoard, 124, 78);
+  const knifeP = cached(knife, 84, -0.32);
+  const halfP = cached(tomatoHalf, 14, 0.5);
   place(boardP.w, boardP.h, [[-16, H - 70], [-24, H - 64], [-30, H - 56], [-16, H - 150]], (x, yy) => {
     drawProp(ctx, boardP, x, yy);
     for (let i = 0; i < 26; i++) {
@@ -238,12 +274,12 @@ export function renderKitchen(canvas: HTMLCanvasElement, L: KitchenLayout): Kitc
       ctx.fillRect(hx, hy, 2, i % 2 ? 1 : 2);
     }
     drawProp(ctx, halfP, x + 26, yy + 10);
-    drawProp(ctx, tomatoHalf(12, 2.1), x + 46, yy + 30);
+    drawProp(ctx, cached(tomatoHalf, 12, 2.1), x + 46, yy + 30);
     drawProp(ctx, knifeP, x + 18, yy + 4);
   });
 
   // Bottom right: slices of crusty bread and a basil sprig.
-  const slice1 = breadSlice(40, 32, 0.25), slice2 = breadSlice(38, 30, -0.15);
+  const slice1 = cached(breadSlice, 40, 32, 0.25), slice2 = cached(breadSlice, 38, 30, -0.15);
   place(78, 64, [[W - 74, H - 62], [W - 70, H - 56], [W - 76, H - 120]], (x, yy) => {
     drawProp(ctx, slice2, x + 26, yy + 18);
     drawProp(ctx, slice1, x, yy);
@@ -258,11 +294,11 @@ export function renderKitchen(canvas: HTMLCanvasElement, L: KitchenLayout): Kitc
       const dir = Math.atan2(stem[i + 1][1] - sy, stem[i + 1][0] - sx);
       for (const side of [-1, 1]) {
         const a = dir + side * 1.05;
-        const p = leaf(len, len * 0.3 * s + 1.5, a);
+        const p = cached(leaf, len, len * 0.3 * s + 1.5, a);
         drawProp(ctx, p, sx - p.w / 2, sy - p.h / 2);
       }
     }
-    const tip = leaf(11, 4, -1.2);
+    const tip = cached(leaf, 11, 4, -1.2);
     drawProp(ctx, tip, x + 42 - tip.w / 2, yy + 4 - tip.h / 2);
   });
 
@@ -275,20 +311,28 @@ export function renderKitchen(canvas: HTMLCanvasElement, L: KitchenLayout): Kitc
 }
 
 /** Ordered-dither vignette: no smooth gradients. */
+let vignette: { W: number; H: number; level: Uint8Array } | null = null;
+const VIGNETTE = [1, 0.82, 0.66, 0.52];
+
 function drawVignette(ctx: CanvasRenderingContext2D, W: number, H: number): void {
+  if (!vignette || vignette.W !== W || vignette.H !== H) {
+    const level = new Uint8Array(W * H);
+    const cx = W / 2, cy = H * 0.52, maxR = Math.hypot(cx, cy);
+    for (let j = 0; j < H; j++)
+      for (let i = 0; i < W; i++) {
+        const v = Math.hypot(i - cx, j - cy) / maxR;
+        const t = Math.max(0, (v - 0.5) / 0.5);
+        level[j * W + i] = Math.max(0, Math.min(3, Math.floor(t * 3 + BAYER4[j & 3][i & 3])));
+      }
+    vignette = { W, H, level };
+  }
   const img = ctx.getImageData(0, 0, W, H);
-  const d = img.data;
-  const cx = W / 2, cy = H * 0.52, maxR = Math.hypot(cx, cy);
-  for (let j = 0; j < H; j++)
-    for (let i = 0; i < W; i++) {
-      const v = Math.hypot(i - cx, j - cy) / maxR;
-      const t = Math.max(0, (v - 0.5) / 0.5);
-      const level = Math.floor(t * 3 + BAYER4[j & 3][i & 3]);
-      if (level <= 0) continue;
-      const f = [1, 0.82, 0.66, 0.52][Math.min(3, level)];
-      const p = (j * W + i) * 4;
-      d[p] *= f; d[p + 1] *= f; d[p + 2] *= f;
-    }
+  const d = img.data, level = vignette.level;
+  for (let q = 0; q < level.length; q++) {
+    if (!level[q]) continue;
+    const f = VIGNETTE[level[q]], p = q * 4;
+    d[p] *= f; d[p + 1] *= f; d[p + 2] *= f;
+  }
   ctx.putImageData(img, 0, 0);
 }
 

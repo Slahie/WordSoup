@@ -23,6 +23,8 @@ import { TitleScreen } from './ui/TitleScreen';
 import { VersusResults, type OpponentState } from './ui/VersusResults';
 import { versusResult, type Match } from './online/match';
 import type { RunVideo } from './ui/run-video';
+import { KitchenDialog } from './ui/KitchenUi';
+import { refreshMe } from './online/me';
 
 // Developer-only content studio. __SOUP_STUDIO__ is false in public builds, so this import is compiled out.
 const StudioGate = __SOUP_STUDIO__ ? lazy(() => import('./studio-gate/StudioGate')) : null;
@@ -58,6 +60,8 @@ export default function App() {
   const [studioOpen, setStudioOpen] = useState(false);
   const [authReturn, setAuthReturn] = useState(() => onlineEnabled ? readAuthReturn() : null);
   const [online, setOnline] = useState<null | 'account' | 'leaderboard'>(authReturn ? 'account' : null);
+  const [focusName, setFocusName] = useState(false);
+  const [kitchenOpen, setKitchenOpen] = useState(false);
   const [starting, setStarting] = useState(false);
   const startRequest = useRef<AbortController | null>(null);
   const [restoring, setRestoring] = useState(false);
@@ -79,6 +83,8 @@ export default function App() {
       .then((d) => {
         setDict(d);
         setDictState('ready');
+        // Returning players: learn the crouton balance for the title's upgrade badge, once the bowl is ready.
+        window.setTimeout(() => { void refreshMe(); }, 1500);
       })
       .catch(() => { setDictState('error'); void reportError('dictionary'); });
   }, []);
@@ -176,6 +182,7 @@ export default function App() {
     setMenu(null);
     setOnline(null);
     setLobbyOpen(false);
+    setKitchenOpen(false);
     setScreen({ name: 'game', mode, key: Date.now(), day, ticket, seed, bonus });
   };
   /** Extra bowls are fresh server-issued bowls that earn verified lifetime points. */
@@ -277,7 +284,7 @@ export default function App() {
           onStart={() => { void start(); }}
           onMultiplayer={onlineEnabled ? () => { audio.unlock(); audio.click(); setLobbyOpen(true); } : undefined}
           starting={starting}
-          onUnranked={onlineEnabled ? () => { void practice(); } : undefined}
+          onKitchen={onlineEnabled ? () => { audio.unlock(); audio.click(); setKitchenOpen(true); } : undefined}
           onOnline={setOnline}
           pending={onlineEnabled && hasPendingResult()}
           restoring={restoring}
@@ -298,6 +305,7 @@ export default function App() {
           seed={screen.seed}
           ranked={Boolean(screen.ticket)}
           earning={Boolean(screen.bonus?.id)}
+          upgrades={screen.mode === 'practice' ? screen.bonus?.upgrades : undefined}
           onStarted={(empty) => screen.mode === 'daily' && markDailyStarted(screen.day, bowlNumber(screen.day), empty, screen.seed)}
           onFinish={(summary, events, video) => finish(screen, summary, events, video)}
           onQuit={(summary, started) => {
@@ -369,6 +377,8 @@ export default function App() {
           events={screen.events}
           video={screen.video}
           onLeaderboard={() => setOnline('leaderboard')}
+          onAccount={(focus) => { setFocusName(focus === 'name'); setOnline('account'); }}
+          onKitchen={() => setKitchenOpen(true)}
           onMenu={() => setScreen({ name: 'title' })}
           onLayout={onLayout}
           toast={showToast}
@@ -377,11 +387,13 @@ export default function App() {
 
       {menu && !studioOpen && <Menu initialTab={menu} onClose={() => setMenu(null)} />}
       {online && !studioOpen && <Suspense fallback={null}>
-        <OnlineDialog screen={online} bowl={bowl} authReturn={authReturn} onClose={() => {
+        <OnlineDialog screen={online} bowl={bowl} authReturn={authReturn} focusName={focusName} onClose={() => {
           setAuthReturn(null);
+          setFocusName(false);
           setOnline(null);
         }} />
       </Suspense>}
+      {kitchenOpen && !studioOpen && <KitchenDialog onClose={() => setKitchenOpen(false)} />}
       {lobbyOpen && !studioOpen && <Suspense fallback={null}>
         <MultiplayerDialog
           onClose={() => setLobbyOpen(false)}

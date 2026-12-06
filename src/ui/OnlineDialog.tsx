@@ -23,8 +23,8 @@ const message = (error: unknown) => error instanceof Error ? error.message : 'On
 const format = (value: number) => value.toLocaleString();
 const displayName = (name: string) => name.startsWith('guest_') ? `Guest ${name.slice(-7).toUpperCase()}` : name;
 
-export default function OnlineDialog({ screen, bowl, authReturn, onClose }: {
-  screen: 'leaderboard' | 'account'; bowl: number; authReturn: AuthReturn | null; onClose: () => void;
+export default function OnlineDialog({ screen, bowl, authReturn, focusName = false, onClose }: {
+  screen: 'leaderboard' | 'account'; bowl: number; authReturn: AuthReturn | null; focusName?: boolean; onClose: () => void;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
   useEffect(() => {
@@ -39,7 +39,7 @@ export default function OnlineDialog({ screen, bowl, authReturn, onClose }: {
         <button type="button" className="btn close-btn" onClick={onClose}>Close</button>
       </header>
       {!onlineEnabled ? <p>Online play is unavailable. You can still play on this device.</p>
-        : screen === 'leaderboard' ? <Leaderboard bowl={bowl} /> : <Account authReturn={authReturn} />}
+        : screen === 'leaderboard' ? <Leaderboard bowl={bowl} /> : <Account authReturn={authReturn} focusName={focusName} />}
     </dialog>
   );
 }
@@ -88,7 +88,7 @@ function Leaderboard({ bowl }: { bowl: number }) {
   </>;
 }
 
-function Account({ authReturn }: { authReturn: AuthReturn | null }) {
+function Account({ authReturn, focusName }: { authReturn: AuthReturn | null; focusName: boolean }) {
   const [session, setSession] = useState<Session | null>(null);
   const [profile, setProfile] = useState<PlayerProfile | null>(null);
   const [offset, setOffset] = useState(0);
@@ -103,6 +103,15 @@ function Account({ authReturn }: { authReturn: AuthReturn | null }) {
   const [admin, setAdmin] = useState(false);
   const [existing, setExisting] = useState(false);
   const [googleAvailable, setGoogleAvailable] = useState<boolean | null>(null);
+  const nameInput = useRef<HTMLInputElement>(null);
+  const focused = useRef(false);
+  // The results screen's "Pick a username" shortcut lands on the name field once the profile is in.
+  useEffect(() => {
+    if (!focusName || !profile || focused.current || !nameInput.current) return;
+    focused.current = true;
+    nameInput.current.scrollIntoView({ block: 'center' });
+    nameInput.current.focus();
+  }, [focusName, profile]);
 
   useEffect(() => {
     let active = true;
@@ -221,7 +230,7 @@ function Account({ authReturn }: { authReturn: AuthReturn | null }) {
       }}>
         <label htmlFor="player-name">Public username</label>
         <div className="field-row">
-          <input id="player-name" value={name} onChange={(event) => setName(event.target.value)} minLength={3} maxLength={20}
+          <input id="player-name" ref={nameInput} value={name} onChange={(event) => setName(event.target.value)} minLength={3} maxLength={20}
             pattern="[A-Za-z0-9_]{3,20}" autoComplete="nickname" placeholder="pick_a_name" required />
           <button className="btn" disabled={busy}>Save username</button>
         </div>

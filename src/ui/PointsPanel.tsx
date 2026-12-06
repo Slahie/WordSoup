@@ -25,7 +25,7 @@ export function useBonusClaim(ticket: BonusTicket | Promise<BonusTicket | null> 
       if (!t) { setClaim({ state: 'none' }); return; }
       if (!t.id) { setClaim({ state: 'cap' }); return; }
       const award = await finishBonus(t, events);
-      noteLifetime(award.lifetime);
+      noteLifetime(award.lifetime, award.balance);
       setClaim({ state: 'done', award });
     } catch (error) {
       const code = error instanceof ApiError ? error.code : '';

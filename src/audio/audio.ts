@@ -676,6 +676,24 @@ export class ChipAudio {
     this.tone(midi(83), this.now, 0.04, { gain: 0.035 });
   }
 
+  /** One crouton landing in the jar: a short toasty crunch that climbs the scale with each one. */
+  crunch(index: number): void {
+    const t = this.now;
+    const note = SFX_BASE + 12 + PENTA[index % PENTA.length] + 12 * Math.floor(index / PENTA.length);
+    this.tone(midi(Math.min(note, 103)), t, 0.05, { gain: 0.05, type: 'square', slide: midi(Math.min(note, 103) - 5) });
+    this.tone(midi(Math.min(note, 103) + 12), t + 0.02, 0.04, { gain: 0.025, type: 'triangle' });
+  }
+
+  /** A kitchen upgrade levels up: a quick climb to a held chord, then a sparkle. */
+  levelUp(): void {
+    const t = this.now;
+    [67, 71, 74, 79].forEach((m, i) => this.tone(midi(m), t + i * 0.06, 0.09, { gain: 0.06, type: 'square' }));
+    const end = t + 0.24;
+    for (const m of [79, 83, 86]) this.tone(midi(m), end, 0.5, { gain: 0.045 });
+    this.tone(midi(55), end, 0.55, { type: 'triangle', gain: 0.13 });
+    [98, 103, 107].forEach((m, i) => this.tone(midi(m), end + 0.2 + i * 0.05, 0.08, { type: 'triangle', gain: 0.05 }));
+  }
+
   // ---------- Music & ambience ----------
 
   setIntensity(i: number): void {

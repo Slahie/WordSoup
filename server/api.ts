@@ -2,6 +2,7 @@ import { easternDateKey, previousDateKey as previousDay } from '../src/game/dail
 import { Dictionary } from '../src/game/dictionary';
 import { InvalidReplay, RANKED_VERSION as VERSION, replayRanked, validateReplay } from '../src/game/ranked';
 import { RULES_VERSION } from '../src/game/rules';
+import { cleanUpgrades, gameSeconds } from '../src/game/upgrades';
 
 export interface ApiConfig {
   url: string;
@@ -27,6 +28,11 @@ const encode = (value: string) => new TextEncoder().encode(value);
 const hex = (value: ArrayBuffer) => Array.from(new Uint8Array(value), (b) => b.toString(16).padStart(2, '0')).join('');
 const sources = new Set(['direct', 'search', 'social', 'referral']);
 const errorCodes = new Set(['dictionary', 'replay_send', 'ranked_start', 'game_runtime']);
+const buyErrors: Record<string, [number, string]> = {
+  poor: [409, 'You need more croutons for that upgrade.'],
+  max: [409, 'That upgrade is already at its top level.'],
+  unknown: [400, 'Choose an upgrade.'],
+};
 /** Point-earning extra bowls per player per day, for each kind. */
 export const BONUS_CAP = 10;
 const periods = ['daily', 'weekly', 'all', 'skill', 'points'];
@@ -203,7 +209,7 @@ export function makeApi(config: ApiConfig, requestUpstream = fetch) {
       }
 
       const isRead = (route === 'profile' || route === 'admin' || route === 'around') && request.method === 'GET';
-      const isWrite = ['start', 'finish', 'bonus', 'bonusfinish', 'username', 'moderate', 'error', 'share-run'].includes(route ?? '') && request.method === 'POST';
+      const isWrite = ['start', 'finish', 'bonus', 'bonusfinish', 'username', 'moderate', 'error', 'share-run', 'buy'].includes(route ?? '') && request.method === 'POST';
       if (!isRead && !isWrite) throw new HttpError(404, 'missing', 'Route unavailable.');
 
       const ipBucket = hex(await sign(`ip:${day}:${ip}`)).slice(0, 32);
@@ -215,7 +221,11 @@ export function makeApi(config: ApiConfig, requestUpstream = fetch) {
       if (route === 'profile') {
         const offset = Number(parsed.searchParams.get('offset') ?? 0);
         if (!Number.isInteger(offset) || offset < 0 || offset > 1000) throw new HttpError(400, 'params', 'Invalid history page.');
-        return response(await rpc('profile', { ...player, p_source: 'direct', p_offset: offset }));
+        const [profile, kitchen] = await Promise.all([
+          rpc<object>('profile', { ...player, p_source: 'direct', p_offset: offset }),
+          rpc<object>('kitchen', { p_player: user.id }),
+        ]);
+        return response({ ...profile, kitchen });
       }
       if (route === 'around') {
         const period = parsed.searchParams.get('period');
@@ -258,12 +268,13 @@ export function makeApi(config: ApiConfig, requestUpstream = fetch) {
           if (kind === 'versus') sig = await versusSig(day, seed);
         }
         const source = typeof body.source === 'string' && sources.has(body.source) ? body.source : 'direct';
-        const run = await rpc<{ status: string; id?: string; remaining: number } | null>('bonus_start', {
+        const run = await rpc<{ status: string; id?: string; remaining: number; upgrades?: unknown } | null>('bonus_start', {
           ...player, p_kind: kind, p_seed: seed, p_rules: VERSION, p_source: source, p_cap: BONUS_CAP,
         });
         if (!run) throw new HttpError(400, 'params', 'Choose a bowl type.');
         // Past the daily allowance the bowl is still served, it just doesn't earn points.
-        return response({ id: run.status === 'ok' ? run.id : null, seed, sig, kind, remaining: run.remaining, cap: BONUS_CAP });
+        return response({ id: run.status === 'ok' ? run.id : null, seed, sig, kind, remaining: run.remaining, cap: BONUS_CAP,
+          upgrades: cleanUpgrades(run.upgrades) });
       }
       if (route === 'username') {
         const name = typeof body.name === 'string' ? body.name.trim().toLowerCase() : '';
@@ -288,6 +299,13 @@ export function makeApi(config: ApiConfig, requestUpstream = fetch) {
         }
         return response({ ok: true });
       }
+      if (route === 'buy') {
+        const kitchen = await rpc<{ status: string }>('buy', { p_player: user.id, p_upgrade: String(body.upgrade ?? '') });
+        const failure = buyErrors[kitchen.status];
+        if (failure) throw new HttpError(failure[0], kitchen.status === 'unknown' ? 'params' : 'buy', failure[1]);
+        const { status: _, ...state } = kitchen;
+        return response(state);
+      }
       if (route === 'error') {
         if (typeof body.code !== 'string' || !errorCodes.has(body.code)) throw new HttpError(400, 'params', 'Invalid error code.');
         await rpc('error', { p_day: day, p_code: body.code });
@@ -299,7 +317,7 @@ export function makeApi(config: ApiConfig, requestUpstream = fetch) {
       }
       // 'finish' verifies the daily ranked run; 'bonusfinish' verifies an extra bowl the same way.
       const table = route === 'bonusfinish' ? 'bonus_' : '';
-      const run = await rpc<{ status: string; claim: string; seed: number; result: unknown }>(`${table}claim`, {
+      const run = await rpc<{ status: string; claim: string; seed: number; result: unknown; upgrades?: unknown }>(`${table}claim`, {
         p_player: user.id, p_run: body.id, p_rules: VERSION,
       });
       if (run.status === 'finished') return response(run.result);
@@ -309,8 +327,10 @@ export function makeApi(config: ApiConfig, requestUpstream = fetch) {
       const hash = hex(await crypto.subtle.digest('SHA-256', encode(JSON.stringify(body.events ?? null))));
       let summary;
       try {
-        const events = validateReplay(body.events);
-        summary = replayRanked(run.seed, await loadDictionary(), events);
+        // Extra bowls are replayed with the kitchen upgrades stored when they were issued; the Daily has none.
+        const upgrades = cleanUpgrades(run.upgrades);
+        const events = validateReplay(body.events, gameSeconds(upgrades));
+        summary = replayRanked(run.seed, await loadDictionary(), events, upgrades);
       } catch (error) {
         if (!(error instanceof InvalidReplay)) throw error;
         await rpc(`${table}reject`, { p_run: body.id, p_claim: run.claim, p_hash: hash, p_flag: error.message });

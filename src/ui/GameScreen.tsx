@@ -4,7 +4,8 @@ import type { Dictionary } from '../game/dictionary';
 import { dailySeed } from '../game/daily';
 import { HUD_GAP_RATIO, SoupEngine, bowlScale, fitGameBowl } from '../game/engine';
 import type { ReplayEvent } from '../game/ranked';
-import { BOWL_CX, BOWL_CY, COMBO_WINDOW_SECONDS, RIM_OUTER_RADIUS, comboMultiplier } from '../game/rules';
+import { BOWL_CX, BOWL_CY, RIM_OUTER_RADIUS, comboMultiplier } from '../game/rules';
+import type { Upgrades } from '../game/upgrades';
 import { GameSession, type RunSummary, type SessionEvent, type WordStatus } from '../game/session';
 import { PAL } from '../render/palette';
 import { FULL_BOWL_VIEW, PORTRAIT_BOWL_VIEW } from '../render/renderer';
@@ -54,7 +55,7 @@ class HudStore {
       score: s.score,
       seconds: Math.ceil(s.timeLeft),
       combo: s.comboLevel,
-      comboFrac: Math.round((s.comboTimer / COMBO_WINDOW_SECONDS) * 30) / 30,
+      comboFrac: Math.round((s.comboTimer / s.comboWindow) * 30) / 30,
       word: s.currentWord,
       status,
       tier: status === 'valid' ? this.dict.tier(s.currentWord) : -1,
@@ -84,6 +85,8 @@ interface Props {
   ranked: boolean;
   /** Record a replay so an extra bowl can earn verified lifetime points. */
   earning?: boolean;
+  /** Kitchen upgrades for this bowl, from the server's ticket. */
+  upgrades?: Upgrades;
   onStarted: (empty: RunSummary) => void;
   onFinish: (summary: RunSummary, events?: ReplayEvent[], video?: RunVideo) => void;
   onQuit: (summary: RunSummary, started: boolean) => void;
@@ -183,7 +186,7 @@ export function GameScreen(p: Props) {
   const shout = (b: BannerModel) => setBanner({ id: uid++, ...b });
 
   useEffect(() => {
-    const session = new GameSession({ mode: p.mode, seed: p.seed ?? dailySeed(p.dateKey), dict: p.dict });
+    const session = new GameSession({ mode: p.mode, seed: p.seed ?? dailySeed(p.dateKey), dict: p.dict, upgrades: p.upgrades });
     const eng = new SoupEngine(canvasRef.current!, session, getSettings, p.ranked || !!p.earning);
     if (isPortraitTouch(props.current.vp)) eng.setView(PORTRAIT_BOWL_VIEW);
     engineRef.current = eng;
@@ -268,7 +271,7 @@ export function GameScreen(p: Props) {
       audio.stopAmbient();
       document.removeEventListener('visibilitychange', onVis);
     };
-  }, [p.mode, p.dateKey, p.dict, p.seed, p.ranked, p.earning, hud]);
+  }, [p.mode, p.dateKey, p.dict, p.seed, p.ranked, p.earning, p.upgrades, hud]);
 
   // Heat level-up: the bowl gives a little jolt (restart the CSS animation without remounting the canvas).
   useEffect(() => {
@@ -330,7 +333,8 @@ export function GameScreen(p: Props) {
   const versusText = p.versus && (p.versus.left
     ? `${p.versus.name} left · You win`
     : `VS ${p.versus.name} · ${p.versus.score.toLocaleString()}`);
-  const unrankedStatus = p.earning ? null : 'Unranked bowl';
+  const upgraded = !!p.upgrades && Object.values(p.upgrades).some((level) => level > 0);
+  const unrankedStatus = upgraded ? 'Kitchen upgrades on' : p.earning ? null : 'Unranked bowl';
   const bowlStatus = versusText || (p.ranked && !interrupted ? 'Ranked bowl' : unrankedStatus);
   const heat = snap.combo;
   const showWord = snap.selecting && snap.word;

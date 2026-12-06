@@ -1,6 +1,26 @@
-import { defineConfig, loadEnv } from 'vite';
+import { defineConfig, loadEnv, type Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
 import { soupStudioAuth } from './vite/studioAuth.ts';
+
+// Fonts are otherwise found only after the CSS is parsed and text is laid out, which put them
+// last on first load. Preload the Latin files the title screen uses.
+function preloadFonts(): Plugin {
+  return {
+    name: 'wordsoup-preload-fonts',
+    apply: 'build',
+    transformIndexHtml: {
+      order: 'post',
+      handler(_html, ctx) {
+        return Object.keys(ctx.bundle ?? {})
+          .filter((file) => /(press-start-2p|pixelify-sans)-latin-(400|600)-normal-[\w-]+\.woff2$/.test(file))
+          .map((file) => ({
+            tag: 'link', injectTo: 'head' as const,
+            attrs: { rel: 'preload', href: `/${file}`, as: 'font', type: 'font/woff2', crossorigin: 'anonymous' },
+          }));
+      },
+    },
+  };
+}
 
 // Soup Studio (the private content tool) exists only in:
 //   * the dev server (`npm run dev`), and
@@ -14,6 +34,7 @@ export default defineConfig(({ command, mode, isPreview }) => {
   return {
     plugins: [
       react(),
+      preloadFonts(),
       ...(studio ? [soupStudioAuth({ key: env.SOUP_STUDIO_KEY, protect: ['/src/studio/', '/assets/studio/'] })] : []),
     ],
     define: {
