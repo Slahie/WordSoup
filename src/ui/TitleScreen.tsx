@@ -177,9 +177,7 @@ export function TitleScreen(p: Props) {
         <div className="modes" data-keep>
           {p.onKitchen && (
             <button className="btn mode-kitchen" onClick={p.onKitchen}>
-              {upgradeReady
-                ? <span className="ready-badge" role="img" aria-label="Upgrade ready:"><Icon name="up" size={2} /></span>
-                : <Icon name="pot" size={2} />} My Kitchen
+              {upgradeReady && <span className="ready-badge" role="img" aria-label="Upgrade ready:"><Icon name="up" size={2} /></span>} My Kitchen
             </button>
           )}
           <button className="btn" onClick={() => p.onOnline('leaderboard')}><Icon name="trophy" size={2} /> Leaderboard</button>

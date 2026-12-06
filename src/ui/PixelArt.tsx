@@ -1,0 +1,173 @@
+// Full-colour pixel art for the kitchen: each picture is a 16×16 grid (the small crouton is 8×8),
+// one character per pixel, drawn as crisp SVG rectangles. Light comes from the top left; outlines
+// are a dark shade of the object's own colour rather than black, which keeps them warm.
+
+interface Art { rows: string[]; colors: Record<string, string> }
+
+const BREAD = { o: '#4b2713', h: '#fff3c4', l: '#f8d684', m: '#e9a94c', s: '#c47a2c', d: '#96521d', g: '#7da043' };
+
+export const ART = {
+  crouton: {
+    colors: BREAD,
+    rows: [
+      '................',
+      '................',
+      '...oooooooooo...',
+      '..ohhhhhhhhhlo..',
+      '.ohhllllllllllo.',
+      '.ohllmlllgllllo.',
+      '.ohlllllllmlllo.',
+      '.ohlglllllllllo.',
+      '.ollllmllllglmo.',
+      '.olmllllllllmmo.',
+      '.osmmmmmmmmmmso.',
+      '.ossmsssssmssdo.',
+      '.osssssmssssddo.',
+      '.odssssssssdddo.',
+      '..oddddddddddo..',
+      '...oooooooooo...',
+    ],
+  },
+  croutonSmall: {
+    colors: BREAD,
+    rows: ['.oooooo.', 'ohhllllo', 'ohlglmlo', 'ollllllo', 'ommmmmso', 'ossmssdo', 'odsssddo', '.oooooo.'],
+  },
+  bowl: {
+    colors: {
+      o: '#3a160a', W: '#fff0d0cc', w: '#fff0d066', R: '#f2e6c9', r: '#dccba6', q: '#bba67f', a: '#b55a36', e: '#8a3f28',
+      B: '#c9502a', H: '#f09a4a', p: '#f5d58b', g: '#7e9a3e',
+    },
+    rows: [
+      '.....W....W.....',
+      '......W....W....',
+      '.....w....w.....',
+      '................',
+      '....oooooooo....',
+      '..ooRRRRRRRRoo..',
+      '.oRRBBHHBBBBRRo.',
+      'oRRBHBBpBBgBBBRo',
+      'oRRBBBpBBBBHpBRo',
+      'orRRBBBBgBBBBRRo',
+      'oqrRRRRRRRRRRrqo',
+      '.oqrrrrrrrrrrqo.',
+      '.oaaaaaaaaaeeeo.',
+      '..oqrrrrrrrqqo..',
+      '...ooqqqqqqoo...',
+      '.....oooooo.....',
+    ],
+  },
+  pot: {
+    colors: { o: '#33150f', h: '#ffd9a0', c: '#f0994f', m: '#cf6a30', s: '#9c4322', d: '#6b2a1a' },
+    rows: [
+      '.......oo.......',
+      '......ohco......',
+      '.....oooooo.....',
+      '...oohhhhccoo...',
+      '..ohhhcccccmmo..',
+      '.ohhcccccccmmso.',
+      '.oooooooooooooo.',
+      '..ohmmmmmmmsso..',
+      'ssohhccccccmsoss',
+      's.ohchhccccmso.s',
+      'ssohchccccmmsoss',
+      '..ohccccccmmso..',
+      '..ohccccccmmso..',
+      '..ohcccccmmsso..',
+      '..ocmmmmmmssdo..',
+      '...oooooooooo...',
+    ],
+  },
+  flame: {
+    colors: { o: '#5a1410', r: '#d83a22', a: '#ff8c2a', y: '#ffd447', w: '#fff7d0', k: '#1d1b22', G: '#77788a', g: '#4a4a58' },
+    rows: [
+      '........o.......',
+      '.......oro......',
+      '.......orro.....',
+      '......orrro.....',
+      '..o...orarro....',
+      '.oro.orraarro...',
+      '.orroorraaarro..',
+      '.orrrorayyaarro.',
+      '.orarrrayyyaaro.',
+      '.oraarayywyyaro.',
+      '.oraayyywwyyaro.',
+      '.orraayywwyaaro.',
+      '..orraayyyyaro..',
+      '...oorraaaroo...',
+      'kkkkkkkkkkkkkkkk',
+      '.kGGGGGGgggggkk.',
+    ],
+  },
+  stove: {
+    colors: {
+      o: '#191722', D: '#2b2a3a', m: '#43455c', l: '#646a86', h: '#959cb8',
+      y: '#ffe27a', a: '#ff9a2e', r: '#d9431e', w: '#fff7d0', g: '#ffcf45', e: '#ff9a2e99',
+    },
+    rows: [
+      '....e....e....e.',
+      '...e....e....e..',
+      '.oooooooooooooo.',
+      'ohhhhhhhhhhhhhlo',
+      'olllllllllllmmDo',
+      '.oooooooooooooo.',
+      '.ohlgmmgmmgmmDo.',
+      '.olmmmmmmmmmmDo.',
+      '.oloooooooooomo.',
+      '.olorrayyarromo.',
+      '.olorayywyaromo.',
+      '.oloaaywwyaaomo.',
+      '.oloooooooooomo.',
+      '.olmmmmmmmmmDDo.',
+      '.oooooooooooooo.',
+      '..oo........oo..',
+    ],
+  },
+  basket: {
+    colors: {
+      o: '#3b2011', W: '#e2b06a', w: '#c88a45', d: '#9a5f2b',
+      h: '#fff0c0', b: '#f0c06c', s: '#c8843a',
+    },
+    rows: [
+      '...........oooo.',
+      '..........obhhbo',
+      '...ooooo..ohsbbo',
+      '..obhhbbo.ohbsbo',
+      '.obhbbsbbobhsbbo',
+      '.obbbsbbbobbbsbo',
+      '.obbbbbbsobsbbso',
+      'oooooooooooooooo',
+      'oWWwWWwWWwWWwWdo',
+      'oooooooooooooooo',
+      '.oWdWwdWwdWwddo.',
+      '.oWwdWwdWwdWwdo.',
+      '.owWwdWwdWwdwdo.',
+      '..owdWwdWwdwdo..',
+      '..owwdwwdwwddo..',
+      '...oooooooooo...',
+    ],
+  },
+} satisfies Record<string, Art>;
+
+export type ArtName = keyof typeof ART;
+
+/** One picture, `scale` CSS pixels per art pixel. Decorative: label it where it stands alone. */
+export function PixelArt({ name, scale = 3, className }: { name: ArtName; scale?: number; className?: string }) {
+  const { rows, colors }: Art = ART[name];
+  const w = rows[0].length, h = rows.length;
+  // One rectangle per run of the same colour keeps the picture to a few dozen nodes.
+  const runs = rows.flatMap((row, y) => {
+    const out = [];
+    for (let x = 0, end = 0; x < w; x = end) {
+      end = x + 1;
+      while (end < w && row[end] === row[x]) end++;
+      if (colors[row[x]]) out.push(<rect key={`${x}-${y}`} x={x} y={y} width={end - x} height={1} fill={colors[row[x]]} />);
+    }
+    return out;
+  });
+  return (
+    <svg className={className ? `pixel-art ${className}` : 'pixel-art'} width={w * scale} height={h * scale} viewBox={`0 0 ${w} ${h}`}
+      shapeRendering="crispEdges" aria-hidden="true">
+      {runs}
+    </svg>
+  );
+}

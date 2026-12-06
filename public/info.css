@@ -17,6 +17,21 @@
   font-weight: 600;
   font-display: swap;
 }
+/* Pixelify Sans draws 5 like S and 2 like Z. These tiny fonts redraw only 2, 5 and Z (scripts/build-glyphs-font.py). */
+@font-face {
+  font-family: 'Soup Glyphs';
+  src: url('/fonts/soup-glyphs-400.woff2') format('woff2');
+  font-weight: 400;
+  font-display: swap;
+  unicode-range: U+32, U+35, U+5A;
+}
+@font-face {
+  font-family: 'Soup Glyphs';
+  src: url('/fonts/soup-glyphs-600.woff2') format('woff2');
+  font-weight: 600;
+  font-display: swap;
+  unicode-range: U+32, U+35, U+5A;
+}
 
 :root {
   color-scheme: dark;
@@ -31,7 +46,7 @@
   --line: #5e503d;
   --ink: #0c0a07;
   --pixel: 'Press Start 2P', monospace;
-  --body: 'Pixelify Sans', 'Courier New', monospace;
+  --body: 'Soup Glyphs', 'Pixelify Sans', 'Courier New', monospace;
 }
 * { box-sizing: border-box; }
 

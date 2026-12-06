@@ -5,22 +5,11 @@ import { ApiError, buyUpgrade, onlineEnabled, type KitchenState } from '../onlin
 import { noteKitchen, refreshMe, useMe } from '../online/me';
 import { useSettings } from '../store/settings';
 import { Icon } from './Icon';
+import { PixelArt, type ArtName } from './PixelArt';
 
 // Croutons, the kitchen shop and the moments that reward them. The pacing follows what makes
 // reward screens satisfying (a beat of anticipation, rewards revealed one at a time, each landing
 // with a sound and a bump, a big number to finish) but stays short and can be tapped through.
-
-const CROUTON = ['.oooooo.', 'ohhhhhbo', 'ohbbbsbo', 'ohbsbbbo', 'ohbbbbso', 'obsbbbbo', 'obbbbbbo', '.oooooo.'];
-const CROUTON_COLORS: Record<string, string> = { o: '#3a200e', h: '#f0d090', b: '#c98a3c', s: '#8a5424' };
-
-export function CroutonIcon({ size = 3 }: { size?: number }) {
-  return (
-    <svg className="crouton-icon" width={8 * size} height={8 * size} viewBox="0 0 8 8" shapeRendering="crispEdges" aria-hidden="true">
-      {CROUTON.flatMap((row, y) => [...row].map((c, x) => CROUTON_COLORS[c]
-        ? <rect key={`${x}-${y}`} x={x} y={y} width={1} height={1} fill={CROUTON_COLORS[c]} /> : null))}
-    </svg>
-  );
-}
 
 /** A number that rolls to its new value, ticking as it goes. */
 export function RollingNumber({ value, quiet = false }: { value: number; quiet?: boolean }) {
@@ -104,17 +93,17 @@ export function CroutonReward({ croutons, balance, fresh, onKitchen }: {
     <div className={`panel crouton-reward stage-${stage}`} ref={rootRef} onClick={skip} aria-live="polite">
       <div className="label">Croutons earned</div>
       <div className="crouton-stage">
-        <div className="crouton-source" ref={fromRef} aria-hidden="true"><Icon name="bowl" size={6} /></div>
+        <div className="crouton-source" ref={fromRef} aria-hidden="true"><PixelArt name="bowl" scale={3} /></div>
         {stage === 'pour' && path && Array.from({ length: flying }, (_, i) => (
           <span key={i} className="crouton-fly" aria-hidden="true"
             style={{ '--dx': `${path.dx}px`, '--dy': `${path.dy}px`, '--sx': `${(i % 2 ? 1 : -1) * (14 + (i * 23) % 40)}px`,
               animationDelay: `${i * 0.11}s` } as CSSProperties}
             onAnimationEnd={() => { audio.crunch(i); setLanded((n) => n + 1); }}>
-            <CroutonIcon size={3} />
+            <PixelArt name="crouton" scale={2} />
           </span>
         ))}
         <span className={`crouton-jar ${landed && !done ? 'bump' : ''}`} key={landed} ref={jarRef}>
-          <CroutonIcon size={4} />
+          <PixelArt name="crouton" scale={2} />
           <b>{counted.toLocaleString()}</b>
         </span>
       </div>
@@ -130,7 +119,7 @@ export function CroutonReward({ croutons, balance, fresh, onKitchen }: {
   );
 }
 
-const ICON_FOR: Record<UpgradeId, string> = { pot: 'pot', simmer: 'flame', stove: 'clock', basket: 'basket' };
+const ART_FOR: Record<UpgradeId, ArtName> = { pot: 'pot', simmer: 'flame', stove: 'stove', basket: 'basket' };
 
 /** The upgrade shop. */
 export function KitchenDialog({ onClose }: { onClose: () => void }) {
@@ -172,7 +161,7 @@ export function KitchenDialog({ onClose }: { onClose: () => void }) {
         <button type="button" className="btn close-btn" onClick={onClose}>Close</button>
       </header>
       <div className="kitchen-balance" aria-live="polite">
-        <CroutonIcon size={5} />
+        <PixelArt name="crouton" scale={3} />
         <span><b><RollingNumber value={croutons} quiet /></b> croutons</span>
       </div>
       <p className="kitchen-intro">
@@ -195,7 +184,7 @@ export function KitchenDialog({ onClose }: { onClose: () => void }) {
               {pop && Array.from({ length: 8 }, (_, i) => (
                 <span key={i} className="sparkle" aria-hidden="true" style={{ '--a': `${i * 45}deg` } as CSSProperties} />
               ))}
-              <div className="upgrade-icon" aria-hidden="true"><Icon name={ICON_FOR[u.id]} size={4} /></div>
+              <div className="upgrade-icon" aria-hidden="true"><PixelArt name={ART_FOR[u.id]} scale={3} /></div>
               <div className="upgrade-body">
                 <h3>{u.name} <small>Level {level} of {MAX_LEVEL}</small></h3>
                 <div className="pips" role="img" aria-label={`Level ${level} of ${MAX_LEVEL}`}>
@@ -208,7 +197,7 @@ export function KitchenDialog({ onClose }: { onClose: () => void }) {
               {price === null ? <span className="upgrade-max">Fully upgraded</span> : (
                 <button className={`btn ${short <= 0 && kitchen ? 'btn-primary' : ''} buy-btn`} disabled={!kitchen || short > 0 || busy !== null}
                   onClick={() => { void buy(u.id); }}>
-                  {busy === u.id ? 'Cooking…' : <>Upgrade <CroutonIcon size={2} /> {price}</>}
+                  {busy === u.id ? 'Cooking…' : <>Upgrade <PixelArt name="croutonSmall" scale={2} /> {price}</>}
                   {kitchen && short > 0 && <small>Need {short} more</small>}
                 </button>
               )}

@@ -103,6 +103,8 @@ export async function ensureFonts(): Promise<void> {
     document.fonts.load('20px "Press Start 2P"'),
     document.fonts.load('13px "Pixelify Sans"'),
     document.fonts.load('600 13px "Pixelify Sans"'),
+    document.fonts.load('13px "Soup Glyphs"', '25Z'),
+    document.fonts.load('600 13px "Soup Glyphs"', '25Z'),
   ]);
 }
 

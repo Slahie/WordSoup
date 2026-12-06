@@ -31,7 +31,7 @@ export interface FrameOptions {
 }
 
 const PIXEL = '"Press Start 2P", monospace';
-const BODY = '"Pixelify Sans", "Courier New", monospace';
+const BODY = '"Soup Glyphs", "Pixelify Sans", "Courier New", monospace';
 
 /** Shown in every recording frame: small during play, large on the end card. */
 export const WATERMARK = 'wordsoup.io';
