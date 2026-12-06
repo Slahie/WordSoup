@@ -48,10 +48,11 @@ export interface GalleryItem {
 }
 
 const DB_NAME = 'wordsoup-studio';
-const VERSION = 1;
+// 2: recording sessions (shorts/store.ts) keep their metadata in 'sessions' and their videos in 'blobs'.
+const VERSION = 2;
 let dbp: Promise<IDBDatabase> | null = null;
 
-function open(): Promise<IDBDatabase> {
+export function open(): Promise<IDBDatabase> {
   if (!dbp) {
     dbp = new Promise((res, rej) => {
       const req = indexedDB.open(DB_NAME, VERSION);
@@ -59,6 +60,7 @@ function open(): Promise<IDBDatabase> {
         const db = req.result;
         if (!db.objectStoreNames.contains('items')) db.createObjectStore('items', { keyPath: 'id' }).createIndex('createdAt', 'createdAt');
         if (!db.objectStoreNames.contains('blobs')) db.createObjectStore('blobs', { keyPath: 'id' });
+        if (!db.objectStoreNames.contains('sessions')) db.createObjectStore('sessions', { keyPath: 'id' });
       };
       req.onsuccess = () => res(req.result);
       req.onerror = () => rej(req.error);
@@ -68,7 +70,7 @@ function open(): Promise<IDBDatabase> {
   return dbp;
 }
 
-function done(tx: IDBTransaction): Promise<void> {
+export function done(tx: IDBTransaction): Promise<void> {
   return new Promise((res, rej) => {
     tx.oncomplete = () => res();
     tx.onerror = () => rej(tx.error);
@@ -76,7 +78,7 @@ function done(tx: IDBTransaction): Promise<void> {
   });
 }
 
-function request<T>(r: IDBRequest<T>): Promise<T> {
+export function request<T>(r: IDBRequest<T>): Promise<T> {
   return new Promise((res, rej) => {
     r.onsuccess = () => res(r.result);
     r.onerror = () => rej(r.error);

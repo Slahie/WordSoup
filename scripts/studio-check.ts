@@ -172,6 +172,119 @@ check(clipsOk && clipCount > 0, 'clip windows: 10–45 s, contain their moments,
   check(records.every((x) => !daily.has(x.spec.seed)), 'bot bowl seeds are not Daily Bowl seeds');
 }
 
+// Recording sessions: every video type finds its moment and cuts to the right length.
+{
+  const { Rng } = await import('../src/game/rng');
+  const { KIND_INFO, SHORT_KINDS } = await import('../src/studio/shorts/kinds');
+  const { ATTEMPTS, CHALLENGE_LEAD, CHALLENGE_SECONDS, botFor, cutIsGreat, cutScore, fitSegments, isAbsurd, lengthRange, planShort } = await import('../src/studio/shorts/plan');
+  const { TITLES, UNIVERSAL_TITLES, pickTitle } = await import('../src/studio/shorts/titles');
+  const S = await import('../src/studio/shorts/schedule');
+  const rng = new Rng(20261205);
+  const rand = () => rng.next();
+  for (const kind of SHORT_KINDS) for (const long of [false, true]) {
+    const info = KIND_INFO[kind];
+    const range = lengthRange(kind, long);
+    const made: string[] = [];
+    let ok = true;
+    for (let n = 0; n < 2; n++) {
+      const target = 34 + n * 20;
+      let best: { rec: RoundRecord; cut: NonNullable<ReturnType<typeof planShort>> } | null = null;
+      for (let i = 0; i < ATTEMPTS[kind] && !(best && cutIsGreat(best.cut)); i++) {
+        const rec = await simulateRound(dict, lex, { seed: 5000 + n * 977 + i * 31 + kind.length * 7, bot: { ...botFor(kind, rand), seed: 300 + n * 13 + i } });
+        const cut = planShort(kind, rec, { long, target });
+        if (cut && (!best || cutScore(cut) > cutScore(best.cut))) best = { rec, cut };
+      }
+      if (!best) {
+        ok = false;
+        made.push('none found');
+        continue;
+      }
+      const { rec, cut } = best;
+      const segs = fitSegments(cut.segments, 1, rec.totalFrames);
+      const frames = segs.reduce((s, x) => s + x.endF - x.startF, 0);
+      const dur = frames / FPS - cut.loopSeconds;
+      const ordered = segs.every((s, i) => s.startF < s.endF && (i === 0 || segs[i - 1].endF < s.startF));
+      if (!(dur >= range.min - 1e-6 && dur <= range.max + 1e-6) || cut.long !== long || !ordered || segs[0].startF < 0 || segs[segs.length - 1].endF > rec.totalFrames) ok = false;
+      const fx = cut.fx;
+      if (fx.k === 'challenge') {
+        // Hands off during the viewers' countdown, and the featured word comes after it.
+        const go = rec.startFrame + Math.round((CHALLENGE_LEAD + CHALLENGE_SECONDS) * FPS);
+        if (rec.actions.some((a) => a.k === 'press' && a.f < go - 1) || fx.best.frame <= fx.goF || fx.goF !== go) ok = false;
+      }
+      if (fx.k === 'ridiculous') {
+        // Every featured word is absurd, inside the cut, and has its zoom and card to itself.
+        if (!fx.words.length || (!long && fx.words.length !== 1)) ok = false;
+        fx.words.forEach((w, i) => {
+          if (!isAbsurd(w.word) || w.zoomFrom < segs[0].startF || w.word.frame > segs[0].endF) ok = false;
+          if (i > 0 && w.zoomFrom < fx.words[i - 1].word.frame + Math.round(3.3 * FPS)) ok = false;
+        });
+      }
+      if (fx.k === 'message') {
+        if (!fx.lines.length || (!long && fx.lines.length !== 1)) ok = false;
+        fx.lines.forEach((l, i) => {
+          const words = l.words.map((w) => w.word.toUpperCase()).join(' ');
+          if (words !== l.text || l.words[0].beginFrame < segs[0].startF || l.words[l.words.length - 1].frame > segs[0].endF) ok = false;
+          if (l.until <= l.words[l.words.length - 1].frame || (i > 0 && l.words[0].beginFrame < fx.lines[i - 1].until)) ok = false;
+        });
+      }
+      if (fx.k === 'speedrun' && (cut.loopSeconds <= 0 || !cut.continuousMusic)) ok = false;
+      const rp = replayRound(dict, rec);
+      while (!rp.done) rp.step();
+      if (!rp.verify()) ok = false;
+      made.push(`${dur.toFixed(1)}s ${cut.summary}`);
+    }
+    check(ok, `session video ${info.video} (${info.name}${long ? ', long cut' : ''}): found, ${range.min}–${range.max} s, replays exactly`, made.join(' | '));
+  }
+
+  // The session hooks leave ordinary bot play untouched.
+  {
+    const base = { personality: 'viral' as const, skill: 'inhuman' as const, seed: 77 };
+    const a = await simulateRound(dict, lex, { seed: 31337, bot: base });
+    const b = await simulateRound(dict, lex, { seed: 31337, bot: { ...base, startDelay: 0, messagePace: 1 } });
+    check(a.hash === b.hash && a.actions.length === b.actions.length, 'session bot options at their defaults change nothing');
+  }
+
+  // Titles: the video type's own list or the universal one, never the current title, fresh before repeats.
+  {
+    let ok = true;
+    for (const kind of SHORT_KINDS) {
+      const allowed = new Set([...TITLES[kind], ...UNIVERSAL_TITLES]);
+      const recent: string[] = [];
+      let cur = pickTitle(kind, recent, undefined, rand);
+      for (let i = 0; i < 40; i++) {
+        const next = pickTitle(kind, recent, cur, rand);
+        if (!allowed.has(next) || next === cur || recent.includes(next)) ok = false;
+        recent.push(cur);
+        cur = next;
+      }
+    }
+    check(ok, 'title shuffle stays on type and avoids recent titles', `${SHORT_KINDS.map((k) => TITLES[k].length).join('/')} + ${UNIVERSAL_TITLES.length} universal`);
+  }
+
+  // Schedule: five slots, every type every day in a shuffled order, catch-up within the grace period.
+  {
+    let st = S.INITIAL_SCHEDULE;
+    let ok = true;
+    const seen: string[] = [];
+    for (const day of ['2026-12-05', '2026-12-06', '2026-12-07']) {
+      const kinds: string[] = [];
+      for (let i = 0; i < 5; i++) {
+        const d = S.drawKind(st, day, rand);
+        st = d.state;
+        kinds.push(d.kind);
+      }
+      if (SHORT_KINDS.some((k) => !kinds.includes(k)) || kinds.some((k, i) => i > 0 && k === kinds[i - 1])) ok = false;
+      seen.push(kinds.join(','));
+    }
+    const at = (h: number, m: number) => new Date(2026, 11, 5, h, m).getTime();
+    ok &&= S.dueSlot(st, at(6, 59)) === null && S.dueSlot(st, at(7, 0)) === '07:00' && S.dueSlot(st, at(8, 15)) === '07:00' && S.dueSlot(st, at(8, 45)) === null;
+    ok &&= S.dueSlot(st, at(10, 31)) === '10:30' && S.slotStatus(st, '2026-12-05', '07:00', at(10, 31)) === 'missed';
+    const marked = S.markSlot(st, '2026-12-05', '13:00', { status: 'done', at: at(13, 2) });
+    ok &&= S.dueSlot(marked, at(13, 30)) === null && S.nextSlot(marked, at(13, 30))?.slot === '16:00' && S.nextSlot(marked, at(21, 0))?.slot === '20:00' && S.nextSlot(marked, at(21, 45))?.day === '2026-12-06';
+    check(ok, 'daily schedule: 7:00, 10:30, 1:00, 4:00, 8:00 with all four types shuffled each day', seen.join(' | '));
+  }
+}
+
 // ZIP writer: valid structure and CRCs.
 {
   const a = new Blob([new Uint8Array(70_000).map((_, i) => i % 251)]);

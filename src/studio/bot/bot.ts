@@ -117,7 +117,8 @@ export class Bot {
       this.drift(t, REST);
       return;
     }
-    if (s.status !== 'playing' || s.paused) {
+    // Hands off while paused, and during a challenge's countdown (startDelay), so viewers get their turn first.
+    if (s.status !== 'playing' || s.paused || s.elapsed < (this.cfg.startDelay ?? 0)) {
       this.drift(t, REST);
       return;
     }
@@ -389,13 +390,13 @@ export class Bot {
       dur = 1.3 + this.rng.next() * 0.5;
       to = { x: from.x + (this.rng.next() - 0.5) * 0.6, y: from.y + (this.rng.next() - 0.5) * 0.6 };
     } else if (plan && beat === 'word') {
-      dur = 0.32 + this.rng.next() * 0.18;
+      dur = (0.32 + this.rng.next() * 0.18) * (this.cfg.messagePace ?? 1);
       const first = this.body(plan.ids[0]);
       const fp = first ? this.pos(first) : from;
       to = { x: from.x + (fp.x - from.x) * 0.2, y: from.y + (fp.y - from.y) * 0.2 };
     } else if (beat === 'after') {
       // Let the sentence sink in before carrying on as if nothing happened.
-      dur = 1.2 + this.rng.next() * 0.4 + (plan ? plan.tThink : 0);
+      dur = (1.2 + this.rng.next() * 0.4) * (this.cfg.messagePace ?? 1) + (plan ? plan.tThink : 0);
       to = { x: from.x + (this.rng.next() - 0.5) * 0.6, y: from.y + (this.rng.next() - 0.5) * 0.6 };
     } else if (plan) {
       dur = this.finale.active ? 0.18 + this.rng.next() * 0.1 : (quick ? 0.12 : plan.tThink) + this.rng.next() * this.prof.jitter;
@@ -562,7 +563,9 @@ export class Bot {
     if (s < 1) return;
     if (this.matched(plan) < leg + 2) return; // not picked up yet: let the next frame sort it out
     if (last) {
-      this.st = { k: 'hold', plan, until: t + this.prof.hold * (0.8 + this.rng.next() * 0.5) };
+      // A message word is held a little longer at a slower pace, so it can be read before it is served.
+      const linger = plan.deep ? ((this.cfg.messagePace ?? 1) - 1) * 0.4 : 0;
+      this.st = { k: 'hold', plan, until: t + this.prof.hold * (0.8 + this.rng.next() * 0.5) + linger };
       return;
     }
     this.startLeg(t, plan, leg + 1, null, plan.waypoints[leg + 1] ?? null);

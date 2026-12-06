@@ -90,6 +90,10 @@ export interface BotConfig {
   skill: Skill;
   /** Seed for the bot's own choices (hesitation, curve shapes); independent of the bowl seed. */
   seed: number;
+  /** Seconds of the round the bot waits, hands off, before playing (the interactive challenge's countdown). */
+  startDelay?: number;
+  /** Stretches the beats between the words of a message (1 = normal), so each word can be read. */
+  messagePace?: number;
 }
 
 export function effectiveProfile(cfg: BotConfig): SkillProfile {

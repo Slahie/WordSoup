@@ -12,7 +12,7 @@ const fmtDur = (ms: number) => {
   return `${Math.floor(s / 3600)}:${String(Math.floor((s % 3600) / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
 };
 
-export function FarmPanel({ farm, snap, canvas }: { farm: Farm; snap: FarmSnapshot; canvas: HTMLCanvasElement }) {
+export function FarmPanel({ farm, snap, canvas, sessionRunning = false }: { farm: Farm; snap: FarmSnapshot; canvas: HTMLCanvasElement; sessionRunning?: boolean }) {
   const s = useStudio();
   const running = snap.status === 'running' || snap.status === 'paused' || snap.status === 'stopping';
   const [, tick] = useState(0);
@@ -112,6 +112,8 @@ export function FarmPanel({ farm, snap, canvas }: { farm: Farm; snap: FarmSnapsh
             <>
               <button
                 className="btn btn-primary"
+                disabled={sessionRunning}
+                title={sessionRunning ? 'A recording session is running (Sessions tab)' : undefined}
                 onClick={() => {
                   unlockMonitor();
                   farm.start(canvas);

@@ -14,7 +14,8 @@ const WINDOW = 1; // seconds
 const LEAD = 0.25; // schedule this far past the next suspend point
 const FADE_OUT = 0.35; // seconds
 
-export async function renderAudio(cues: AudioCue[], startF: number, endF: number, mix: AudioMix): Promise<AudioBuffer> {
+/** `raw` skips the loudness lift and end fade, for callers that join several renders first (normalizeAudio after). */
+export async function renderAudio(cues: AudioCue[], startF: number, endF: number, mix: AudioMix, raw = false): Promise<AudioBuffer> {
   const dur = (endF - startF) / FPS;
   const ctx = new OfflineAudioContext(2, Math.max(1, Math.ceil(dur * SAMPLE_RATE)), SAMPLE_RATE);
   const synth = ChipAudio.offline(ctx, mix);
@@ -38,7 +39,8 @@ export async function renderAudio(cues: AudioCue[], startF: number, endF: number
       void ctx.resume();
     });
   }
-  return normalize(await ctx.startRendering());
+  const buf = await ctx.startRendering();
+  return raw ? buf : normalize(buf);
 }
 
 function play(a: ChipAudio, cue: AudioCue): void {
@@ -74,7 +76,7 @@ function play(a: ChipAudio, cue: AudioCue): void {
  * The game mixes quietly (it sits under whatever else is playing). Social video wants it louder: lift the
  * whole clip so its peak lands at -1 dBFS, at most 4× (+12 dB). One gain for the clip, so dynamics are kept.
  */
-function normalize(buf: AudioBuffer): AudioBuffer {
+export function normalize(buf: AudioBuffer, fadeOut = true): AudioBuffer {
   let peak = 0;
   for (let c = 0; c < buf.numberOfChannels; c++) {
     const d = buf.getChannelData(c);
@@ -86,10 +88,11 @@ function normalize(buf: AudioBuffer): AudioBuffer {
   if (peak < 1e-4) return buf;
   const g = Math.min(4, 0.891 / peak);
   // The song plays to the end of the clip, so the last moment fades rather than cutting mid-note.
-  const fade = Math.min(buf.length, Math.round(FADE_OUT * buf.sampleRate));
+  // (A looping video skips the fade: its end runs straight back into its start.)
+  const fade = fadeOut ? Math.min(buf.length, Math.round(FADE_OUT * buf.sampleRate)) : 0;
   for (let c = 0; c < buf.numberOfChannels; c++) {
     const d = buf.getChannelData(c);
-    for (let i = 0; i < d.length; i++) d[i] *= g * Math.min(1, (d.length - i) / fade);
+    for (let i = 0; i < d.length; i++) d[i] *= g * (fade ? Math.min(1, (d.length - i) / fade) : 1);
   }
   return buf;
 }

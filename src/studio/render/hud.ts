@@ -1,6 +1,6 @@
 import type { Dictionary } from '../../game/dictionary';
 import { rarityName } from '../../game/engine';
-import { COMBO_WINDOW_SECONDS, comboMultiplier } from '../../game/rules';
+import { comboMultiplier } from '../../game/rules';
 import { makeCanvas } from '../../render/palette';
 import { drawPastaWord, pastaWordWidth } from '../../ui/PastaWord';
 import type { GameSession, SessionEvent } from '../../game/session';
@@ -136,7 +136,7 @@ export class HudState {
     }
     const low = Math.ceil(s.timeLeft) <= 10 && this.stage === 'playing';
     this.lowAt = low ? (this.lowAt ?? t) : null;
-    const frac = Math.round((s.comboTimer / COMBO_WINDOW_SECONDS) * 30) / 30;
+    const frac = Math.round((s.comboTimer / s.comboWindow) * 30) / 30;
     const cooling = s.comboLevel > 0 && frac < 0.34;
     this.warnAt = cooling ? (this.warnAt ?? t) : null;
     this.hotAt = s.comboLevel >= 5 ? (this.hotAt ?? t) : null;
@@ -152,7 +152,8 @@ export class HudState {
     return { x: keyframes(p, xs, 4), y: keyframes(p, ys, 4) };
   }
 
-  draw(ctx: CanvasRenderingContext2D, s: GameSession, dict: Dictionary, t: number): void {
+  /** `hideBand` leaves the vertical word band empty (a session video draws its own content there). */
+  draw(ctx: CanvasRenderingContext2D, s: GameSession, dict: Dictionary, t: number, hideBand = false): void {
     const L = this.L;
     if (L.buttons) {
       drawButton(ctx, L.btnLeft, 'pause');
@@ -197,7 +198,7 @@ export class HudState {
     text(ctx, `×${comboMultiplier(heat).toFixed(1)}`, hm, 'right', multColor, SH2);
     ctx.restore();
 
-    const frac = Math.round((s.comboTimer / COMBO_WINDOW_SECONDS) * 30) / 30;
+    const frac = Math.round((s.comboTimer / s.comboWindow) * 30) / 30;
     const cooling = heat > 0 && frac < 0.34;
     L.pips.forEach((b, k) => {
       const i = k + 1;
@@ -221,7 +222,7 @@ export class HudState {
 
     // ---- The line under the HUD (the vertical frame has a large word band instead) ----
     if (L.band) {
-      this.drawBand(ctx, L.band, s, dict, t);
+      if (!hideBand) this.drawBand(ctx, L.band, s, dict, t);
       return;
     }
     const word = s.selecting ? s.currentWord : '';

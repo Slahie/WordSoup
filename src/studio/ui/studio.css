@@ -815,3 +815,157 @@
   font-size: 12px;
   color: var(--pasta);
 }
+
+/* Recording sessions */
+.studio-sess-stagecol {
+  flex: 0 0 auto;
+  width: min(36vh, 380px);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 3px 3px 10px;
+}
+.studio-sess-stagecol .studio-stage.vertical {
+  height: auto;
+  width: 100%;
+}
+.studio-sess-stagecol .studio-stage-note {
+  font-size: 14px;
+}
+.studio-sess-phase {
+  margin: 0;
+  font-size: 14px;
+  color: #d9c9a2;
+  min-height: 2.6em;
+}
+.studio-sess-main {
+  gap: 18px;
+}
+.studio-sess-control {
+  flex: none;
+}
+.studio-sess-control .studio-actions {
+  justify-content: flex-start;
+  padding-top: 4px;
+}
+.studio-sess-note {
+  margin: 4px 0 10px;
+  line-height: 1.45;
+}
+.studio-slots {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(170px, 1fr));
+  gap: 10px;
+}
+.studio-slot {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 9px 10px;
+  background: #241c15;
+  box-shadow: inset 0 0 0 2px #4a3c2c;
+  font-size: 14px;
+}
+.studio-slot b {
+  font-family: var(--pixel);
+  font-size: 11px;
+  font-weight: normal;
+  color: var(--pasta);
+}
+.studio-slot-state {
+  font-family: var(--pixel);
+  font-size: 8px;
+  color: var(--muted);
+}
+.studio-slot.done .studio-slot-state {
+  color: var(--good);
+}
+.studio-slot.running .studio-slot-state,
+.studio-slot.due .studio-slot-state {
+  color: var(--bad);
+  animation: blink 1s steps(2) infinite;
+}
+.studio-slot.failed .studio-slot-state,
+.studio-slot.missed .studio-slot-state {
+  color: var(--bad);
+}
+.studio-slot.running {
+  box-shadow: inset 0 0 0 2px var(--bad);
+}
+.studio-slot-what {
+  color: #d9c9a2;
+}
+.studio-slot .btn {
+  align-self: flex-start;
+}
+.studio-sess-day {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.studio-sess-dayname {
+  margin: 0;
+  font-family: var(--pixel);
+  font-size: 11px;
+  font-weight: normal;
+  color: var(--pasta);
+}
+.studio-sess-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(420px, 1fr));
+  gap: 18px;
+  padding: 4px 4px 8px;
+}
+.studio-sess-card {
+  display: flex;
+  gap: 12px;
+  padding: 0;
+}
+.studio-sess-card.fresh {
+  --line: var(--gold);
+}
+.studio-sess-media {
+  position: relative;
+  flex: 0 0 150px;
+  aspect-ratio: 9 / 16;
+  background: #0c0a07;
+  overflow: hidden;
+}
+.studio-sess-media video {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  display: block;
+}
+.studio-sess-card .studio-card-body {
+  flex: 1;
+  min-width: 0;
+  padding: 12px 12px 12px 0;
+}
+.studio-sess-num {
+  font-family: var(--pixel);
+  font-size: 12px;
+  color: var(--gold);
+}
+.studio-sess-title p {
+  margin: 4px 0 8px;
+  font-size: 19px;
+  font-weight: 600;
+  color: var(--pasta);
+  line-height: 1.3;
+}
+.studio-sess-summary {
+  margin: 0;
+}
+@media (max-width: 980px) {
+  .studio-sess-stagecol {
+    width: min(100%, 380px);
+    align-self: center;
+  }
+  .studio-sess-grid {
+    grid-template-columns: 1fr;
+  }
+}

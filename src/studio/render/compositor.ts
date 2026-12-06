@@ -26,6 +26,8 @@ export interface FrameOptions {
   /** Opt-in overlays (off by default): burned-in hook text and word call-outs. */
   hook: string | null;
   callouts: WordMoment[];
+  /** Vertical frame: leave the word band empty for an overlay drawn on top (session videos). */
+  hideBand?: boolean;
 }
 
 const PIXEL = '"Press Start 2P", monospace';
@@ -112,7 +114,7 @@ export class Compositor {
     if (o.scanlines) scanlines(g, L.bowl.x + j.x, L.bowl.y + j.y, L.bowl.w, L.bowl.h);
 
     const s = this.replay.session;
-    this.hud.draw(g, s, this.dict, t);
+    this.hud.draw(g, s, this.dict, t, o.hideBand);
     this.hud.drawBowlOverlays(g, t);
     const rec = this.replay.record;
     const cardF = rec.endFrame + Math.round(RESULTS_DELAY_SECONDS * FPS);

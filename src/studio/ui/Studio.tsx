@@ -1,9 +1,11 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import type { Dictionary } from '../../game/dictionary';
 import { Farm } from '../farm';
+import { sessionRunner } from '../shorts/runner';
 import { FacecamPanel } from './FacecamPanel';
 import { FarmPanel } from './FarmPanel';
 import { GalleryPanel } from './GalleryPanel';
+import { SessionsPanel } from './SessionsPanel';
 import { SettingsPanel } from './SettingsPanel';
 import './studio.css';
 
@@ -11,7 +13,7 @@ import './studio.css';
 // full-screen developer overlay; the recording itself is composited on a
 // separate canvas, so none of these controls can ever appear in footage.
 
-type Tab = 'farm' | 'gallery' | 'facecam' | 'settings';
+type Tab = 'sessions' | 'farm' | 'gallery' | 'facecam' | 'settings';
 
 let farmSingleton: Farm | null = null;
 function farmFor(dict: Dictionary): Farm {
@@ -22,10 +24,12 @@ function farmFor(dict: Dictionary): Farm {
 const idle = { subscribe: () => () => {}, get: () => null };
 
 export default function Studio({ dict, onClose }: { dict: Dictionary | null; onClose: () => void }) {
-  const [tab, setTab] = useState<Tab>('farm');
+  const [tab, setTab] = useState<Tab>('sessions');
   const [facecamItem, setFacecamItem] = useState<string | null>(null);
   const farm = useMemo(() => (dict ? farmFor(dict) : null), [dict]);
   const snap = useSyncExternalStore(farm?.subscribe ?? idle.subscribe, farm?.get ?? idle.get);
+  const runner = useMemo(() => (dict && farm ? sessionRunner(dict, farm) : null), [dict, farm]);
+  const session = useSyncExternalStore(runner?.subscribe ?? idle.subscribe, runner?.get ?? idle.get);
   const canvas = useMemo(() => {
     const c = document.createElement('canvas');
     c.width = 1920;
@@ -34,7 +38,16 @@ export default function Studio({ dict, onClose }: { dict: Dictionary | null; onC
     c.setAttribute('aria-label', 'Recording frame preview');
     return c;
   }, []);
-  const running = snap?.status === 'running' || snap?.status === 'paused' || snap?.status === 'stopping';
+  const farming = snap?.status === 'running' || snap?.status === 'paused' || snap?.status === 'stopping';
+  const recording = session?.status === 'running';
+  const running = farming || recording;
+
+  // The daily schedule runs while the Studio is open.
+  useEffect(() => {
+    if (!runner) return;
+    runner.startScheduler();
+    return () => runner.stopScheduler();
+  }, [runner]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -50,6 +63,7 @@ export default function Studio({ dict, onClose }: { dict: Dictionary | null; onC
   };
 
   const tabs: { id: Tab; label: string }[] = [
+    { id: 'sessions', label: recording ? 'Sessions · REC' : 'Sessions' },
     { id: 'farm', label: 'Farm' },
     { id: 'gallery', label: 'Gallery' },
     { id: 'facecam', label: 'Facecam' },
@@ -71,21 +85,23 @@ export default function Studio({ dict, onClose }: { dict: Dictionary | null; onC
           ))}
         </nav>
         <div className="studio-status" aria-live="polite">
-          <i className={`dot ${snap?.status ?? 'idle'}`} />
-          {snap ? `${snap.status.toUpperCase()} · ${snap.phase}` : 'Loading dictionary…'}
+          <i className={`dot ${recording ? 'running' : snap?.status ?? 'idle'}`} />
+          {recording && session ? `RECORDING SESSION · ${session.phase}` : snap ? `${snap.status.toUpperCase()} · ${snap.phase}` : 'Loading dictionary…'}
         </div>
-        <button className="btn" onClick={() => void lock()} disabled={running} title={running ? 'Stop farming first' : 'Lock the studio (ends this developer session)'}>
+        <button className="btn" onClick={() => void lock()} disabled={running} title={running ? 'Stop farming and recording first' : 'Lock the studio (ends this developer session)'}>
           Lock
         </button>
-        <button className="btn" onClick={onClose} disabled={running} title={running ? 'Stop farming first' : 'Close (Esc)'}>
+        <button className="btn" onClick={onClose} disabled={running} title={running ? 'Stop farming and recording first' : 'Close (Esc)'}>
           Close
         </button>
       </header>
       <main className={`studio-body tab-${tab}`}>
-        {!dict || !farm || !snap ? (
+        {!dict || !farm || !snap || !runner || !session ? (
           <div className="panel studio-empty">Loading the dictionary…</div>
+        ) : tab === 'sessions' ? (
+          <SessionsPanel runner={runner} snap={session} />
         ) : tab === 'farm' ? (
-          <FarmPanel farm={farm} snap={snap} canvas={canvas} />
+          <FarmPanel farm={farm} snap={snap} canvas={canvas} sessionRunning={recording} />
         ) : tab === 'gallery' ? (
           <GalleryPanel
             onFacecam={(id) => {

@@ -1,0 +1,245 @@
+import type { Dictionary } from '../../game/dictionary';
+import type { Farm } from '../farm';
+import { getLexicon, studioSeed } from '../farm';
+import { newId } from '../gallery/db';
+import { breathe } from '../record/render';
+import { bitrateFor, dprFor, getStudio } from '../settings';
+import { simulateRound, type RoundRecord } from '../sim';
+import { KIND_INFO, kindLabel, type ShortKind } from './kinds';
+import { ATTEMPTS, LONG_CHANCE, botFor, cutIsGreat, cutScore, longTarget, planShort, type ShortCut } from './plan';
+import { renderShort } from './render';
+import {
+  dayKey, drawKind, dueSlot, loadSchedule, markSlot, rememberTitle, saveSchedule, type ScheduleState, type SlotTime,
+} from './schedule';
+import { nextNumber, saveSession, type SessionItem } from './store';
+import { pickTitle } from './titles';
+
+// Recording sessions. A session plays one bowl and saves one short vertical video of a randomly drawn type,
+// titled from that type's list. With auto-record on, sessions start at the scheduled times while the Studio is
+// open (the computer must be awake). A running Farm is paused for the session and resumed afterwards.
+
+export type RunStatus = 'idle' | 'running' | 'error';
+
+export interface SessionSnapshot {
+  status: RunStatus;
+  phase: string;
+  progress: number;
+  /** What's being made right now (the type is only known once the session starts). */
+  current: { kind: ShortKind; long: boolean; number: number; slot: SlotTime | null } | null;
+  schedule: ScheduleState;
+  log: string[];
+  lastId: string | null;
+}
+
+const TICK_MS = 15_000;
+
+export class SessionRunner {
+  readonly canvas: HTMLCanvasElement;
+  private snap: SessionSnapshot;
+  private listeners = new Set<() => void>();
+  private abort: AbortController | null = null;
+  private timer: number | null = null;
+  private wake: WakeLockSentinel | null = null;
+
+  constructor(private dict: Dictionary, private farm: Farm | null) {
+    this.canvas = document.createElement('canvas');
+    this.canvas.width = 1080;
+    this.canvas.height = 1920;
+    this.canvas.className = 'studio-canvas pixel';
+    this.canvas.setAttribute('aria-label', 'Session video preview');
+    this.snap = { status: 'idle', phase: 'Ready', progress: 0, current: null, schedule: loadSchedule(), log: [], lastId: null };
+  }
+
+  subscribe = (fn: () => void) => {
+    this.listeners.add(fn);
+    return () => {
+      this.listeners.delete(fn);
+    };
+  };
+  get = () => this.snap;
+  private set(patch: Partial<SessionSnapshot>): void {
+    this.snap = { ...this.snap, ...patch };
+    this.listeners.forEach((fn) => fn());
+  }
+  private setSchedule(s: ScheduleState): void {
+    saveSchedule(s);
+    this.set({ schedule: s });
+  }
+  private log(line: string): void {
+    const stamp = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+    this.set({ log: [`${stamp}  ${line}`, ...this.snap.log].slice(0, 60), phase: line });
+  }
+
+  get running(): boolean {
+    return this.snap.status === 'running';
+  }
+
+  // ---------- Schedule ----------
+
+  /** Starts watching the clock (while the Studio is open). */
+  startScheduler(): void {
+    if (this.timer !== null) return;
+    this.timer = window.setInterval(() => this.tick(), TICK_MS);
+    document.addEventListener('visibilitychange', this.onVisible);
+    void this.keepAwake();
+    this.tick();
+  }
+
+  stopScheduler(): void {
+    if (this.timer !== null) clearInterval(this.timer);
+    this.timer = null;
+    document.removeEventListener('visibilitychange', this.onVisible);
+    void this.release();
+  }
+
+  setAuto(on: boolean): void {
+    this.setSchedule({ ...this.snap.schedule, auto: on });
+    this.log(on ? 'Auto-record on: sessions start at the scheduled times while this Studio stays open' : 'Auto-record off');
+    void (on ? this.keepAwake() : this.release());
+    if (on) this.tick();
+  }
+
+  private tick = (): void => {
+    if (!this.snap.schedule.auto || this.running) return;
+    const slot = dueSlot(this.snap.schedule, Date.now());
+    if (slot) void this.record(slot);
+  };
+
+  private onVisible = () => {
+    if (!document.hidden) {
+      void this.keepAwake();
+      this.tick();
+    }
+  };
+
+  /** Keeps the screen (and so the computer) awake while auto-record is on and the Studio is visible. */
+  private async keepAwake(): Promise<void> {
+    if (!this.snap.schedule.auto || this.wake || document.hidden || !('wakeLock' in navigator)) return;
+    try {
+      this.wake = await navigator.wakeLock.request('screen');
+      this.wake.addEventListener('release', () => (this.wake = null));
+    } catch {
+      /* not allowed right now: the schedule still runs while the computer is awake */
+    }
+  }
+
+  private async release(): Promise<void> {
+    const w = this.wake;
+    this.wake = null;
+    await w?.release().catch(() => {});
+  }
+
+  // ---------- Recording ----------
+
+  stop(): void {
+    if (!this.running) return;
+    this.log('Stopping…');
+    this.abort?.abort();
+  }
+
+  /** Records one session now (`slot` when it is a scheduled one). `only` and `long` skip the draws (for tests). */
+  async record(slot: SlotTime | null = null, only?: ShortKind, long?: boolean): Promise<void> {
+    if (this.running) return;
+    const abort = (this.abort = new AbortController());
+    const signal = abort.signal;
+    const startedAt = Date.now();
+    const day = dayKey(new Date(startedAt));
+    const drawn = only ? { kind: only, state: this.snap.schedule } : drawKind(this.snap.schedule, day, Math.random);
+    let sched = drawn.state;
+    if (slot) sched = markSlot(sched, day, slot, { status: 'running', at: startedAt });
+    this.setSchedule(sched);
+    // Now and then a long cut (30–60 s) instead of the type's usual length.
+    const wantLong = long ?? Math.random() < LONG_CHANCE;
+    const number = await nextNumber(day);
+    this.set({ status: 'running', progress: 0, current: { kind: drawn.kind, long: wantLong, number, slot } });
+    this.log(`Session ${number}${slot ? ` (${slot})` : ''}: ${kindLabel(drawn.kind)}${wantLong ? ', long cut' : ''}`);
+    const pausedFarm = this.farm?.get().status === 'running';
+    if (pausedFarm) {
+      this.farm!.pause();
+      this.log('Farm paused for the session');
+    }
+    try {
+      const made = await this.make(drawn.kind, wantLong, signal);
+      const item = await this.save(made, day, number, slot, startedAt);
+      if (slot) this.setSchedule(markSlot(this.snap.schedule, day, slot, { status: 'done', at: Date.now(), sessionId: item.id }));
+      this.set({ status: 'idle', progress: 0, current: null, lastId: item.id });
+      this.log(`Saved session ${number}: “${item.title}” (${item.duration.toFixed(1)} s, ${(item.size / 1048576).toFixed(1)} MB)`);
+    } catch (e) {
+      const stopped = (e as { name?: string })?.name === 'AbortError';
+      if (slot) this.setSchedule(markSlot(this.snap.schedule, day, slot, { status: 'failed', at: Date.now() }));
+      this.set({ status: stopped ? 'idle' : 'error', progress: 0, current: null });
+      this.log(stopped ? `Session ${number} stopped` : `Session ${number} failed: ${(e as Error).message ?? e}`);
+    } finally {
+      if (pausedFarm) this.farm!.resume();
+      if (this.abort === abort) this.abort = null;
+    }
+  }
+
+  /** Plays bowls until one has a good moment for this type, then cuts and renders it. */
+  private async make(kind: ShortKind, long: boolean, signal: AbortSignal): Promise<{ kind: ShortKind; rec: RoundRecord; cut: ShortCut; res: Awaited<ReturnType<typeof renderShort>> }> {
+    const lex = getLexicon(this.dict);
+    let found = await this.find(kind, lex, signal, long);
+    if (!found && long) {
+      this.log(`No long ${KIND_INFO[kind].name.toLowerCase()} cut in ${ATTEMPTS[kind]} bowls: making the usual length`);
+      this.set({ current: this.snap.current && { ...this.snap.current, long: false } });
+      found = await this.find(kind, lex, signal);
+    }
+    if (!found) {
+      // Very rare (no bowl offered the moment): a speedrun is always possible.
+      this.log(`No ${KIND_INFO[kind].name.toLowerCase()} moment in ${ATTEMPTS[kind]} bowls: making a speedrun instead`);
+      kind = 'speedrun';
+      this.set({ current: this.snap.current && { ...this.snap.current, kind } });
+      found = await this.find(kind, lex, signal);
+      if (!found) throw new Error('No usable bowl');
+    }
+    const { rec, cut } = found;
+    this.log(`Recording ${cut.long ? 'long ' : ''}${KIND_INFO[kind].name.toLowerCase()} (${cut.duration.toFixed(1)} s): ${cut.summary}`);
+    const s = getStudio();
+    const vertical = { ...s, frame: 'vertical' as const };
+    const res = await renderShort(this.dict, rec, cut, { dpr: dprFor(vertical), frame: 'vertical', fps: s.fps, bitrate: bitrateFor(vertical), container: 'mp4', mix: s.mix }, {
+      canvas: this.canvas, signal, onProgress: (p) => this.set({ progress: p }),
+    });
+    return { kind, rec, cut, res };
+  }
+
+  private async find(kind: ShortKind, lex: ReturnType<typeof getLexicon>, signal: AbortSignal, long = false): Promise<{ rec: RoundRecord; cut: ShortCut } | null> {
+    let best: { rec: RoundRecord; cut: ShortCut } | null = null;
+    const target = longTarget(Math.random);
+    for (let i = 0; i < ATTEMPTS[kind]; i++) {
+      this.set({ phase: `Playing bowl ${i + 1} for a ${long ? 'long ' : ''}${KIND_INFO[kind].name.toLowerCase()} moment`, progress: 0 });
+      const spec = { seed: studioSeed(), bot: { ...botFor(kind, Math.random), seed: crypto.getRandomValues(new Uint32Array(1))[0] } };
+      const rec = await simulateRound(this.dict, lex, spec, { signal, pause: breathe, yieldEvery: 12 });
+      const cut = planShort(kind, rec, { long, target });
+      if (cut && (!best || cutScore(cut) > cutScore(best.cut))) best = { rec, cut };
+      if (best && cutIsGreat(best.cut)) break;
+    }
+    return best;
+  }
+
+  private async save(m: Awaited<ReturnType<SessionRunner['make']>>, day: string, number: number, slot: SlotTime | null, startedAt: number): Promise<SessionItem> {
+    const title = pickTitle(m.kind, this.snap.schedule.recentTitles);
+    const r = m.res;
+    const item: SessionItem = {
+      id: newId(), day, number, startedAt, createdAt: Date.now(), slot, kind: m.kind, long: m.cut.long, title, summary: m.cut.summary,
+      duration: r.duration, width: r.width, height: r.height, fps: r.fps, mime: r.mime, ext: r.ext, size: r.blob.size, codec: r.codec,
+      seed: m.rec.spec.seed, botSeed: m.rec.spec.bot.seed, personality: m.rec.spec.bot.personality, skill: m.rec.spec.bot.skill,
+      score: m.rec.summary.score, downloaded: false, thumb: r.thumb,
+    };
+    await saveSession(item, r.blob);
+    this.setSchedule(rememberTitle(this.snap.schedule, title));
+    return item;
+  }
+
+  /** Another title for a saved session (never the same one again right away). */
+  shuffleTitle(kind: ShortKind, current: string): string {
+    const title = pickTitle(kind, this.snap.schedule.recentTitles, current);
+    this.setSchedule(rememberTitle(this.snap.schedule, title));
+    return title;
+  }
+}
+
+let singleton: SessionRunner | null = null;
+export function sessionRunner(dict: Dictionary, farm: Farm | null): SessionRunner {
+  if (!singleton) singleton = new SessionRunner(dict, farm);
+  return singleton;
+}
