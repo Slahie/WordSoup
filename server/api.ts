@@ -2,7 +2,7 @@ import { easternDateKey, previousDateKey as previousDay } from '../src/game/dail
 import { Dictionary } from '../src/game/dictionary';
 import { InvalidReplay, RANKED_VERSION as VERSION, replayRanked, validateReplay } from '../src/game/ranked';
 import { RULES_VERSION } from '../src/game/rules';
-import { cleanUpgrades, gameSeconds } from '../src/game/upgrades';
+import { cleanUpgrades } from '../src/game/upgrades';
 
 export interface ApiConfig {
   url: string;
@@ -333,7 +333,7 @@ export function makeApi(config: ApiConfig, requestUpstream = fetch) {
       try {
         // Extra bowls are replayed with the kitchen upgrades stored when they were issued; the Daily has none.
         const upgrades = cleanUpgrades(run.upgrades);
-        const events = validateReplay(body.events, gameSeconds(upgrades));
+        const events = validateReplay(body.events);
         summary = replayRanked(run.seed, await loadDictionary(), events, upgrades);
       } catch (error) {
         if (!(error instanceof InvalidReplay)) throw error;

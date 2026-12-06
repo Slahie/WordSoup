@@ -84,8 +84,11 @@ interface Colors {
   hi: string; base: string; mid: string; shade: string; ring1: string; ring2: string | null;
 }
 
-function colorsFor(state: LetterState, hc: boolean): Colors {
-  const base: Colors = hc
+/** Golden letters: deep metal gold with a bright halo, so they stand out from the pale pasta by shape and colour. */
+const GOLD: Colors = { hi: '#FFFBD0', base: '#FFC928', mid: '#F09A10', shade: '#B85F08', ring1: '#3A1800', ring2: PAL.gold };
+
+function colorsFor(state: LetterState, hc: boolean, gold: boolean): Colors {
+  const base: Colors = gold ? GOLD : hc
     ? { hi: '#FFFFFF', base: '#FFF4D8', mid: '#F0DCA8', shade: '#D8B878', ring1: '#000000', ring2: null }
     : { hi: PAL.pastaHi, base: PAL.pasta, mid: PAL.pastaMid, shade: PAL.pastaShade, ring1: PAL.pastaOutline, ring2: null };
   // Selection keeps the dark outline next to the pasta (so the letter stays
@@ -117,13 +120,13 @@ function colorsFor(state: LetterState, hc: boolean): Colors {
   }
 }
 
-export function letterSprite(ch: string, bucket: number, state: LetterState, hc: boolean): HTMLCanvasElement {
-  const key = `${ch}:${bucket}:${state}:${hc ? 1 : 0}`;
+export function letterSprite(ch: string, bucket: number, state: LetterState, hc: boolean, gold = false): HTMLCanvasElement {
+  const key = `${ch}:${bucket}:${state}:${hc ? 1 : 0}${gold ? ':gold' : ''}`;
   const hit = spriteCache.get(key);
   if (hit) return hit;
   const S = SPRITE_SIZE;
   const m = buildMask(ch, bucket);
-  const col = colorsFor(state, hc);
+  const col = colorsFor(state, hc, gold);
   const c = makeCanvas(S, S);
   const ctx = c.getContext('2d')!;
   const at = (i: number, j: number) => i >= 0 && j >= 0 && i < S && j < S && m.fill[j * S + i] === 1;

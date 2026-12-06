@@ -7,8 +7,9 @@ import { makeApi } from '../server/api';
 import { Dictionary } from '../src/game/dictionary';
 import { easternDateKey, secondsUntilNextBowl } from '../src/game/daily';
 import { InvalidReplay, RANKED_VERSION, RankedInput, replayRanked, validateReplay } from '../src/game/ranked';
+import { scoreWord } from '../src/game/rules';
 import { GameSession } from '../src/game/session';
-import { NO_UPGRADES, PRICES, gameSeconds, type Upgrades } from '../src/game/upgrades';
+import { NO_UPGRADES, PRICES, croutonsSoFar, type Upgrades } from '../src/game/upgrades';
 
 const words = readFileSync(new URL('../public/data/words-v1.txt', import.meta.url), 'utf8');
 const blockedNames = readFileSync(new URL('./blocklist.txt', import.meta.url), 'utf8');
@@ -23,17 +24,17 @@ const players = {
 const tokens: Record<string, { id: string; is_anonymous: boolean }> = Object.fromEntries(Object.entries(players).map(([name, id]) => [`test.auth.for_${name}`, { id, is_anonymous: name !== 'c' }]));
 const proxySecret = 'test-proxy-secret-for-local-only';
 
-/** Plays one word (after `wait` seconds) and lets the clock run out. */
-function dragAndFinish(seed: number, upgrades: Upgrades = NO_UPGRADES, wait = 0) {
+/** Plays one word (with a golden letter, if asked) and lets the clock run out. */
+function dragAndFinish(seed: number, upgrades: Upgrades = NO_UPGRADES, golden = false) {
   const session = new GameSession({ mode: 'daily', seed, dict: dictionary, upgrades });
   const ranked = new RankedInput(session);
   session.start();
-  while (ranked.tick < wait * 60) ranked.advance(1 / 60);
   const tiles = session.world.bodies;
   const center = (body: (typeof tiles)[number]) => ({ x: body.rx, y: body.ry });
   let served = false;
   outer: for (const a of tiles) for (const b of tiles) for (const c of tiles) {
     if (a === b || b === c || c === a || !dictionary.has(a.ch + b.ch + c.ch)) continue;
+    if (golden && !a.gold && !b.gold && !c.gold) continue;
     if (Math.hypot(a.rx - b.rx, a.ry - b.ry) > 26 || Math.hypot(b.rx - c.rx, b.ry - c.ry) > 26) continue;
     if (!ranked.press(center(a), false)) continue;
     ranked.move([center(b), center(c)]);
@@ -132,7 +133,7 @@ try {
     grant insert on storage.objects to anon, authenticated;`);
   for (const id of Object.values(players)) await db.query('insert into auth.users values ($1)', [id]);
   const backfill = readFileSync(new URL('../supabase/migrations/202612020002_backfill_lifetime.sql', import.meta.url), 'utf8');
-  for (const migration of ['202612010001_wordsoup.sql', '202612020001_lifetime_points.sql', '202612020003_run_clips.sql', '202612030001_start_retry_and_bonus_moderation.sql', '202612060001_croutons.sql']) {
+  for (const migration of ['202612010001_wordsoup.sql', '202612020001_lifetime_points.sql', '202612020003_run_clips.sql', '202612030001_start_retry_and_bonus_moderation.sql', '202612060001_croutons.sql', '202612060002_golden_letters.sql']) {
     await db.exec(readFileSync(new URL(`../supabase/migrations/${migration}`, import.meta.url), 'utf8'));
   }
   await db.exec('set role authenticated');
@@ -456,9 +457,9 @@ try {
       assert.equal((await finished.json()).score, fixture.expected.score);
       assert.equal((await page('profile')).status, 200);
       assert.equal((await page('profile', undefined, 'Bearer not.a.real.session.token')).status, 401);
-      const purchase = await page('buy', { upgrade: 'pot' });
+      const purchase = await page('buy', { upgrade: 'golden' });
       assert.equal(purchase.status, 200, 'the Pages Function forwards kitchen purchases to the API');
-      assert.equal((await purchase.json()).levels.pot, 1, 'a finished Daily Bowl pays for a first upgrade');
+      assert.equal((await purchase.json()).levels.golden, 1, 'a finished Daily Bowl pays for a first upgrade');
       assert.equal(dictionaryLoads, 1, 'the isolate keeps the parsed dictionary');
     } finally {
       globalThis.fetch = fetchBefore;
@@ -482,35 +483,39 @@ try {
     assert.ok(firstAward.croutons >= PRICES[0], 'a first game always pays for a first upgrade');
 
     const buy = (upgrade: string) => request('buy', 'e', { upgrade });
-    const bought = await (await buy('pot')).json();
+    const bought = await (await buy('golden')).json();
     assert.equal(bought.croutons, firstAward.croutons - PRICES[0]);
-    assert.equal(bought.levels.pot, 1);
+    assert.equal(bought.levels.golden, 1);
     assert.equal((await buy('oven')).status, 400);
     await db.query('update word_soup.kitchen set croutons = 0 where player_id = $1', [e]);
-    const poor = await buy('pot');
+    const poor = await buy('golden');
     assert.equal(poor.status, 409, 'an upgrade needs enough croutons');
     assert.equal((await poor.json()).code, 'buy');
     await db.query('update word_soup.kitchen set croutons = 100 where player_id = $1', [e]);
-    await Promise.all([buy('pot'), buy('pot')]);
+    await Promise.all([buy('golden'), buy('golden')]);
     for (const id of ['simmer', 'stove', 'basket']) assert.equal((await buy(id)).status, 200);
     const kitchen = (await (await request('profile', 'e')).json()).kitchen;
-    assert.deepEqual(kitchen.levels, { pot: 3, simmer: 1, stove: 1, basket: 1 }, 'two taps at once buy two levels, each paid for');
+    assert.deepEqual(kitchen.levels, { golden: 3, simmer: 1, stove: 1, basket: 1 }, 'two taps at once buy two levels, each paid for');
     assert.equal(kitchen.croutons, 100 - PRICES[1] - PRICES[2] - 3 * PRICES[0]);
-    await db.query('update word_soup.kitchen set pot = 5 where player_id = $1', [e]);
-    assert.equal((await buy('pot')).status, 409, 'a maxed upgrade cannot be bought');
-    await db.query('update word_soup.kitchen set pot = 3 where player_id = $1', [e]);
+    await db.query('update word_soup.kitchen set golden = 5 where player_id = $1', [e]);
+    assert.equal((await buy('golden')).status, 409, 'a maxed upgrade cannot be bought');
+    await db.query('update word_soup.kitchen set golden = 3 where player_id = $1', [e]);
 
     const upgraded = await (await request('bonus', 'e', bonusStart)).json();
-    const levels = { pot: 3, simmer: 1, stove: 1, basket: 1 };
+    const levels = { golden: 3, simmer: 1, stove: 1, basket: 1 };
     assert.deepEqual(upgraded.upgrades, levels, 'the ticket carries the levels');
-    assert.equal(gameSeconds(levels), 105);
     // Buying more after the bowl was issued must not change how it is checked.
     assert.equal((await buy('simmer')).status, 200);
-    // The word is served 95 seconds in: only a Bigger Pot bowl is still running then.
-    const upgradedRun = dragAndFinish(upgraded.seed, levels, 95);
-    assert.ok(upgradedRun.events[0][0] >= 95 * 60);
-    assert.throws(() => validateReplay(upgradedRun.events), InvalidReplay, 'without the upgrade the replay is out of time');
-    assert.equal(replayRanked(upgraded.seed, dictionary, upgradedRun.events).score, 0);
+    const upgradedRun = dragAndFinish(upgraded.seed, levels, true);
+    {
+      const gold = (n: number) => new GameSession({ mode: 'daily', seed: upgraded.seed, dict: dictionary, upgrades: { ...NO_UPGRADES, golden: n } })
+        .world.bodies.filter((b) => b.gold).map((b) => b.id);
+      for (let n = 0; n <= 5; n++) assert.equal(gold(n).length, n, 'one golden letter for each level');
+      assert.ok(gold(1).every((id) => gold(5).includes(id)), 'a new level adds a letter and keeps the others');
+      const [word] = upgradedRun.expected.words;
+      assert.equal(word.points, 2 * scoreWord(word.word, word.tier, word.comboLevel, false).total, 'a golden letter doubles its word');
+      assert.equal(scoreWord('golden', 0, 1, true, true).total, 2 * 175 + 1000, 'the Golden Word bonus is not doubled');
+    }
     {
       // Low Flame really slows the soup: the same bowl drifts less in the same time.
       const drift = (u: Upgrades) => {
@@ -522,15 +527,18 @@ try {
       };
       assert.ok(drift({ ...NO_UPGRADES, simmer: 5 }) < drift(NO_UPGRADES) * 0.9, 'Low Flame slows the soup');
       const streak = new GameSession({ mode: 'daily', seed: 777, dict: dictionary, upgrades: { ...NO_UPGRADES, stove: 2 } });
-      assert.equal(streak.comboWindow, 8);
+      assert.equal(streak.comboWindow, 7);
     }
-    assert.deepEqual(replayRanked(upgraded.seed, dictionary, validateReplay(upgradedRun.events, 105), levels), upgradedRun.expected);
-    assert.throws(() => validateReplay([[90 * 60, 0, 0, 0], [90 * 60 + 1, 3]]), InvalidReplay, 'a Daily replay ends at 90 seconds');
-    assert.doesNotThrow(() => validateReplay([[90 * 60, 0, 0, 0], [90 * 60 + 1, 3]], 105), 'a Bigger Pot bowl runs past 90 seconds');
+    assert.deepEqual(replayRanked(upgraded.seed, dictionary, validateReplay(upgradedRun.events), levels), upgradedRun.expected);
+    assert.throws(() => validateReplay([[90 * 60, 0, 0, 0], [90 * 60 + 1, 3]]), InvalidReplay, 'a replay ends at 90 seconds');
     await db.query("update word_soup.bonus_runs set issued_at = now() - interval '110 seconds' where id = $1", [upgraded.id]);
     const award = await (await request('bonusfinish', 'e', { id: upgraded.id, version: RANKED_VERSION, events: upgradedRun.events })).json();
     assert.equal(award.score, upgradedRun.expected.score);
     assert.equal(award.croutons, Math.floor(Math.max(2, Math.floor(upgradedRun.expected.score / 500)) * 1.2), 'the Bread Basket adds 20%');
+
+    const live = await db.query<{ score: number; basket: number; croutons: number }>(`select s as score, b as basket,
+      floor(greatest(2, floor(s / 500.0)) * (1 + 0.2 * b))::integer as croutons from generate_series(1000, 30000, 250) s, generate_series(0, 5) b`);
+    for (const row of live.rows) assert.equal(croutonsSoFar(row.score, row.basket), row.croutons, 'the count shown during a game is what the server pays');
 
     const versus = await (await request('bonus', 'e', { version: RANKED_VERSION, kind: 'versus' })).json();
     assert.deepEqual(versus.upgrades, NO_UPGRADES, '1v1 bowls never use upgrades');

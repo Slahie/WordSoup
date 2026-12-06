@@ -69,6 +69,7 @@ export default function App() {
   const [match, setMatch] = useState<Match | null>(null);
   const [opponent, setOpponent] = useState<OpponentState | null>(null);
   const [rematchSent, setRematchSent] = useState(false);
+  const [versusPays, setVersusPays] = useState(false); // false without a ticket, or past the daily allowance
   // 1v1 point tickets: the host's comes with the bowl it serves; a guest requests one for the signed bowl.
   const hostTicket = useRef<BonusTicket | null>(null);
   const versusTicket = useRef<Promise<BonusTicket | null>>(Promise.resolve(null));
@@ -150,6 +151,9 @@ export default function App() {
     } else {
       versusTicket.current = onlineEnabled && sig ? startBonus('versus', undefined, { seed, sig }).catch(() => null) : Promise.resolve(null);
     }
+    const ticket = versusTicket.current;
+    setVersusPays(false);
+    void ticket.then((t) => { if (versusTicket.current === ticket) setVersusPays(Boolean(t?.id)); });
     setRematchSent(false);
     setOpponent(freshOpponent(m.opponent?.name ?? 'Opponent'));
     // The day is fixed for the round: the date ticking over at midnight must not restart a match in progress.
@@ -305,6 +309,7 @@ export default function App() {
           seed={screen.seed}
           ranked={Boolean(screen.ticket)}
           earning={Boolean(screen.bonus?.id)}
+          pays={Boolean(screen.ticket || screen.bonus?.id)}
           upgrades={screen.mode === 'practice' ? screen.bonus?.upgrades : undefined}
           onStarted={(empty) => screen.mode === 'daily' && markDailyStarted(screen.day, bowlNumber(screen.day), empty, screen.seed)}
           onFinish={(summary, events, video) => finish(screen, summary, events, video)}
@@ -326,6 +331,7 @@ export default function App() {
           seed={screen.seed}
           ranked={false}
           earning
+          pays={versusPays}
           versus={{ name: opponent.name, score: opponent.score, left: opponent.left }}
           onScore={(score, words) => match.sendScore(score, words)}
           onStarted={() => {}}

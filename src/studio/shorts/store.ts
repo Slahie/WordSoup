@@ -43,6 +43,17 @@ export interface SessionItem {
   score: number;
   downloaded: boolean;
   thumb: Blob;
+  /** Trimmed: the part of the full recording that `id`'s video now holds. */
+  trim?: { start: number; end: number };
+  /** Trimmed: the full recording's details. Its video is kept under fullVideoId, so a trim can be changed or undone. */
+  full?: { duration: number; size: number; mime: string; thumb: Blob };
+}
+
+const fullVideoId = (id: string) => `${id}:full`;
+
+/** What the trim dialog cuts from: always the full recording, so trimming again never loses quality. */
+export function trimSource(i: SessionItem): SessionItem {
+  return i.full ? { ...i, ...i.full, id: fullVideoId(i.id) } : i;
 }
 
 const listeners = new Set<() => void>();
@@ -83,6 +94,42 @@ export async function updateSession(id: string, patch: Partial<SessionItem>): Pr
   changed();
 }
 
+/** Makes the trimmed cut the session's video, used by every download. The full recording is kept beside it. */
+export async function trimSession(id: string, cut: { blob: Blob; start: number; end: number; thumb: Blob }): Promise<SessionItem> {
+  const db = await open();
+  const tx = db.transaction(['sessions', 'blobs'], 'readwrite');
+  const sessions = tx.objectStore('sessions'), blobs = tx.objectStore('blobs');
+  const cur = await request(sessions.get(id) as IDBRequest<SessionItem | undefined>);
+  const row = await request(blobs.get(id) as IDBRequest<{ id: string; blob: Blob } | undefined>);
+  if (!cur || !row) throw new Error('This session was deleted');
+  if (!cur.full) blobs.put({ id: fullVideoId(id), blob: row.blob });
+  const next: SessionItem = {
+    ...cur, full: cur.full ?? { duration: cur.duration, size: cur.size, mime: cur.mime, thumb: cur.thumb },
+    trim: { start: cut.start, end: cut.end }, duration: cut.end - cut.start, size: cut.blob.size, mime: cut.blob.type, thumb: cut.thumb, downloaded: false,
+  };
+  blobs.put({ id, blob: cut.blob });
+  sessions.put(next);
+  await done(tx);
+  changed();
+  return next;
+}
+
+/** Puts the full recording back. */
+export async function untrimSession(id: string): Promise<void> {
+  const db = await open();
+  const tx = db.transaction(['sessions', 'blobs'], 'readwrite');
+  const sessions = tx.objectStore('sessions'), blobs = tx.objectStore('blobs');
+  const cur = await request(sessions.get(id) as IDBRequest<SessionItem | undefined>);
+  const row = await request(blobs.get(fullVideoId(id)) as IDBRequest<{ id: string; blob: Blob } | undefined>);
+  if (!cur?.full || !row) throw new Error('The full video is missing');
+  const { full, trim: _, ...rest } = cur;
+  blobs.put({ id, blob: row.blob });
+  blobs.delete(fullVideoId(id));
+  sessions.put({ ...rest, ...full, downloaded: false });
+  await done(tx);
+  changed();
+}
+
 export async function deleteSessions(ids: string[]): Promise<void> {
   if (!ids.length) return;
   const db = await open();
@@ -90,6 +137,7 @@ export async function deleteSessions(ids: string[]): Promise<void> {
   for (const id of ids) {
     tx.objectStore('sessions').delete(id);
     tx.objectStore('blobs').delete(id);
+    tx.objectStore('blobs').delete(fullVideoId(id));
   }
   await done(tx);
   changed();

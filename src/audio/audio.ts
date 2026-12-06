@@ -944,7 +944,7 @@ export function soundForEvent(a: ChipAudio, e: SessionEvent): void {
     case 'word':
       a.word(e.found.word.length);
       if (e.found.golden) a.golden();
-      else if (e.found.tier >= 2) a.rare();
+      else if (e.score.goldLetter || e.found.tier >= 2) a.rare();
       if (e.comboUp) a.combo(e.comboLevel);
       break;
     case 'reject':

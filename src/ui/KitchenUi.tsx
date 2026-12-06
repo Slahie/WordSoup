@@ -13,9 +13,9 @@ import { PixelArt, type ArtName } from './PixelArt';
 
 /**
  * A crouton with a count beside it, the digits exactly as tall as the bread.
- * lg is the kitchen's balance, md the jar on the results screen, sm a price.
+ * lg is the kitchen's balance, md the jar on the results screen, sm a price or the count during a game.
  */
-function CroutonCount({ size, children }: { size: 'lg' | 'md' | 'sm'; children: ReactNode }) {
+export function CroutonCount({ size, children }: { size: 'lg' | 'md' | 'sm'; children: ReactNode }) {
   return (
     <span className={`crouton-count ${size}`}>
       <PixelArt name={size === 'lg' ? 'crouton' : 'croutonSmall'} scale={size === 'md' ? 3 : 2} />
@@ -121,7 +121,7 @@ export function CroutonReward({ croutons, balance, fresh, onKitchen }: {
       </div>
       {done && <div className="crouton-gain">+{croutons} <small>{croutons === 1 ? 'crouton' : 'croutons'}</small></div>}
       {done && <p className="crouton-note">{first
-        ? 'Spend them on kitchen upgrades: more time, slower soup and more!'
+        ? 'Spend them on kitchen upgrades: golden letters, slower soup and more!'
         : `You have ${balance.toLocaleString()} croutons.`}</p>}
       <button className={`btn ${ready ? 'btn-primary upgrade-ready' : ''}`} onClick={(e) => { e.stopPropagation(); skip(); audio.click(); onKitchen(); }}>
         {ready && <span className="ready-badge" aria-hidden="true"><Icon name="up" size={2} /></span>}
@@ -131,7 +131,7 @@ export function CroutonReward({ croutons, balance, fresh, onKitchen }: {
   );
 }
 
-const ART_FOR: Record<UpgradeId, ArtName> = { pot: 'pot', simmer: 'flame', stove: 'stove', basket: 'basket' };
+const ART_FOR: Record<UpgradeId, ArtName> = { golden: 'goldenLetter', simmer: 'flame', stove: 'stove', basket: 'basket' };
 
 /** The upgrade shop. */
 export function KitchenDialog({ onClose }: { onClose: () => void }) {

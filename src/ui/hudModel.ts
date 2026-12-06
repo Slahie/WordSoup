@@ -1,5 +1,5 @@
 import { rarityName } from '../game/engine';
-import { COMBO_MESSAGES, PHASES, comboMultiplier, type WordScore } from '../game/rules';
+import { COMBO_MESSAGES, GOLD_LETTER_MULT, PHASES, comboMultiplier, type WordScore } from '../game/rules';
 import type { FoundWord, SessionEvent, WordStatus } from '../game/session';
 
 // What the game HUD says in response to gameplay. Shared by the React game
@@ -33,13 +33,16 @@ export const READY_SECONDS = 1.3;
 export const RESULTS_DELAY_SECONDS = 1.9;
 export const HINT_TEXT = 'Press a letter and drag across others';
 
+const GOLD_LETTER_TAG = `GOLDEN ×${GOLD_LETTER_MULT}`;
+
 /** The floating "+points" over the bowl. */
 export function wordPopup(found: FoundWord, score: WordScore): PopupModel {
   const tags = [
+    score.goldLetter ? GOLD_LETTER_TAG : '',
     found.tier > 0 ? rarityName(found.tier) : '',
     score.comboMult > 1 ? `HEAT ×${score.comboMult.toFixed(1)}` : '',
   ].filter(Boolean).join(' ');
-  return { text: `+${found.points}`, sub: tags || undefined, kind: found.golden || found.tier >= 2 ? 'gold' : 'good' };
+  return { text: `+${found.points}`, sub: tags || undefined, kind: found.golden || score.goldLetter || found.tier >= 2 ? 'gold' : 'good' };
 }
 
 /** Banner for a served word: the Golden Word, or a heat level-up call-out. */
@@ -57,7 +60,7 @@ export function phaseBanner(index: number): BannerModel {
 export function feedbackFor(e: SessionEvent): { text: string; kind: FeedbackKind } | null {
   switch (e.type) {
     case 'word':
-      return { text: e.found.golden ? 'GOLDEN WORD!' : `${e.found.word.toUpperCase()} +${e.found.points}`, kind: e.found.golden || e.found.tier >= 2 ? 'gold' : 'good' };
+      return { text: e.found.golden ? 'GOLDEN WORD!' : `${e.found.word.toUpperCase()} +${e.found.points}`, kind: e.found.golden || e.score.goldLetter || e.found.tier >= 2 ? 'gold' : 'good' };
     case 'reject': {
       if (e.reason === 'short') return { text: 'TOO SHORT', kind: 'info' };
       const msg = e.reason === 'invalid' ? 'NOT IN THE COOKBOOK' : 'ALREADY SERVED';
@@ -71,9 +74,10 @@ export function feedbackFor(e: SessionEvent): { text: string; kind: FeedbackKind
 }
 
 /** "+175 · RARE · HEAT ×2.0" under the word being spelled. */
-export function potentialParts(selecting: boolean, potential: number, status: WordStatus, tier: number, nextCombo: number): string[] | null {
+export function potentialParts(selecting: boolean, potential: number, status: WordStatus, tier: number, nextCombo: number, goldLetter = false): string[] | null {
   if (!selecting || potential <= 0) return null;
   const parts = [`+${potential}`];
+  if (goldLetter) parts.push(GOLD_LETTER_TAG);
   if (status === 'valid') {
     if (tier > 0) parts.push(rarityName(tier));
     if (nextCombo > 1) parts.push(`HEAT ×${comboMultiplier(nextCombo).toFixed(1)}`);

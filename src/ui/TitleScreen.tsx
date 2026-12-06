@@ -185,13 +185,13 @@ export function TitleScreen(p: Props) {
           {p.pending && <button className="btn" disabled={p.restoring || p.starting} onClick={p.onRetryRanked}>Retry ranked result</button>}
         </div>
 
-        <div className="note" data-keep>
-          {p.dictState === 'error'
-            ? "Couldn't load the dictionary. Check your connection."
-            : played
-              ? `NEXT DAILY BOWL IN ${formatCountdown(secondsUntilNextBowl())}`
-              : p.onKitchen ? 'Your first game each day is the Daily Bowl. After that, your kitchen upgrades kick in.' : 'Daily scores are saved on this device.'}
-        </div>
+        {(p.dictState === 'error' || played) && (
+          <div className="note" data-keep>
+            {p.dictState === 'error'
+              ? "Couldn't load the dictionary. Check your connection."
+              : `NEXT DAILY BOWL IN ${formatCountdown(secondsUntilNextBowl())}`}
+          </div>
+        )}
         <div className="title-credit" data-keep>
           <span>Slahie Studios</span>
           <a href="/privacy/">Privacy Policy</a>

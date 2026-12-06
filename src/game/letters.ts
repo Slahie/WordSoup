@@ -1,6 +1,6 @@
 import { dcos, dhypot, dsin } from './dmath';
 import { Rng, stream } from './rng';
-import { CONTAIN_RADIUS, LETTER_COUNT, LETTER_RADIUS } from './rules';
+import { CONTAIN_RADIUS, LETTER_COUNT, LETTER_RADIUS, letterBonus } from './rules';
 
 export const VOWELS = 'AEIOU';
 export const VOWEL_KEYS = 'AEIOU';
@@ -119,6 +119,13 @@ function placeLetters(rng: Rng, letters: string[]): LetterSpawn[] {
 
 export function chooseGolden(rng: Rng, candidates: readonly string[]): string {
   return candidates.length ? rng.pick(candidates) : '';
+}
+
+/** Which starting letters turn golden. Only easy letters, and each level keeps the ones before it. */
+export function goldLetterIndexes(seed: number, letters: readonly LetterSpawn[], count: number): number[] {
+  if (!count) return [];
+  const easy = letters.flatMap((l, i) => (letterBonus(l.ch) ? [] : [i]));
+  return stream(seed, 'gold-letters').shuffle(easy).slice(0, count);
 }
 
 /** Everything about a bowl that must be identical for every player of a seed. */

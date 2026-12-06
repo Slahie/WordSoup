@@ -18,6 +18,7 @@ export interface Body {
   invM: number; invI: number;
   born: number; // sim time of spawn (surfacing animation)
   shape: number; // per-letter phase for the off-centre collision torque
+  gold?: boolean; // a golden letter: its word scores double
 }
 
 interface Contact {

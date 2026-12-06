@@ -1,11 +1,12 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties } from 'react';
 import { audio, soundForEvent } from '../audio/audio';
 import type { Dictionary } from '../game/dictionary';
 import { dailySeed } from '../game/daily';
 import { HUD_GAP_RATIO, SoupEngine, bowlScale, fitGameBowl } from '../game/engine';
 import type { ReplayEvent } from '../game/ranked';
 import { BOWL_CX, BOWL_CY, RIM_OUTER_RADIUS, comboMultiplier } from '../game/rules';
-import type { Upgrades } from '../game/upgrades';
+import { CROUTON_POINTS, croutonsSoFar, type Upgrades } from '../game/upgrades';
+import { useMe } from '../online/me';
 import { GameSession, type RunSummary, type SessionEvent, type WordStatus } from '../game/session';
 import { PAL } from '../render/palette';
 import { FULL_BOWL_VIEW, PORTRAIT_BOWL_VIEW } from '../render/renderer';
@@ -17,6 +18,8 @@ import {
 } from './hudModel';
 import { Icon } from './Icon';
 import type { SceneLayout } from './Kitchen';
+import { CroutonCount } from './KitchenUi';
+import { PixelArt } from './PixelArt';
 import { rectOf } from './TitleScreen';
 import { recordRun, type RunVideo } from './run-video';
 
@@ -29,6 +32,7 @@ interface HudSnap {
   status: WordStatus;
   tier: number;
   potential: number;
+  goldLetter: boolean;
   nextCombo: number;
   selecting: boolean;
   phase: number;
@@ -37,7 +41,7 @@ interface HudSnap {
 
 class HudStore {
   private snap: HudSnap = {
-    score: 0, seconds: 90, combo: 0, comboFrac: 0, word: '', status: 'none', tier: -1, potential: 0, nextCombo: 1,
+    score: 0, seconds: 90, combo: 0, comboFrac: 0, word: '', status: 'none', tier: -1, potential: 0, goldLetter: false, nextCombo: 1,
     selecting: false, phase: 0, served: 0,
   };
   private ls = new Set<() => void>();
@@ -60,6 +64,7 @@ class HudStore {
       status,
       tier: status === 'valid' ? this.dict.tier(s.currentWord) : -1,
       potential: s.potentialBase(),
+      goldLetter: s.goldSelected,
       nextCombo: s.nextComboLevel(),
       selecting: s.selecting,
       phase: s.phase,
@@ -73,6 +78,8 @@ class HudStore {
 }
 
 interface Popup { id: number; x: number; y: number; text: string; sub?: string; kind: 'good' | 'gold' }
+/** Croutons just earned, on their way from the word to the counter. */
+interface Earned { id: number; gain: number; total: number; x: number; y: number; dx: number; dy: number }
 interface Banner extends BannerModel { id: number }
 interface Feedback { id: number; text: string; kind: 'bad' | 'good' | 'gold' | 'info' }
 
@@ -85,6 +92,8 @@ interface Props {
   ranked: boolean;
   /** Record a replay so an extra bowl can earn verified lifetime points. */
   earning?: boolean;
+  /** This bowl's result pays croutons, so show them as they are earned. */
+  pays?: boolean;
   /** Kitchen upgrades for this bowl, from the server's ticket. */
   upgrades?: Upgrades;
   onStarted: (empty: RunSummary) => void;
@@ -163,6 +172,12 @@ export function GameScreen(p: Props) {
   const [popups, setPopups] = useState<Popup[]>([]);
   const [banner, setBanner] = useState<Banner | null>(null);
   const [feedback, setFeedback] = useState<Feedback | null>(null);
+  const [earned, setEarned] = useState<Earned[]>([]);
+  const [jar, setJar] = useState(0); // croutons that have landed in the counter
+  const jarRef = useRef<HTMLDivElement>(null);
+  const basket = useMe(false)?.kitchen?.levels.basket ?? 0;
+  const basketRef = useRef(basket);
+  basketRef.current = basket;
   const [jolt, setJolt] = useState(0); // bumps on every heat level-up
   const props = useRef(p);
   props.current = p;
@@ -211,6 +226,16 @@ export function GameScreen(p: Props) {
           const cy = e.removed.reduce((s, b) => s + b.ry, 0) / e.removed.length;
           const pos = eng.toCanvasCss(cx, cy);
           setPopups((list) => [...list.slice(-5), { id: uid++, x: pos.x, y: pos.y, ...wordPopup(e.found, e.score) }]);
+          const total = croutonsSoFar(session.score, basketRef.current);
+          const gain = total - croutonsSoFar(session.score - e.found.points, basketRef.current);
+          const to = jarRef.current?.getBoundingClientRect();
+          if (gain > 0 && to) {
+            // Pops up just above the word, kept clear of the screen edges, then drops into the counter.
+            const bowl = canvasRef.current!.getBoundingClientRect();
+            const x = Math.max(70, Math.min(window.innerWidth - 70, bowl.left + pos.x));
+            const y = Math.max(60, bowl.top + pos.y - 52);
+            setEarned((list) => [...list, { id: uid++, gain, total, x, y, dx: to.left + 8 - x, dy: to.top + to.height / 2 - y }]);
+          } else if (gain > 0) setJar(total);
           const b = wordBanner(e.found, e.comboUp, e.comboLevel);
           if (b) shout(b);
           break;
@@ -336,9 +361,10 @@ export function GameScreen(p: Props) {
   const upgraded = !!p.upgrades && Object.values(p.upgrades).some((level) => level > 0);
   const unrankedStatus = upgraded ? 'Kitchen upgrades on' : p.earning ? null : 'Unranked bowl';
   const bowlStatus = versusText || (p.ranked && !interrupted ? 'Ranked bowl' : unrankedStatus);
+  const paying = p.pays && !interrupted;
   const heat = snap.combo;
   const showWord = snap.selecting && snap.word;
-  const potentialText = potentialParts(snap.selecting, snap.potential, snap.status, snap.tier, snap.nextCombo);
+  const potentialText = potentialParts(snap.selecting, snap.potential, snap.status, snap.tier, snap.nextCombo, snap.goldLetter);
   const timeColor = snap.phase === 2 ? 'var(--broth-hi)' : snap.phase === 1 ? 'var(--pasta)' : 'var(--text)';
   const cooling = heat > 0 && snap.comboFrac < 0.34;
 
@@ -422,10 +448,27 @@ export function GameScreen(p: Props) {
         )}
       </div>
 
+      {paying && earned.map((c) => (
+        <div key={c.id} className="crouton-earned" aria-hidden="true" style={{ left: c.x, top: c.y, '--dx': `${c.dx}px`, '--dy': `${c.dy}px` } as CSSProperties}
+          onAnimationEnd={() => {
+            audio.crunch(c.total);
+            setJar((n) => Math.max(n, c.total));
+            setEarned((list) => list.filter((o) => o.id !== c.id));
+          }}>
+          <PixelArt name="crouton" scale={3} /> +{c.gain}
+        </div>
+      ))}
+
       <div className={`panel hudbar heat${heat}`} style={{ width: panelW, marginTop: landscape ? 0 : Math.round(css * HUD_GAP_RATIO) }} data-keep>
         <div className="cell">
           <div className="label">Score</div>
           <div className="val">{snap.score.toLocaleString()}</div>
+          {paying && (
+            <div className="hud-croutons" ref={jarRef} role="img" aria-label={`${jar} croutons earned`}>
+              <span key={jar} className={jar ? 'bump' : ''}><CroutonCount size="sm">{jar}</CroutonCount></span>
+              <span className="crouton-progress"><b style={{ width: `${(snap.score % CROUTON_POINTS) / CROUTON_POINTS * 100}%` }} /></span>
+            </div>
+          )}
         </div>
         <div className={`cell time ${snap.seconds <= 10 && stage === 'playing' ? 'low' : ''}`}>
           <div className="label">Time</div>

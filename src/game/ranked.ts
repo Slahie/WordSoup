@@ -1,18 +1,19 @@
 import { SelectionInput, type Pt } from './input';
-import { RULES_VERSION } from './rules';
+import { GAME_SECONDS, RULES_VERSION } from './rules';
 import { GameSession } from './session';
-import { NO_UPGRADES, gameSeconds, type Upgrades } from './upgrades';
+import { NO_UPGRADES, type Upgrades } from './upgrades';
 import type { Dictionary } from './dictionary';
 
 /**
  * 2: deterministic simulation math (dmath), thinned pointer samples, same-tick gestures cancelled.
  * 3: kitchen upgrades (longer bowls, slower soup, longer streaks) on bowls after the Daily.
+ * 4: golden letters replace longer bowls; gentler streak and stronger slow-soup steps.
  */
-export const REPLAY_VERSION = 3;
+export const REPLAY_VERSION = 4;
 export const RANKED_VERSION = RULES_VERSION * 1000 + REPLAY_VERSION;
 const RATE = 60;
-/** The tick a bowl of this length ends on. */
-export const lastTick = (seconds: number) => Math.round(seconds * RATE);
+/** The tick a bowl ends on. */
+const LAST_TICK = GAME_SECONDS * RATE;
 const COORDINATE_SCALE = 100;
 const COORDINATE_LIMIT = 256 * COORDINATE_SCALE;
 const MAX_EVENTS = 40_000;
@@ -37,18 +38,16 @@ export class RankedInput {
   private pressTick = -1;
   private lastX = 0;
   private lastY = 0;
-  private readonly lastTick: number;
 
   constructor(readonly session: GameSession, private readonly record = true) {
     this.input = new SelectionInput(session);
-    this.lastTick = lastTick(session.duration);
     session.syncRenderPose();
   }
 
   advance(dt: number): void {
     if (this.session.paused || this.session.status !== 'playing') return;
     this.remainder += dt * RATE;
-    while (this.remainder >= 1 && this.tick < this.lastTick) {
+    while (this.remainder >= 1 && this.tick < LAST_TICK) {
       this.remainder -= 1;
       this.step();
     }
@@ -57,7 +56,7 @@ export class RankedInput {
   step(): void {
     this.input.tick(this.tick * 1000 / RATE);
     this.tick++;
-    this.session.update(this.tick === this.lastTick ? this.session.duration - this.session.elapsed : 1 / RATE);
+    this.session.update(this.tick === LAST_TICK ? this.session.duration - this.session.elapsed : 1 / RATE);
     this.session.syncRenderPose();
   }
 
@@ -117,9 +116,8 @@ function toPoint(event: [number, 0 | 1 | 2, number, number]): Pt {
 
 export class InvalidReplay extends Error {}
 
-/** Checks the shape of a replay for a bowl of `seconds` (the Daily is 90). */
-export function validateReplay(raw: unknown, seconds = gameSeconds(NO_UPGRADES)): ReplayEvent[] {
-  const end = lastTick(seconds);
+/** Checks the shape of a replay. */
+export function validateReplay(raw: unknown): ReplayEvent[] {
   if (!Array.isArray(raw) || raw.length > MAX_EVENTS) throw new InvalidReplay('Invalid replay length.');
   let previous = 0;
   let travel = 0;
@@ -128,7 +126,7 @@ export function validateReplay(raw: unknown, seconds = gameSeconds(NO_UPGRADES))
   for (const event of raw) {
     if (!Array.isArray(event) || !event.every(Number.isSafeInteger)) throw new InvalidReplay('Invalid input event.');
     const [tick, type, nextX, nextY] = event;
-    if (tick < previous || tick >= end || type < 0 || type > 4 || event.length !== (type <= 2 ? 4 : 2)) {
+    if (tick < previous || tick >= LAST_TICK || type < 0 || type > 4 || event.length !== (type <= 2 ? 4 : 2)) {
       throw new InvalidReplay('Invalid input order.');
     }
     previous = tick;
@@ -151,7 +149,6 @@ export function validateReplay(raw: unknown, seconds = gameSeconds(NO_UPGRADES))
 
 export function replayRanked(seed: number, dict: Dictionary, events: ReplayEvent[], upgrades: Upgrades = NO_UPGRADES) {
   const session = new GameSession({ mode: 'daily', seed, dict, upgrades });
-  const end = lastTick(session.duration);
   const replay = new RankedInput(session, false);
   session.start();
   let index = 0;
@@ -162,7 +159,7 @@ export function replayRanked(seed: number, dict: Dictionary, events: ReplayEvent
     const begin = session.log.at(-2);
     if (submit?.t === begin?.t) sameTickWords++;
   });
-  while (replay.tick < end) {
+  while (replay.tick < LAST_TICK) {
     while (index < events.length && events[index][0] === replay.tick) {
       const event = events[index++];
       if (event[1] === 0 || event[1] === 1) {

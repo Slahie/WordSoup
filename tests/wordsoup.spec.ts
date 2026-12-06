@@ -267,6 +267,59 @@ test('the private Studio locks its code and does not request ads or ranking APIs
   expect(unwanted).toEqual([]);
 });
 
+test('a session video can be trimmed, saved, downloaded and put back', async ({ page }) => {
+  await page.goto('http://127.0.0.1:4188/#studio');
+  await page.locator('input[type=password]').fill('studio-browser-test-fixture');
+  await page.getByRole('button', { name: 'Unlock', exact: true }).click();
+  const tab = (name: string) => page.getByRole('tab', { name }).or(page.getByRole('button', { name, exact: true }));
+  await tab('Sessions').click();
+  await expect(page.getByText('No sessions yet.', { exact: false })).toBeVisible();
+  // A short clip stands in for a recorded session.
+  await page.evaluate(async () => {
+    const canvas = Object.assign(document.createElement('canvas'), { width: 180, height: 320 });
+    const g = canvas.getContext('2d')!;
+    const draw = setInterval(() => { g.fillStyle = `hsl(${performance.now() / 10 % 360} 80% 50%)`; g.fillRect(0, 0, 180, 320); }, 30);
+    const recorder = new MediaRecorder(canvas.captureStream(30), { mimeType: 'video/webm;codecs=vp8' });
+    const parts: Blob[] = [];
+    recorder.ondataavailable = (e) => parts.push(e.data);
+    recorder.start();
+    await new Promise((r) => setTimeout(r, 3000));
+    await new Promise((r) => { recorder.onstop = r; recorder.stop(); });
+    clearInterval(draw);
+    const blob = new Blob(parts, { type: 'video/webm' });
+    const thumb = await new Promise<Blob | null>((r) => canvas.toBlob(r, 'image/jpeg'));
+    const db = await new Promise<IDBDatabase>((r) => { const q = indexedDB.open('wordsoup-studio'); q.onsuccess = () => r(q.result); });
+    const tx = db.transaction(['sessions', 'blobs'], 'readwrite');
+    tx.objectStore('blobs').put({ id: 'qa', blob });
+    tx.objectStore('sessions').put({ id: 'qa', day: '2026-12-05', number: 1, startedAt: Date.now(), createdAt: Date.now(), slot: null, kind: 'speedrun', title: 'QA session',
+      summary: 'Test clip', duration: 3, width: 180, height: 320, fps: 30, mime: 'video/webm', ext: 'webm', size: blob.size, codec: 'vp8', seed: 1, botSeed: 1,
+      personality: 'normal', skill: 'casual', score: 1, downloaded: false, thumb });
+    await new Promise((r) => { tx.oncomplete = r; });
+    db.close();
+  });
+  await tab('Gallery').click();
+  await tab('Sessions').click();
+  const card = page.locator('.studio-sess-card');
+  await card.getByRole('button', { name: 'Trim', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: 'Trim QA session' });
+  await dialog.getByRole('slider', { name: 'Trim start' }).press('Shift+ArrowRight');
+  await page.screenshot({ path: 'test-results/session-trim.png' });
+  const download = page.waitForEvent('download');
+  await dialog.getByRole('button', { name: 'Save and download' }).click();
+  expect((await download).suggestedFilename()).toMatch(/^2026-12-05_.*session-1_.*\.webm$/);
+  await expect(dialog.getByText(/^Saved and downloaded: 0:01\.00/)).toBeVisible();
+  await dialog.getByRole('button', { name: 'Close' }).click();
+  await expect(card).toContainText('trimmed · downloaded');
+  await expect(card.locator('.studio-badge')).toHaveText('2.0s');
+  // Trimming again starts from the full recording, with the last cut still marked.
+  await card.getByRole('button', { name: 'Trim', exact: true }).click();
+  await expect(dialog.getByRole('slider', { name: 'Trim start' })).toHaveAttribute('aria-valuenow', '1');
+  await dialog.getByRole('button', { name: 'Close' }).click();
+  await card.getByRole('button', { name: 'Use full video' }).click();
+  await expect(card.locator('.studio-badge')).toHaveText('3.0s');
+  await expect(card.getByRole('button', { name: 'Use full video' })).toHaveCount(0);
+});
+
 test('guest ranked result retries after a connection failure and shows the server score', async ({ page }) => {
   let guests = 0, submissions = 0;
   let online = true;
@@ -345,7 +398,7 @@ test('practice bowls come from the server and earn verified lifetime points', as
   let clipType = '';
   let clip: Buffer | null = null;
   const mediaHost = 'https://clips.supabase.co';
-  let kitchen = { croutons: 3, earned: 3, levels: { pot: 0, simmer: 0, stove: 0, basket: 0 } };
+  let kitchen = { croutons: 3, earned: 3, levels: { golden: 0, simmer: 0, stove: 0, basket: 0 } };
   const now = new Date('2026-12-01T19:00:00Z');
   await page.clock.install({ time: now });
   await page.clock.pauseAt(new Date(now.getTime() + 1000));
@@ -389,8 +442,8 @@ test('practice bowls come from the server and earn verified lifetime points', as
       points: 9990 + Math.floor(verified * 1.1), kitchen,
     } });
     if (url.pathname.endsWith('/buy')) {
-      expect(route.request().postDataJSON()).toEqual({ upgrade: 'pot' });
-      kitchen = { croutons: kitchen.croutons - 2, earned: 3, levels: { ...kitchen.levels, pot: 1 } };
+      expect(route.request().postDataJSON()).toEqual({ upgrade: 'golden' });
+      kitchen = { croutons: kitchen.croutons - 2, earned: 3, levels: { ...kitchen.levels, golden: 1 } };
       return route.fulfill({ json: kitchen });
     }
     if (url.pathname.endsWith('/around')) {
@@ -468,12 +521,12 @@ test('practice bowls come from the server and earn verified lifetime points', as
   await page.clock.resume();
   await reward.getByRole('button', { name: 'Upgrade my kitchen' }).click();
   const shop = page.getByRole('dialog', { name: 'My Kitchen' });
-  const pot = shop.locator('.upgrade-card').filter({ hasText: 'Bigger Pot' });
-  await expect(pot.getByText('Now: 90 seconds per game')).toBeVisible();
+  const golden = shop.locator('.upgrade-card').filter({ hasText: 'Golden Letters' });
+  await expect(golden.getByText('Now: No golden letters')).toBeVisible();
   await expect(shop.locator('.upgrade-card').filter({ hasText: 'Low Flame' }).getByRole('button')).toBeEnabled();
-  await pot.getByRole('button', { name: /Upgrade/ }).click();
-  await expect(pot.getByText('Level 1 of 5')).toBeVisible();
-  await expect(pot.getByText('Now: 95 seconds per game')).toBeVisible();
+  await golden.getByRole('button', { name: /Upgrade/ }).click();
+  await expect(golden.getByText('Level 1 of 5')).toBeVisible();
+  await expect(golden.getByText('Now: 1 golden letter per game')).toBeVisible();
   await expect(shop.locator('.upgrade-card').filter({ hasText: 'Low Flame' }).getByText('Need 1 more')).toBeVisible();
   await page.screenshot({ path: 'test-results/kitchen-levelup.png' });
   await shop.getByRole('button', { name: 'Close' }).click();

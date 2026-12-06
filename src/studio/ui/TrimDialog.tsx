@@ -1,12 +1,11 @@
 import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from 'react';
-import { getBlob, newId, saveItem, type GalleryItem } from '../gallery/db';
-import { downloadBlob, fileBase } from '../gallery/exporter';
+import { getBlob, type GalleryItem } from '../gallery/db';
 import { MIN_TRIM, frameThumb, trimBitrate, trimVideo } from '../gallery/trim';
 
-// Trim a gallery video to just the part you want: drag the two handles (or set them from the playhead with
-// I and O), preview the selection, then download it or keep it in the gallery as a new clip.
+// Trim a video to just the part you want: drag the two handles (or set them from the playhead with I and O) and
+// preview the selection. The Gallery and Sessions tabs each supply what their buttons do with the cut.
 
-const fmt = (s: number) => {
+export const fmtTrim = (s: number) => {
   const m = Math.floor(s / 60);
   const r = s - m * 60;
   return `${m}:${r.toFixed(2).padStart(5, '0')}`;
@@ -14,15 +13,23 @@ const fmt = (s: number) => {
 
 type Handle = 'start' | 'end';
 
-export function TrimDialog({ item, onClose }: { item: GalleryItem; onClose: () => void }) {
+/** The video to trim; `id` names its data in the blobs store. */
+export type TrimSource = Pick<GalleryItem, 'id' | 'title' | 'duration' | 'width' | 'height' | 'fps' | 'ext' | 'size' | 'thumb'>;
+export interface TrimResult { blob: Blob; start: number; end: number; thumb: Blob }
+/** A button: `run` handles the finished cut and returns the message to show. The first one is the main button. */
+export interface TrimAction { label: string; run: (r: TrimResult) => Promise<string> }
+
+export function TrimDialog({ item, selection, actions, onClose }: {
+  item: TrimSource; selection?: { start: number; end: number }; actions: TrimAction[]; onClose: () => void;
+}) {
   const video = useRef<HTMLVideoElement>(null);
   const track = useRef<HTMLDivElement>(null);
   const root = useRef<HTMLDivElement>(null);
   const [src, setSrc] = useState<string | null>(null);
   const [blob, setBlob] = useState<Blob | null>(null);
   const [duration, setDuration] = useState(item.duration);
-  const [start, setStart] = useState(0);
-  const [end, setEnd] = useState(item.duration);
+  const [start, setStart] = useState(selection?.start ?? 0);
+  const [end, setEnd] = useState(selection?.end ?? item.duration);
   const [now, setNow] = useState(0);
   const [playing, setPlaying] = useState(false);
   const [loop, setLoop] = useState(true);
@@ -146,7 +153,7 @@ export function TrimDialog({ item, onClose }: { item: GalleryItem; onClose: () =
     e.preventDefault();
   };
 
-  const runTrim = async (keep: boolean) => {
+  const runTrim = async (action: TrimAction) => {
     if (!blob) return;
     video.current?.pause();
     const ctl = new AbortController();
@@ -155,20 +162,10 @@ export function TrimDialog({ item, onClose }: { item: GalleryItem; onClose: () =
     setBusy('Trimming 0%');
     try {
       const out = await trimVideo(blob, item.ext, start, end, trimBitrate(item), (p) => setBusy(`Trimming ${Math.round(p * 100)}%`), ctl.signal);
-      const span = `${fmt(start)}–${fmt(end)}`;
-      if (keep) {
-        seek(start);
-        await new Promise((r) => setTimeout(r, 120));
-        const thumb = (video.current && (await frameThumb(video.current))) || item.thumb;
-        await saveItem({
-          ...item, id: newId(), kind: item.kind === 'raw' ? 'clip' : item.kind, createdAt: Date.now(), favorite: false,
-          title: `${item.title} · trimmed ${span}`, duration: end - start, size: out.size, mime: out.type, thumb,
-        }, out);
-        setNote(`Saved to the gallery: ${span} (${(end - start).toFixed(1)} s).`);
-      } else {
-        downloadBlob(out, `${fileBase(item)}-trim-${start.toFixed(1)}s-${end.toFixed(1)}s.${item.ext}`);
-        setNote(`Downloaded ${span} (${(end - start).toFixed(1)} s).`);
-      }
+      seek(start);
+      await new Promise((r) => setTimeout(r, 120));
+      const thumb = (video.current && (await frameThumb(video.current))) || item.thumb;
+      setNote(await action.run({ blob: out, start, end, thumb }));
     } catch (e) {
       setNote((e as DOMException).name === 'AbortError' ? 'Trim cancelled.' : `Trim failed: ${(e as Error).message}`);
     } finally {
@@ -233,7 +230,7 @@ export function TrimDialog({ item, onClose }: { item: GalleryItem; onClose: () =
                 aria-valuemin={0}
                 aria-valuemax={Math.round(duration * 100) / 100}
                 aria-valuenow={Math.round((h === 'start' ? start : end) * 100) / 100}
-                aria-valuetext={fmt(h === 'start' ? start : end)}
+                aria-valuetext={fmtTrim(h === 'start' ? start : end)}
                 onPointerDown={drag(h)}
                 onKeyDown={handleKeys(h)}
               />
@@ -241,8 +238,8 @@ export function TrimDialog({ item, onClose }: { item: GalleryItem; onClose: () =
           </div>
           <div className="studio-trim-times">
             <span>0:00.00</span>
-            <span className="studio-trim-now">{fmt(now)}</span>
-            <span>{fmt(duration)}</span>
+            <span className="studio-trim-now">{fmtTrim(now)}</span>
+            <span>{fmtTrim(duration)}</span>
           </div>
         </div>
 
@@ -269,8 +266,8 @@ export function TrimDialog({ item, onClose }: { item: GalleryItem; onClose: () =
         </div>
 
         <dl className="studio-trim-facts">
-          <div><dt>Start</dt><dd>{fmt(start)}</dd></div>
-          <div><dt>End</dt><dd>{fmt(end)}</dd></div>
+          <div><dt>Start</dt><dd>{fmtTrim(start)}</dd></div>
+          <div><dt>End</dt><dd>{fmtTrim(end)}</dd></div>
           <div><dt>Length</dt><dd>{len.toFixed(2)} s</dd></div>
         </dl>
 
@@ -284,12 +281,11 @@ export function TrimDialog({ item, onClose }: { item: GalleryItem; onClose: () =
             </>
           ) : (
             <>
-              <button className="btn btn-primary" onClick={() => void runTrim(false)} disabled={!blob}>
-                Download trimmed {item.ext.toUpperCase()}
-              </button>
-              <button className="btn" onClick={() => void runTrim(true)} disabled={!blob}>
-                Save to gallery
-              </button>
+              {actions.map((action, i) => (
+                <button key={action.label} className={i ? 'btn' : 'btn btn-primary'} onClick={() => void runTrim(action)} disabled={!blob}>
+                  {action.label}
+                </button>
+              ))}
               <button className="btn studio-small" onClick={() => { setStart(0); setEnd(duration); }}>
                 Reset
               </button>

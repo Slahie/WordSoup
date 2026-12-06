@@ -136,16 +136,21 @@ export interface WordScore {
   rarityMult: number;
   comboMult: number;
   golden: boolean;
+  /** The word used a golden letter (a kitchen upgrade), so it scored double. */
+  goldLetter: boolean;
   total: number;
 }
 
-export function scoreWord(word: string, rarity: number, comboLevel: number, golden: boolean): WordScore {
+/** Points multiplier for a word that uses golden letters, however many it uses. */
+export const GOLD_LETTER_MULT = 2;
+
+export function scoreWord(word: string, rarity: number, comboLevel: number, golden: boolean, goldLetter = false): WordScore {
   const base = basePoints(word.length);
   const bonus = letterBonus(word);
   const rarityMult = RARITY[rarity].mult;
   const comboMult = comboMultiplier(comboLevel);
-  const total = Math.round((base + bonus) * rarityMult * comboMult) + (golden ? GOLDEN_BONUS : 0);
-  return { base, bonus, rarity, rarityMult, comboMult, golden, total };
+  const total = Math.round((base + bonus) * rarityMult * comboMult) * (goldLetter ? GOLD_LETTER_MULT : 1) + (golden ? GOLDEN_BONUS : 0);
+  return { base, bonus, rarity, rarityMult, comboMult, golden, goldLetter, total };
 }
 
 export function smoothstep(a: number, b: number, x: number): number {

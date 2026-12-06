@@ -82,15 +82,27 @@ export class SoupRenderer {
     for (const b of world.bodies) {
       const age = t - b.born;
       const state: LetterState = selected.has(b) ? selState : age < 0.15 ? 'sub1' : age < 0.3 ? 'sub2' : age < 0.45 ? 'sub3' : 'normal';
-      const spr = letterSprite(b.ch, angleBucket(b.ra), state, opts.highContrast);
+      const spr = letterSprite(b.ch, angleBucket(b.ra), state, opts.highContrast, b.gold);
       ctx.drawImage(spr, Math.round(b.rx + BOWL_CX - SPRITE_HALF), Math.round(b.ry + BOWL_CY - SPRITE_HALF));
     }
+    for (const b of world.bodies) if (b.gold) this.drawTwinkle(b, opts.reducedMotion ? 0 : Math.floor(this.effects.clock * 6) + b.id * 5);
 
     this.effects.drawOver(ctx, opts.highContrast);
     ctx.drawImage(art.rim, 0, 0);
     this.drawGlow(art, heat, tick);
     this.effects.drawEmbers(ctx);
     this.effects.drawSteam(ctx, intensity);
+  }
+
+  /** A little four-point star that winks at alternate corners of a golden letter. */
+  private drawTwinkle(b: Body, beat: number): void {
+    const arm = [1, 2, 1, 0, 0, 0][beat % 6];
+    if (!arm) return;
+    const side = Math.floor(beat / 6) % 2 ? -1 : 1;
+    const x = Math.round(b.rx + BOWL_CX) + 5 * side, y = Math.round(b.ry + BOWL_CY) - 5 * side;
+    this.ctx.fillStyle = '#FFFFFF';
+    this.ctx.fillRect(x - arm, y, arm * 2 + 1, 1);
+    this.ctx.fillRect(x, y - arm, 1, arm * 2 + 1);
   }
 
   private brothTint(): HTMLCanvasElement {

@@ -6,9 +6,10 @@ import type { SessionRunner, SessionSnapshot } from '../shorts/runner';
 import { GRACE_MINUTES, SLOT_TIMES, dayKey, nextSlot, slotLabel, slotStatus, type SlotStatus } from '../shorts/schedule';
 import {
   canPickFolder, deleteSessions, downloadDay, downloadSession, downloadSessionVideo, listSessions, onSessionsChange, postCaption, saveToFolder,
-  updateSession, type SessionItem,
+  trimSession, trimSource, untrimSession, updateSession, type SessionItem,
 } from '../shorts/store';
 import { Stage } from './Studio';
+import { TrimDialog, fmtTrim, type TrimResult } from './TrimDialog';
 
 // Recording sessions: one button records a session now; auto-record runs the five daily sessions on schedule.
 // Each session is one short vertical video of a randomly drawn type, kept here by day in numbered, dated folders
@@ -46,6 +47,7 @@ export function SessionsPanel({ runner, snap }: { runner: SessionRunner; snap: S
   const items = useSessions();
   const [, tick] = useState(0);
   const [busy, setBusy] = useState('');
+  const [trimming, setTrimming] = useState<SessionItem | null>(null);
   useEffect(() => {
     const id = window.setInterval(() => tick((n) => n + 1), 20_000);
     return () => clearInterval(id);
@@ -74,8 +76,23 @@ export function SessionsPanel({ runner, snap }: { runner: SessionRunner; snap: S
     }
   };
 
+  const saveTrim = async (id: string, r: TrimResult, download: boolean) => {
+    const saved = await trimSession(id, r);
+    if (download) await downloadSessionVideo(saved);
+    return `Saved${download ? ' and downloaded' : ''}: ${fmtTrim(r.start)}–${fmtTrim(r.end)} (${(r.end - r.start).toFixed(1)} s).`;
+  };
+
   return (
     <>
+      {trimming && (
+        <TrimDialog
+          item={trimSource(trimming)} selection={trimming.trim} onClose={() => setTrimming(null)}
+          actions={[
+            { label: 'Save and download', run: (r) => saveTrim(trimming.id, r, true) },
+            { label: 'Save', run: (r) => saveTrim(trimming.id, r, false) },
+          ]}
+        />
+      )}
       <div className="studio-col studio-sess-stagecol">
         <Stage canvas={runner.canvas} vertical>
           {!running && !snap.lastId && (
@@ -179,7 +196,7 @@ export function SessionsPanel({ runner, snap }: { runner: SessionRunner; snap: S
               </header>
               <div className="studio-sess-grid">
                 {list.map((i) => (
-                  <SessionCard key={i.id} item={i} runner={runner} fresh={i.id === snap.lastId} />
+                  <SessionCard key={i.id} item={i} runner={runner} fresh={i.id === snap.lastId} onTrim={() => setTrimming(i)} />
                 ))}
               </div>
             </section>
@@ -190,7 +207,7 @@ export function SessionsPanel({ runner, snap }: { runner: SessionRunner; snap: S
   );
 }
 
-function SessionCard({ item, runner, fresh }: { item: SessionItem; runner: SessionRunner; fresh: boolean }) {
+function SessionCard({ item, runner, fresh, onTrim }: { item: SessionItem; runner: SessionRunner; fresh: boolean; onTrim: () => void }) {
   const [thumb, setThumb] = useState<string | null>(null);
   const [video, setVideo] = useState<string | null>(null);
   const [note, setNote] = useState('');
@@ -203,6 +220,9 @@ function SessionCard({ item, runner, fresh }: { item: SessionItem; runner: Sessi
   useEffect(() => () => {
     if (video) URL.revokeObjectURL(video);
   }, [video]);
+
+  // A new trim (or going back to the full video) replaces what the player was showing.
+  useEffect(() => setVideo(null), [item.trim?.start, item.trim?.end]);
 
   const play = async () => {
     const b = await getBlob(item.id);
@@ -234,6 +254,7 @@ function SessionCard({ item, runner, fresh }: { item: SessionItem; runner: Sessi
           <span className="studio-dim">
             {item.day} · {timeOf(item.startedAt)}
             {item.slot ? ' · scheduled' : ''}
+            {item.trim ? ' · trimmed' : ''}
             {item.downloaded ? ' · downloaded' : ''}
           </span>
         </div>
@@ -260,6 +281,14 @@ function SessionCard({ item, runner, fresh }: { item: SessionItem; runner: Sessi
           <button className="btn studio-small" onClick={act('Downloading…', () => downloadSessionVideo(item))}>
             Video only
           </button>
+          <button className="btn studio-small" onClick={() => { setVideo(null); onTrim(); }} title="Keep just the part you want. Downloads then use the trimmed video.">
+            Trim
+          </button>
+          {item.trim && (
+            <button className="btn studio-small" onClick={act('Restoring…', () => untrimSession(item.id))} title="Undo the trim">
+              Use full video
+            </button>
+          )}
           {!confirm ? (
             <button className="btn studio-small" onClick={() => setConfirm(true)}>
               Delete

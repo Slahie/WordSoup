@@ -3,10 +3,10 @@ import { rarityName } from '../../game/engine';
 import { fullCaption } from '../captions';
 import { convertToMp4 } from '../gallery/convert';
 import { deleteItems, getBlob, listItems, newId, onGalleryChange, saveItem, storageUsage, updateItem, type GalleryItem, type ItemKind } from '../gallery/db';
-import { canPickFolder, downloadItem, exportToFolder, exportZip } from '../gallery/exporter';
+import { canPickFolder, downloadBlob, downloadItem, exportToFolder, exportZip, fileBase } from '../gallery/exporter';
 import { bitrateFor, getStudio } from '../settings';
 import { Segmented } from './controls';
-import { TrimDialog } from './TrimDialog';
+import { TrimDialog, fmtTrim, type TrimAction, type TrimResult } from './TrimDialog';
 
 type SortKey = 'quality' | 'rarity' | 'length' | 'score' | 'date';
 
@@ -166,9 +166,27 @@ export function GalleryPanel({ onFacecam }: { onFacecam: (id: string) => void })
           ))}
         </div>
       )}
-      {trimming && <TrimDialog item={trimming} onClose={() => setTrimming(null)} />}
+      {trimming && <TrimDialog item={trimming} actions={trimActions(trimming)} onClose={() => setTrimming(null)} />}
     </div>
   );
+}
+
+function trimActions(item: GalleryItem): TrimAction[] {
+  const span = (r: TrimResult) => `${fmtTrim(r.start)}–${fmtTrim(r.end)}`;
+  const length = (r: TrimResult) => `${(r.end - r.start).toFixed(1)} s`;
+  return [
+    { label: `Download trimmed ${item.ext.toUpperCase()}`, run: async (r) => {
+      downloadBlob(r.blob, `${fileBase(item)}-trim-${r.start.toFixed(1)}s-${r.end.toFixed(1)}s.${item.ext}`);
+      return `Downloaded ${span(r)} (${length(r)}).`;
+    } },
+    { label: 'Save to gallery', run: async (r) => {
+      await saveItem({
+        ...item, id: newId(), kind: item.kind === 'raw' ? 'clip' : item.kind, createdAt: Date.now(), favorite: false,
+        title: `${item.title} · trimmed ${span(r)}`, duration: r.end - r.start, size: r.blob.size, mime: r.blob.type, thumb: r.thumb,
+      }, r.blob);
+      return `Saved to the gallery: ${span(r)} (${length(r)}).`;
+    } },
+  ];
 }
 
 function Card({ item, selected, onSelect, onTrim, onFacecam }: {

@@ -1,11 +1,11 @@
 import { dhypot } from './dmath';
 import type { Dictionary } from './dictionary';
-import { createBowl, type BowlSetup } from './letters';
+import { createBowl, goldLetterIndexes, type BowlSetup } from './letters';
 import { World, type Body } from './physics';
 import { stream } from './rng';
-import { NO_UPGRADES, comboWindow, flowScale, gameSeconds, type Upgrades } from './upgrades';
+import { NO_UPGRADES, comboWindow, flowScale, type Upgrades } from './upgrades';
 import {
-  COMBO_MULTIPLIERS, LETTER_RADIUS, MIN_WORD_LENGTH, PHYSICS,
+  COMBO_MULTIPLIERS, GAME_SECONDS, LETTER_RADIUS, MIN_WORD_LENGTH, PHYSICS,
   RULES_VERSION, SLOWMO_RELEASE_SECONDS, SLOWMO_SCALE, basePoints, comboMultiplier, letterBonus,
   motionAt, phaseIndexAt, scoreWord, type WordScore,
 } from './rules';
@@ -76,8 +76,8 @@ export class GameSession {
   readonly setup: BowlSetup;
   readonly timed: boolean;
   readonly upgrades: Upgrades;
-  /** Length of this bowl in seconds (90, plus the Bigger Pot). */
-  readonly duration: number;
+  /** Length of a bowl in seconds. */
+  readonly duration = GAME_SECONDS;
   /** Seconds a hot streak waits for the next word. */
   readonly comboWindow: number;
   private readonly flowScale: number;
@@ -114,7 +114,6 @@ export class GameSession {
     this.dict = opts.dict;
     this.timed = opts.mode !== 'attract';
     this.upgrades = opts.upgrades ?? NO_UPGRADES;
-    this.duration = gameSeconds(this.upgrades);
     this.comboWindow = comboWindow(this.upgrades);
     this.flowScale = flowScale(this.upgrades);
     this.setup = createBowl(opts.seed, opts.dict && opts.mode !== 'attract' ? opts.dict.goldenCandidates : null);
@@ -125,6 +124,7 @@ export class GameSession {
       b.born = -10; // already surfaced
       this.startingIds.add(b.id);
     }
+    for (const i of goldLetterIndexes(opts.seed, this.setup.letters, this.upgrades.golden)) this.world.bodies[i].gold = true;
     if (opts.mode === 'attract') this.status = 'playing';
   }
 
@@ -291,6 +291,11 @@ export class GameSession {
     return w.length >= MIN_WORD_LENGTH ? basePoints(w.length) + letterBonus(w) : 0;
   }
 
+  /** The current selection uses a golden letter. */
+  get goldSelected(): boolean {
+    return this.selection.some((b) => b.gold);
+  }
+
   /** Multiplier the next valid word would receive. */
   nextComboLevel(): number {
     return this.comboTimer > 0 ? Math.min(this.comboLevel + 1, COMBO_MULTIPLIERS.length) : 1;
@@ -322,7 +327,7 @@ export class GameSession {
     const tier = this.dict!.tier(lower);
     const level = this.nextComboLevel();
     const golden = !this.goldenFound && !!this.setup.golden && word === this.setup.golden;
-    const score = scoreWord(lower, tier, level, golden);
+    const score = scoreWord(lower, tier, level, golden, this.goldSelected);
     const comboUp = level > 1;
     this.score += score.total;
     this.comboLevel = level;
