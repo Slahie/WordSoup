@@ -2,14 +2,14 @@ import { bowlNumber, easternDateKey, formatBowlNumber } from '../../game/daily';
 import type { Dictionary } from '../../game/dictionary';
 import { bindSessionEffects, rarityName } from '../../game/engine';
 import { BUFFER_SIZE, comboMultiplier } from '../../game/rules';
-import { renderKitchen, type Rect } from '../../render/kitchen';
+import { renderKitchen } from '../../render/kitchen';
 import { makeCanvas } from '../../render/palette';
 import { SoupRenderer } from '../../render/renderer';
 import { RESULTS_DELAY_SECONDS } from '../../ui/hudModel';
 import { drawPastaWord, pastaWordWidth } from '../../ui/PastaWord';
 import { DT, FPS, READY_FRAMES, type Replay, type WordMoment } from '../sim';
 import { C, HudState, drawPanel, rawText } from './hud';
-import { worldToCss, type Box, type GameLayout } from './layout';
+import { VERTICAL_MARK_BELOW, worldToCss, type Box, type GameLayout } from './layout';
 
 // Builds each recording frame from the real game renderers: the kitchen
 // (renderKitchen), the soup (SoupRenderer, driven by the replayed session and
@@ -31,8 +31,10 @@ export interface FrameOptions {
 const PIXEL = '"Press Start 2P", monospace';
 const BODY = '"Pixelify Sans", "Courier New", monospace';
 
-/** Shown in every recording frame. */
+/** Shown in every recording frame: small during play, large on the end card. */
 export const WATERMARK = 'wordsoup.io';
+/** Seconds the end card takes to fade in. */
+const END_CARD_FADE = 0.25;
 
 // The standard arrow pointer (tip at 0,0), in screen pixels at 100% scaling. Drawn at 150%, a common
 // Windows display scale, so it reads like the system cursor in a 1080p screen capture.
@@ -45,7 +47,6 @@ export class Compositor {
   readonly hud: HudState;
   private ctx: CanvasRenderingContext2D;
   private kitchen: HTMLCanvasElement;
-  private spoon: Rect | null;
   private off: () => void;
   private t = 0;
   /** Bot bowls use random seeds, like practice: the end card is titled the way a practice game's results are. */
@@ -61,9 +62,7 @@ export class Compositor {
     if (this.canvas.width !== this.width) this.canvas.width = this.width;
     if (this.canvas.height !== this.height) this.canvas.height = this.height;
     this.ctx = this.canvas.getContext('2d', { alpha: false })!;
-    const kitchen = kitchenFor(L);
-    this.kitchen = kitchen.canvas;
-    this.spoon = kitchen.spoon;
+    this.kitchen = kitchenFor(L);
     this.hud = new HudState(L);
     const s = replay.session;
     const offFx = bindSessionEffects(s, this.renderer, () => false);
@@ -117,7 +116,8 @@ export class Compositor {
     this.hud.drawBowlOverlays(g, t);
     const rec = this.replay.record;
     const cardF = rec.endFrame + Math.round(RESULTS_DELAY_SECONDS * FPS);
-    if (rec.endFrame >= 0 && f >= cardF) drawEndCard(g, rec.summary, (f - cardF) / FPS, this.bowl, L.view, L.band ? L.band.y + 40 : 196);
+    const card = rec.endFrame >= 0 && f >= cardF ? (f - cardF) / FPS : -1;
+    if (card >= 0) drawEndCard(g, rec.summary, card, this.bowl, L.view, L.band ? L.band.y + 40 : 196);
     g.setTransform(dpr, 0, 0, dpr, 0, 0);
     if (o.hook) {
       if (L.caption) drawCaptionHook(g, o.hook, L.caption);
@@ -128,7 +128,8 @@ export class Compositor {
       const d = (f - w.frame) / FPS;
       if (d >= 0 && d < 2.8) drawCallout(g, w, d);
     }
-    drawWatermark(g, L, this.spoon);
+    // Once the end card has faded in, it shows the address large instead.
+    if (card < END_CARD_FADE) drawWatermark(g, L);
     // The pointer is on top of everything, as the system cursor is in a screen capture.
     if (o.cursor) this.drawCursor(g, f);
   }
@@ -159,37 +160,29 @@ export class Compositor {
   }
 }
 
-interface Kitchen {
-  canvas: HTMLCanvasElement;
-  /** Where the soup spoon lies, CSS px. */
-  spoon: Rect | null;
-}
-const kitchenCache = new Map<string, Kitchen>();
-function kitchenFor(L: GameLayout): Kitchen {
+const kitchenCache = new Map<string, HTMLCanvasElement>();
+function kitchenFor(L: GameLayout): HTMLCanvasElement {
   const key = `${L.frame}:${L.dpr}`;
   const hit = kitchenCache.get(key);
   if (hit) return hit;
   const canvas = makeCanvas(1, 1);
-  const { spoon } = renderKitchen(canvas, {
+  renderKitchen(canvas, {
     width: L.view.w, height: L.view.h, dpr: L.dpr, scale: L.device, bowl: L.bowlCircle,
     keepOut: L.band ? [L.hud, L.band] : [L.cornerLeft, L.cornerRight, L.hud, L.below],
   });
-  const kitchen = { canvas, spoon };
-  kitchenCache.set(key, kitchen);
-  return kitchen;
+  kitchenCache.set(key, canvas);
+  return canvas;
 }
 
 /**
- * The site address in small white text, on every frame (over the end card too), centred horizontally. Vertical:
- * at the height just under the spoon, which lies below the bowl, so it stays above the platform's caption.
- * Landscape: at the bottom of the frame.
+ * The site address in small white text, on every frame until the end card (which shows it large), centred horizontally. Vertical:
+ * in the gap between the HUD and the word band (layout.ts leaves room for it), where eyes go every time a word is
+ * served and well clear of the platform's top and bottom overlays. Landscape: at the bottom of the frame.
  */
-function drawWatermark(g: CanvasRenderingContext2D, L: GameLayout, spoon: Rect | null): void {
-  const size = L.caption ? 10 : 16;
+function drawWatermark(g: CanvasRenderingContext2D, L: GameLayout): void {
+  const size = L.band ? 10 : 16;
   const outline: [number, number][] = [[1, 1], [-1, 1], [1, -1], [-1, -1], [0, 2]];
-  // Always centred across the frame; in vertical clips only its height follows the spoon.
-  let baseline = L.view.h - 16;
-  if (L.caption) baseline = spoon ? spoon.y + spoon.h + 8 + size : L.caption.y + 16 + size;
+  const baseline = L.band ? L.band.y - VERTICAL_MARK_BELOW : L.view.h - 16;
   rawText(g, WATERMARK, Math.round(L.view.w / 2), Math.round(baseline), `${size}px ${PIXEL}`, 'center', '#ffffff', outline, 0);
 }
 
@@ -206,7 +199,7 @@ function scanlines(g: CanvasRenderingContext2D, x: number, y: number, w: number,
 function drawEndCard(
   g: CanvasRenderingContext2D, s: import('../../game/session').RunSummary, d: number, bowl: number, view: { w: number; h: number }, top: number,
 ): void {
-  const fade = Math.min(1, Math.floor((d / 0.25) * 3) / 3);
+  const fade = Math.min(1, Math.floor((d / END_CARD_FADE) * 3) / 3);
   g.globalAlpha = fade;
   g.fillStyle = 'rgba(12, 10, 7, 0.82)';
   g.fillRect(0, 0, view.w, view.h);
@@ -222,7 +215,23 @@ function drawEndCard(
   y += 34;
   rawText(g, 'POINTS', cx, y, `13px ${BODY}`, 'center', C.muted, [[2, 2]], 1);
 
-  y += 34;
+  // Where to play, large, right under the score: the card is the clip's last frame, the one a looping reel
+  // shows again before each replay, and this spot stays above the platform's caption.
+  y += 46;
+  // "PLAY FOR FREE AT", with FREE in gold.
+  const cta: [string, string][] = [['PLAY FOR ', C.text], ['FREE', C.gold], [' AT', C.text]];
+  const ctaFont = `12px ${PIXEL}`;
+  g.font = ctaFont;
+  let x = cx - g.measureText(cta.map(([s]) => s).join('')).width / 2;
+  for (const [s, col] of cta) {
+    rawText(g, s, x, y, ctaFont, 'left', col, [[2, 2]], 0);
+    g.font = ctaFont;
+    x += g.measureText(s).width;
+  }
+  y += 38;
+  rawText(g, WATERMARK, cx, y, `24px ${PIXEL}`, 'center', '#ffffff', [[3, 3], [-1, 1], [1, -1], [-1, -1]], 0);
+
+  y += 30;
   const panel = { x: cx - 260, y, w: 520, h: 0 };
   const rows: [string, string, boolean][] = [
     ['Words served', String(s.words.length), false],

@@ -29,6 +29,10 @@ export const VERTICAL_CAPTION = 190;
 const VERTICAL_TOP = 66;
 /** Height of the word band between the HUD and the bowl. */
 const VERTICAL_BAND = 96;
+/** Gap between the HUD and the word band, which holds the small site address (compositor's drawWatermark). */
+const VERTICAL_MARK_GAP = 26;
+/** The address's baseline sits this far above the word band. */
+export const VERTICAL_MARK_BELOW = 8;
 /** Largest vertical bowl: the rim (174 art px) then spans 97% of the frame width. */
 const VERTICAL_BOWL_CSS = 564;
 
@@ -188,7 +192,8 @@ export async function measureGameLayout(dpr: number, frame: FrameKind = 'landsca
 
 /**
  * Rearranges a layout measured in the vertical view for a phone screen, top to bottom: the platform's top overlay,
- * the HUD (enlarged to the frame width), the word band, the bowl (rim nearly edge to edge) and the caption band.
+ * the HUD (enlarged to the frame width), the site address, the word band, the bowl (rim nearly edge to edge) and the
+ * caption band.
  */
 function arrangeVertical(m: GameLayout): GameLayout {
   const W = VERTICAL_W, H = VERTICAL_H;
@@ -202,7 +207,7 @@ function arrangeVertical(m: GameLayout): GameLayout {
     font: s.font.replace(/([\d.]+)px/, (_, n: string) => `${Math.round(Number(n) * k * 10) / 10}px`),
   });
   const hud = box(m.hud);
-  const band: Box = { x: 12, y: hud.y + hud.h + 8, w: W - 24, h: VERTICAL_BAND };
+  const band: Box = { x: 12, y: hud.y + hud.h + VERTICAL_MARK_GAP, w: W - 24, h: VERTICAL_BAND };
   // The bowl fills what is left down to the caption band, rim nearly edge to edge. Like the game on a phone, the
   // scale may be fractional when whole pixels would shrink it noticeably.
   const rimTop = band.y + band.h + 4;
