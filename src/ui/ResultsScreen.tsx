@@ -8,7 +8,8 @@ import type { ReplayEvent } from '../game/ranked';
 import { noteLifetime, refreshMe, useMe } from '../online/me';
 import { onlineEnabled } from '../online/client';
 import { AwardLine, PointsPanel, useBonusClaim } from './PointsPanel';
-import { PlacementLadder } from './PlacementLadder';
+import { PlacementLadder, usePlacement } from './PlacementLadder';
+import { Loader, Spinner, useReveal } from './Loader';
 import { showPostGameAd } from '../online/ads';
 import type { DailyRecord, RecordOutcome } from '../store/progress';
 import { useSettings } from '../store/settings';
@@ -71,12 +72,25 @@ export function ResultsScreen(p: Props) {
   const [rankRetry, setRankRetry] = useState(false);
   const verifying = useRef(false);
   const [leaving, setLeaving] = useState(false);
+  const [meChecked, setMeChecked] = useState(false);
   useNow(1000);
 
   const practice = p.mode === 'practice';
   const points = useBonusClaim(p.bonus, p.events);
   // Croutons come with the verified award, from the Daily's ranking or an extra bowl's points.
   const award = rank ?? (points.claim.state === 'done' ? points.claim.award : null);
+  const placement = usePlacement('daily', rank !== null);
+  // Everything that comes from the server is gathered first, so the results appear in one piece.
+  const settled = points.settled && (!p.ticket || (rank ? placement.done : Boolean(rankError)));
+  const open = useReveal(settled && meChecked, p.fresh);
+  // Asked after the award, so the profile already counts this bowl.
+  useEffect(() => {
+    if (!settled && !open) return;
+    let active = true;
+    void refreshMe().then(() => { if (active) setMeChecked(true); });
+    return () => { active = false; };
+  }, [settled, open]);
+  const newBest = Boolean(rank?.newBest || p.outcome?.newBest) && s.score > 0;
   const top = rank ? Math.ceil(rank.rank * 100 / rank.players) : null;
   // The server's streak (verified ranked days) once it is known; this device's count until then.
   const streak = rank?.streak ?? p.streak;
@@ -110,7 +124,7 @@ export function ResultsScreen(p: Props) {
 
   // Score count-up with arcade ticks.
   useEffect(() => {
-    if (!p.fresh) return;
+    if (!p.fresh || !open) return;
     const dur = settings.reducedMotion ? 400 : 1500;
     const t0 = performance.now();
     let raf = 0, lastTick = 0;
@@ -127,7 +141,7 @@ export function ResultsScreen(p: Props) {
     };
     raf = requestAnimationFrame(step);
     return () => cancelAnimationFrame(raf);
-  }, [p.fresh, s.score, settings.reducedMotion]);
+  }, [p.fresh, open, s.score, settings.reducedMotion]);
 
   useLayoutEffect(() => {
     p.onLayout({ bowl: null, scale: p.scale, keepOut: colRef.current ? [rectOf(colRef.current)] : [] });
@@ -147,17 +161,18 @@ export function ResultsScreen(p: Props) {
     next();
   };
 
+  if (!open) {
+    return <div className="screen results results-loading"><div className="panel" ref={colRef}><Loader label="Tasting your soup…" /></div></div>;
+  }
   return (
     <div className="screen results">
-      <div className="col" ref={colRef}>
+      <div className="col reveal" ref={colRef}>
         <h1>
           {practice ? 'KITCHEN BOWL' : `THE DAILY BOWL ${formatBowlNumber(p.bowl)}`}
-          {practice && (
+          {practice && !p.bonus && (
             <>
               <br />
-              <span style={{ color: p.bonus ? 'var(--gold)' : 'var(--broth-hi)', fontSize: 9 }}>
-                {p.bonus ? 'EARNS POINTS AND CROUTONS' : 'JUST FOR FUN'}
-              </span>
+              <span style={{ color: 'var(--broth-hi)', fontSize: 9 }}>JUST FOR FUN</span>
             </>
           )}
         </h1>
@@ -166,10 +181,10 @@ export function ResultsScreen(p: Props) {
           <span className="num" aria-label={`${s.score} points`}>
             {shown.toLocaleString()}
           </span>
-          <span className="label">{p.outcome?.newBest && s.score > 0 ? 'NEW PERSONAL BEST!' : 'POINTS'}</span>
+          <span className="label">{newBest ? 'NEW PERSONAL BEST!' : 'POINTS'}</span>
         </div>
 
-        {award?.croutons != null && award.balance != null &&
+        {!!award?.croutons && award.balance != null &&
           <CroutonReward croutons={award.croutons} balance={award.balance} fresh={p.fresh} onKitchen={p.onKitchen} />}
 
         {practice && p.bonus ? <PointsPanel {...points} /> : (
@@ -177,14 +192,13 @@ export function ResultsScreen(p: Props) {
           <div className="label">Daily ranking</div>
           {rank ? <>
             <span className="sr-only">#{rank.rank.toLocaleString()} of {rank.players.toLocaleString()}</span>
-            <PlacementLadder period="daily" known={{ place: rank.rank, players: rank.players }} />
-            {rank.newBest && <p>New ranked personal best!</p>}
+            <PlacementLadder period="daily" view={placement.view} known={{ place: rank.rank, players: rank.players }} />
             {rank.climbed > 0 && <p>You climbed {rank.climbed.toLocaleString()} all-time positions.</p>}
             {rank.score !== s.score && <p>Verified score {rank.score.toLocaleString()}</p>}
-            {rank.points != null && rank.lifetime != null && rank.multiplier != null && rank.streak != null &&
-              <AwardLine award={{ points: rank.points, lifetime: rank.lifetime, multiplier: rank.multiplier, streak: rank.streak }} />}
+            {rank.points != null && rank.multiplier != null &&
+              <AwardLine award={{ points: rank.points, multiplier: rank.multiplier }} unit="lifetime points" />}
           </> : p.ticket ? <>
-            <p>{rankError || 'Verifying your replay…'}</p>
+            {rankError ? <p>{rankError}</p> : <Loader label="Checking your score…" />}
             {rankError && rankRetry && <button className="btn" onClick={() => { void verify(); }}>Retry verification</button>}
           </> : <p>{p.rankingNote || (unfinished ? 'This bowl was left unfinished.' : practice
             ? 'Practice bowl · Unranked' : p.fresh ? 'Unranked · Score saved on this device.' :
@@ -193,7 +207,7 @@ export function ResultsScreen(p: Props) {
         </div>
         )}
 
-        <SaveScore onAccount={p.onAccount} />
+        {meChecked && <SaveScore onAccount={p.onAccount} />}
 
         {s.golden && (
           <div className="panel golden">
@@ -210,8 +224,7 @@ export function ResultsScreen(p: Props) {
           <Row k="Longest word" v={s.longest ? `${s.longest.toUpperCase()} (${s.longest.length})` : '—'} />
           <Row k="Rarest word" v={s.rarest ? `${s.rarest.word.toUpperCase()} · ${rarityName(s.rarest.tier)}` : '—'} gold={!!s.rarest && s.rarest.tier >= 2} />
           <Row k="Highest heat" v={`×${s.maxCombo.toFixed(1)}`} />
-          <Row k="Golden word" v={s.goldenFound ? 'FOUND' : 'MISSED'} gold={s.goldenFound} />
-          <Row k={rank ? 'Ranked personal best' : 'Local personal best'} v={(rank?.best ?? p.best).toLocaleString()} />
+          {!newBest && <Row k={rank ? 'Ranked personal best' : 'Local personal best'} v={(rank?.best ?? p.best).toLocaleString()} />}
           <Row k="Daily streak" v={`${streak} DAY${streak === 1 ? '' : 'S'}`} />
           {practice && p.official && <Row k="Official score today" v={p.official.summary.score.toLocaleString()} />}
         </div>
@@ -253,13 +266,13 @@ export function ResultsScreen(p: Props) {
               }
             }}
           >
-            {busy ? 'Plating…' : 'Share card'}
+            {busy ? <><Spinner /> Plating…</> : 'Share card'}
           </button>
         </div>
         {card && <img className="share-preview" src={card} alt="Your Word Soup share card" />}
         <div className="buttons">
           <button className="btn" disabled={leaving || p.starting} onClick={() => { void leave(p.onPractice); }}>
-            {p.starting ? 'Serving…' : 'Play again'}
+            {p.starting ? <><Spinner /> Serving…</> : 'Play again'}
           </button>
           <button className="btn" disabled={leaving} onClick={() => { void leave(p.onMenu); }}>
             Menu
@@ -274,17 +287,10 @@ export function ResultsScreen(p: Props) {
   );
 }
 
-/** Shown only to guests (no session, or an anonymous one): log in, or pick a username. */
+/** Shown only to guests (no session, or an anonymous one), once the profile is known: log in, or pick a username. */
 function SaveScore({ onAccount }: { onAccount: (focus?: 'name') => void }) {
-  const me = useMe();
-  const [checked, setChecked] = useState(false);
-  // Wait for the profile check, so signed-in players never see the panel flash.
-  useEffect(() => {
-    let active = true;
-    void refreshMe().then(() => { if (active) setChecked(true); });
-    return () => { active = false; };
-  }, []);
-  if (!onlineEnabled || !checked || me?.registered) return null;
+  const me = useMe(false);
+  if (!onlineEnabled || me?.registered) return null;
   const unnamed = !!me && me.username.startsWith('guest_');
   return (
     <div className="panel save-score">

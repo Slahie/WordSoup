@@ -164,7 +164,16 @@ export interface AudioMix {
   ambient: number;
 }
 
+/**
+ * Recordings put the song first: it plays a little louder than in the game, and the notes that climb the scale
+ * (one per letter picked, then the run when a word is served) sit under it. The Studio's sliders apply on top.
+ */
+const RECORDING = { music: 1.4, select: 0.35, word: 0.6 };
+
 export class ChipAudio {
+  /** Levels of the scale notes, against the other effects. Only recordings turn them down. */
+  private selectLevel = 1;
+  private wordLevel = 1;
   private ctx: BaseAudioContext | null = null;
   /** Offline rendering: overrides the context clock (seconds; may be negative = before the window). */
   private clock: number | null = null;
@@ -363,7 +372,9 @@ export class ChipAudio {
     const a = new ChipAudio();
     a.init(ctx);
     a.master.gain.value = 1;
-    a.musicBus.gain.value = mix.music * 0.55;
+    a.musicBus.gain.value = mix.music * 0.55 * RECORDING.music;
+    a.selectLevel = RECORDING.select;
+    a.wordLevel = RECORDING.word;
     a.sfxBus.gain.value = mix.sfx;
     a.ambBus.gain.value = mix.ambient;
     return a;
@@ -592,12 +603,12 @@ export class ChipAudio {
 
   select(index: number): void {
     const t = this.now;
-    this.tone(midi(SFX_BASE + PENTA[Math.min(index, PENTA.length - 1)]), t, 0.07, { gain: 0.06 });
+    this.tone(midi(SFX_BASE + PENTA[Math.min(index, PENTA.length - 1)]), t, 0.07, { gain: 0.06 * this.selectLevel });
   }
 
   deselect(): void {
     const t = this.now;
-    this.tone(midi(74), t, 0.07, { gain: 0.05, slide: midi(67) });
+    this.tone(midi(74), t, 0.07, { gain: 0.05 * this.selectLevel, slide: midi(67) });
   }
 
   word(length: number): void {
@@ -605,8 +616,8 @@ export class ChipAudio {
     const n = Math.min(Math.max(length, 3), 9);
     for (let i = 0; i < n; i++) {
       const last = i === n - 1;
-      this.tone(midi(SFX_BASE + PENTA[i + 1]), t + i * 0.045, last ? 0.22 : 0.08, { gain: 0.07 });
-      if (last) this.tone(midi(SFX_BASE - 12 + PENTA[i + 1]), t + i * 0.045, 0.26, { type: 'triangle', gain: 0.12 });
+      this.tone(midi(SFX_BASE + PENTA[i + 1]), t + i * 0.045, last ? 0.22 : 0.08, { gain: 0.07 * this.wordLevel });
+      if (last) this.tone(midi(SFX_BASE - 12 + PENTA[i + 1]), t + i * 0.045, 0.26, { type: 'triangle', gain: 0.12 * this.wordLevel });
     }
   }
 
@@ -944,8 +955,11 @@ export function soundForEvent(a: ChipAudio, e: SessionEvent): void {
     case 'word':
       a.word(e.found.word.length);
       if (e.found.golden) a.golden();
-      else if (e.score.goldLetter || e.found.tier >= 2) a.rare();
+      else if (e.score.goldLetters || e.found.tier >= 2) a.rare();
       if (e.comboUp) a.combo(e.comboLevel);
+      break;
+    case 'double':
+      a.levelUp();
       break;
     case 'reject':
       if (e.reason === 'short') a.short();

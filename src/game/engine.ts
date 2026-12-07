@@ -78,7 +78,7 @@ export class SoupEngine {
         highContrast: s.highContrast,
         reducedMotion: s.reducedMotion,
         pointer: this.pointerId !== null ? this.input.trailPointer : null,
-        heat: this.session.comboLevel,
+        heat: Math.min(5, this.session.comboLevel), // the bowl is fully ablaze at 5
       },
       dt,
     );
@@ -182,7 +182,7 @@ export function bindSessionEffects(session: GameSession, renderer: SoupRenderer,
         if (e.found.golden) fx.goldenBurst();
         else if (e.found.tier >= 2) fx.sparkle(cx, cy, reduced ? 6 : 16, PAL.gold, 12);
         for (const b of e.removed) if (b.gold) fx.sparkle(b.rx, b.ry, reduced ? 8 : 24, PAL.gold, 16);
-        if (e.comboUp) fx.heatBurst(e.comboLevel, reduced);
+        if (e.comboUp) fx.heatBurst(Math.min(5, e.comboLevel), reduced);
         break;
       }
       case 'spawn':

@@ -124,9 +124,11 @@ export const GOLDEN_BONUS = 1000;
 export const GOLDEN_MIN = 6;
 export const GOLDEN_MAX = 9;
 
+/** Heat past the usual five levels (a kitchen upgrade) adds a whole ×1 for each word: ×4, ×5 and on. */
 export function comboMultiplier(level: number): number {
   if (level <= 0) return 1;
-  return COMBO_MULTIPLIERS[Math.min(level, COMBO_MULTIPLIERS.length) - 1];
+  const top = COMBO_MULTIPLIERS.length;
+  return level > top ? COMBO_MULTIPLIERS[top - 1] + level - top : COMBO_MULTIPLIERS[level - 1];
 }
 
 export interface WordScore {
@@ -136,21 +138,25 @@ export interface WordScore {
   rarityMult: number;
   comboMult: number;
   golden: boolean;
-  /** The word used a golden letter (a kitchen upgrade), so it scored double. */
-  goldLetter: boolean;
+  /** Golden letters (a kitchen upgrade) in the word. */
+  goldLetters: number;
+  /** Flat extra points from a kitchen upgrade. Only Double Points multiplies them. */
+  salt: number;
+  /** Served during Double Points. */
+  double: boolean;
   total: number;
 }
 
-/** Points multiplier for a word that uses golden letters, however many it uses. */
-export const GOLD_LETTER_MULT = 2;
+/** Points multiplier for a word: one golden letter doubles it, two triple it, and so on. */
+export const goldMultiplier = (goldLetters: number) => 1 + goldLetters;
 
-export function scoreWord(word: string, rarity: number, comboLevel: number, golden: boolean, goldLetter = false): WordScore {
+export function scoreWord(word: string, rarity: number, comboLevel: number, golden: boolean, goldLetters = 0, salt = 0, double = false): WordScore {
   const base = basePoints(word.length);
   const bonus = letterBonus(word);
   const rarityMult = RARITY[rarity].mult;
   const comboMult = comboMultiplier(comboLevel);
-  const total = Math.round((base + bonus) * rarityMult * comboMult) * (goldLetter ? GOLD_LETTER_MULT : 1) + (golden ? GOLDEN_BONUS : 0);
-  return { base, bonus, rarity, rarityMult, comboMult, golden, goldLetter, total };
+  const total = (Math.round((base + bonus) * rarityMult * comboMult) * goldMultiplier(goldLetters) + salt) * (double ? 2 : 1) + (golden ? GOLDEN_BONUS : 0);
+  return { base, bonus, rarity, rarityMult, comboMult, golden, goldLetters, salt, double, total };
 }
 
 export function smoothstep(a: number, b: number, x: number): number {

@@ -11,6 +11,7 @@ import { chefRank } from '../game/chef';
 import { rememberMe, useMe } from '../online/me';
 import { ChefProgress } from './PointsPanel';
 import { Icon } from './Icon';
+import { Loader } from './Loader';
 
 const periods: [Period, string, string][] = [
   ['daily', 'Daily', 'Your first ranked run of today’s bowl.'],
@@ -68,7 +69,7 @@ function Leaderboard({ bowl }: { bowl: number }) {
     {period === 'daily' && <h3 className="board-bowl">Daily Bowl {formatBowlNumber(bowl)}</h3>}
     <p className="board-note">{periods.find(([id]) => id === period)![2]}</p>
     {failure ? <div role="status"><p>{failure}</p><button className="btn" onClick={() => setRetry(retry + 1)}>Try again</button></div>
-      : !board ? <p role="status">Loading scores…</p>
+      : !board ? <Loader label="Loading scores…" />
       : board.rows.length === 0 ? <p>No verified results for this period yet.</p>
       : <table>
         <thead><tr><th scope="col">Place</th><th scope="col">Player</th>
@@ -100,18 +101,21 @@ function Account({ authReturn, focusName }: { authReturn: AuthReturn | null; foc
   const [status, setStatus] = useState('');
   const [busy, setBusy] = useState(false);
   const [ready, setReady] = useState(false);
+  const [profileTried, setProfileTried] = useState(false);
   const [admin, setAdmin] = useState(false);
   const [existing, setExisting] = useState(false);
   const [googleAvailable, setGoogleAvailable] = useState<boolean | null>(null);
   const nameInput = useRef<HTMLInputElement>(null);
   const focused = useRef(false);
+  // Everything is gathered before the page shows, so nothing moves under the player's finger.
+  const loading = !ready || (session ? !profile && !profileTried : false) || (googleAvailable === null && (!session || session.user.is_anonymous));
   // The results screen's "Pick a username" shortcut lands on the name field once the profile is in.
   useEffect(() => {
-    if (!focusName || !profile || focused.current || !nameInput.current) return;
+    if (!focusName || !profile || loading || focused.current || !nameInput.current) return;
     focused.current = true;
     nameInput.current.scrollIntoView({ block: 'center' });
     nameInput.current.focus();
-  }, [focusName, profile]);
+  }, [focusName, profile, loading]);
 
   useEffect(() => {
     let active = true;
@@ -144,7 +148,8 @@ function Account({ authReturn, focusName }: { authReturn: AuthReturn | null; foc
         rememberMe(value);
         setName(value.username.startsWith('guest_') ? '' : value.username);
       }
-    }).catch((error) => { if (active) setStatus(message(error)); });
+    }).catch((error) => { if (active) setStatus(message(error)); })
+      .finally(() => { if (active) setProfileTried(true); });
     return () => { active = false; };
   }, [session, offset, reload]);
 
@@ -191,7 +196,7 @@ function Account({ authReturn, focusName }: { authReturn: AuthReturn | null; foc
   }
 
   if (admin && profile?.admin && session) return <Admin session={session} close={() => setAdmin(false)} />;
-  if (!ready) return <p role="status" className="dialog-loading">{status || 'Loading account…'}</p>;
+  if (loading) return <Loader label={status || 'Loading account…'} />;
   const guest = !session || session.user.is_anonymous;
   const points = profile?.points ?? 0;
   return <>
@@ -328,7 +333,7 @@ function Admin({ session, close }: { session: Session; close: () => void }) {
   return <>
     <button className="btn" onClick={close}>Back to account</button>
     {status && <p role="status">{status}</p>}
-    {!report ? <p>{status ? 'Report unavailable.' : 'Loading administration…'}</p> : <>
+    {!report ? (status ? <p>Report unavailable.</p> : <Loader label="Loading administration…" />) : <>
       <h3>Online activity</h3>
       <dl className="online-metrics">{[
         ['Daily active', format(report.dau)], ['Monthly active', format(report.mau)], ['New today', format(report.newPlayers)],

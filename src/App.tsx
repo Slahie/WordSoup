@@ -24,6 +24,7 @@ import { VersusResults, type OpponentState } from './ui/VersusResults';
 import { versusResult, type Match } from './online/match';
 import type { RunVideo } from './ui/run-video';
 import { KitchenDialog } from './ui/KitchenUi';
+import { DialogLoader } from './ui/Loader';
 import { refreshMe } from './online/me';
 
 // Developer-only content studio. __SOUP_STUDIO__ is false in public builds, so this import is compiled out.
@@ -90,6 +91,15 @@ export default function App() {
       .catch(() => { setDictState('error'); void reportError('dictionary'); });
   }, []);
   useEffect(loadDict, [loadDict]);
+
+  // index.html's loader covers the page until the fonts and word list are in, so the menu appears finished.
+  // A slow connection gets the menu anyway, with the Play button still loading.
+  useEffect(() => {
+    const show = () => document.getElementById('boot')?.classList.add('done');
+    const timer = window.setTimeout(show, 6000);
+    if (dictState !== 'loading') void document.fonts.ready.then(show, show);
+    return () => clearTimeout(timer);
+  }, [dictState]);
 
   // One song for the whole visit, from the menu on. It waits while Soup Studio is open (which has its own sound).
   useEffect(() => audio.autoplay(), []);
@@ -392,7 +402,7 @@ export default function App() {
       )}
 
       {menu && !studioOpen && <Menu initialTab={menu} onClose={() => setMenu(null)} />}
-      {online && !studioOpen && <Suspense fallback={null}>
+      {online && !studioOpen && <Suspense fallback={<DialogLoader />}>
         <OnlineDialog screen={online} bowl={bowl} authReturn={authReturn} focusName={focusName} onClose={() => {
           setAuthReturn(null);
           setFocusName(false);
@@ -400,7 +410,7 @@ export default function App() {
         }} />
       </Suspense>}
       {kitchenOpen && !studioOpen && <KitchenDialog onClose={() => setKitchenOpen(false)} />}
-      {lobbyOpen && !studioOpen && <Suspense fallback={null}>
+      {lobbyOpen && !studioOpen && <Suspense fallback={<DialogLoader />}>
         <MultiplayerDialog
           onClose={() => setLobbyOpen(false)}
           seedProvider={versusSeed}

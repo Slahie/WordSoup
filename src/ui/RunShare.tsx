@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { audio } from '../audio/audio';
 import { canPublishRun, onlineEnabled, publishRunVideo } from '../online/client';
+import { Spinner } from './Loader';
 import type { RunVideo } from './run-video';
 import { copyText } from './share';
 
@@ -68,7 +69,7 @@ export function RunShare({ video, resultText }: { video?: RunVideo; resultText?:
         <h2 id="run-share-title">Share result</h2>
         <button type="button" className="btn close-btn" onClick={() => dialog.current?.close()}>Close</button>
       </header>
-      {preparing && <p role="status">Preparing your video…</p>}
+      {preparing && <p role="status"><Spinner /> Preparing your video…</p>}
       {!preparing && !file && <p>A run video isn’t available for this bowl.</p>}
       {file && <>
         <h3>Run video</h3>
@@ -98,7 +99,7 @@ export function RunShare({ video, resultText }: { video?: RunVideo; resultText?:
             <a href={`https://twitter.com/intent/tweet?url=${encodedUrl}`} target="_blank" rel="noopener noreferrer">Share link on X</a>
           </div>
         </> : canPublishRun(file) ?
-          <button className="btn btn-primary" disabled={busy} onClick={() => void publish()}>{busy ? 'Publishing…' : 'Publish watch link'}</button> :
+          <button className="btn btn-primary" disabled={busy} onClick={() => void publish()}>{busy ? <><Spinner /> Publishing…</> : 'Publish watch link'}</button> :
           <p>{onlineEnabled ? 'This video is too large to publish. You can still save it.' : 'Watch links are unavailable offline.'}</p>}
       </>}
       {status && <p className="dialog-status" role="status">{status}</p>}

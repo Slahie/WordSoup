@@ -3,6 +3,7 @@ import { audio } from '../audio/audio';
 import { onlineEnabled } from '../online/client';
 import { CODE_LENGTH, Match, findRandomMatch, multiplayerIdentity, newCode, normalizeCode, validCode, type Player } from '../online/match';
 import { copyText } from './share';
+import { Loader, Spinner } from './Loader';
 
 type Stage =
   | { name: 'menu' }
@@ -157,10 +158,10 @@ export default function MultiplayerDialog({ onClose, onStart, seedProvider }: {
           </form>
         </>}
 
-        {stage.name === 'connecting' && <p role="status">{stage.text}</p>}
+        {stage.name === 'connecting' && <Loader label={stage.text} />}
 
         {stage.name === 'searching' && <>
-          <p role="status" className="versus-wait">Looking for an opponent…</p>
+          <Loader label="Looking for an opponent…" />
           <p>Keep this window open. You’ll be matched with the next player who searches.</p>
           <button className="btn" onClick={back}>Cancel</button>
         </>}
@@ -177,7 +178,7 @@ function Lobby({ match, opponent, onBack }: { match: Match; opponent: Player | n
   const [copied, setCopied] = useState(false);
   if (match.random) {
     return <>
-      <p role="status" className="versus-wait">{opponent ? `Matched with ${opponent.name}!` : 'Connecting to your opponent…'}</p>
+      <p role="status" className="versus-wait">{!opponent && <Spinner />} {opponent ? `Matched with ${opponent.name}!` : 'Connecting to your opponent…'}</p>
       <p>{opponent ? 'Get ready. The bowl is about to start.' : 'Hang tight.'}</p>
       <button className="btn" onClick={onBack}>Leave</button>
     </>;
@@ -185,7 +186,7 @@ function Lobby({ match, opponent, onBack }: { match: Match; opponent: Player | n
   if (match.role === 'guest') {
     return <>
       <p role="status" className="versus-wait">Joined {opponent ? `${opponent.name}’s` : 'the'} lobby {match.code}</p>
-      <p>Waiting for the host to start the match…</p>
+      <p><Spinner /> Waiting for the host to start the match…</p>
       <button className="btn" onClick={onBack}>Leave lobby</button>
     </>;
   }
@@ -195,7 +196,7 @@ function Lobby({ match, opponent, onBack }: { match: Match; opponent: Player | n
     <div className="online-actions">
       <button className="btn" onClick={async () => setCopied(await copyText(match.code))}>{copied ? 'Copied!' : 'Copy code'}</button>
     </div>
-    <p role="status" className="versus-wait">{opponent ? `${opponent.name} joined!` : 'Waiting for a player to join…'}</p>
+    <p role="status" className="versus-wait">{!opponent && <Spinner />} {opponent ? `${opponent.name} joined!` : 'Waiting for a player to join…'}</p>
     <div className="online-actions">
       <button className="btn btn-primary" disabled={!opponent} onClick={() => { audio.click(); void match.start(); }}>Start match</button>
       <button className="btn" onClick={onBack}>Close lobby</button>

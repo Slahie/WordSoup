@@ -10,6 +10,7 @@ import { getSettings, updateSettings, useSettings } from '../store/settings';
 import type { Viewport } from './hooks';
 import { useNow } from './hooks';
 import { Icon } from './Icon';
+import { Spinner } from './Loader';
 import type { SceneLayout } from './Kitchen';
 import { PastaWord, pastaWordWidth } from './PastaWord';
 import { canAffordUpgrade } from './KitchenUi';
@@ -158,8 +159,8 @@ export function TitleScreen(p: Props) {
             </button>
           ) : (
             <button className="btn btn-primary play-main" onClick={p.onStart} disabled={p.dictState !== 'ready' || p.starting}>
-              {p.starting ? 'Opening bowl…' : p.dictState === 'loading' ? (
-                'Heating the stove…'
+              {p.starting ? <><Spinner size={21} /> Opening bowl…</> : p.dictState === 'loading' ? (
+                <><Spinner size={21} /> Heating the stove…</>
               ) : (
                 <>
                   <Icon name="play" size={3} /> {played ? 'Play' : 'Start cooking'}

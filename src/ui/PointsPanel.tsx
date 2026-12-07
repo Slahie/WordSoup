@@ -3,7 +3,8 @@ import { chefRank } from '../game/chef';
 import type { ReplayEvent } from '../game/ranked';
 import { ApiError, finishBonus, type Award, type BonusTicket } from '../online/client';
 import { noteLifetime } from '../online/me';
-import { PlacementLadder } from './PlacementLadder';
+import { Loader } from './Loader';
+import { PlacementLadder, usePlacement, type Placement } from './PlacementLadder';
 
 type Claim =
   | { state: 'none' }
@@ -12,7 +13,7 @@ type Claim =
   | { state: 'cap' }
   | { state: 'error'; message: string; retry: boolean };
 
-/** Verifies an extra bowl's replay and returns the lifetime points it earned. */
+/** Verifies an extra bowl's replay, then returns the lifetime points it earned and the player's new placing. */
 export function useBonusClaim(ticket: BonusTicket | Promise<BonusTicket | null> | null | undefined, events?: ReplayEvent[]) {
   const [claim, setClaim] = useState<Claim>({ state: ticket && events ? 'verifying' : 'none' });
   const busy = useRef(false);
@@ -38,18 +39,16 @@ export function useBonusClaim(ticket: BonusTicket | Promise<BonusTicket | null> 
     } finally { busy.current = false; }
   }, [ticket, events]);
   useEffect(() => { void run(); }, [run]);
-  return { claim, retry: run };
+  const placement = usePlacement('points', claim.state === 'done');
+  return { claim, retry: run, placement, settled: claim.state !== 'verifying' && (claim.state !== 'done' || placement.done) };
 }
 
-/** "+1,234 points" with streak bonus, lifetime total and chef rank progress. */
-export function AwardLine({ award }: { award: Award }) {
+/** "+1,234" and the streak bonus in it. `unit` names the points where the panel's title doesn't. */
+export function AwardLine({ award, unit }: { award: Pick<Award, 'points' | 'multiplier'>; unit?: string }) {
   return (
     <div className="award">
-      <div className="award-gain">+{award.points.toLocaleString()} <small>lifetime points</small></div>
-      {award.multiplier > 1 && (
-        <p className="award-streak">×{award.multiplier.toFixed(1)} streak bonus · {award.streak}-day streak</p>
-      )}
-      <p className="award-total">Lifetime total {award.lifetime.toLocaleString()} pts</p>
+      <div className="award-gain">+{award.points.toLocaleString()}{unit && <small>{unit}</small>}</div>
+      {award.multiplier > 1 && <p className="award-streak">×{award.multiplier.toFixed(1)} streak bonus</p>}
     </div>
   );
 }
@@ -71,15 +70,15 @@ export function ChefProgress({ points }: { points: number }) {
   );
 }
 
-export function PointsPanel({ claim, retry }: ReturnType<typeof useBonusClaim>) {
+export function PointsPanel({ claim, retry, placement }: Pick<ReturnType<typeof useBonusClaim>, 'claim' | 'retry'> & { placement: Placement }) {
   if (claim.state === 'none') return null;
   return (
     <div className="panel points-panel" aria-live="polite">
       <div className="label">Lifetime points</div>
-      {claim.state === 'verifying' && <p>Checking your bowl…</p>}
+      {claim.state === 'verifying' && <Loader label="Checking your score…" />}
       {claim.state === 'done' && <>
         <AwardLine award={claim.award} />
-        <PlacementLadder period="points" />
+        <PlacementLadder period="points" view={placement.view} />
       </>}
       {claim.state === 'cap' && <p>Daily points limit reached. Points from extra bowls return tomorrow.</p>}
       {claim.state === 'error' && <>

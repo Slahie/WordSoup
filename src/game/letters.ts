@@ -121,11 +121,14 @@ export function chooseGolden(rng: Rng, candidates: readonly string[]): string {
   return candidates.length ? rng.pick(candidates) : '';
 }
 
+/** The most golden letters in the bowl together. A kitchen with more serves the rest as golden ones are used. */
+export const GOLD_AT_ONCE = 30;
+
 /** Which starting letters turn golden. Only easy letters, and each level keeps the ones before it. */
 export function goldLetterIndexes(seed: number, letters: readonly LetterSpawn[], count: number): number[] {
   if (!count) return [];
   const easy = letters.flatMap((l, i) => (letterBonus(l.ch) ? [] : [i]));
-  return stream(seed, 'gold-letters').shuffle(easy).slice(0, count);
+  return stream(seed, 'gold-letters').shuffle(easy).slice(0, Math.min(count, GOLD_AT_ONCE));
 }
 
 /** Everything about a bowl that must be identical for every player of a seed. */

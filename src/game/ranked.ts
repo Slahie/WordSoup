@@ -8,8 +8,9 @@ import type { Dictionary } from './dictionary';
  * 2: deterministic simulation math (dmath), thinned pointer samples, same-tick gestures cancelled.
  * 3: kitchen upgrades (longer bowls, slower soup, longer streaks) on bowls after the Daily.
  * 4: golden letters replace longer bowls; gentler streak and stronger slow-soup steps.
+ * 5: upgrades without a top level; every golden letter in a word counts; salt adds points to every word; heat past ×3; order words and Double Points.
  */
-export const REPLAY_VERSION = 4;
+export const REPLAY_VERSION = 5;
 export const RANKED_VERSION = RULES_VERSION * 1000 + REPLAY_VERSION;
 const RATE = 60;
 /** The tick a bowl ends on. */
@@ -147,8 +148,8 @@ export function validateReplay(raw: unknown): ReplayEvent[] {
   return raw;
 }
 
-export function replayRanked(seed: number, dict: Dictionary, events: ReplayEvent[], upgrades: Upgrades = NO_UPGRADES) {
-  const session = new GameSession({ mode: 'daily', seed, dict, upgrades });
+export function replayRanked(seed: number, dict: Dictionary, events: ReplayEvent[], upgrades: Upgrades = NO_UPGRADES, orders = false) {
+  const session = new GameSession({ mode: 'daily', seed, dict, upgrades, orders });
   const replay = new RankedInput(session, false);
   session.start();
   let index = 0;

@@ -1,10 +1,11 @@
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { audio } from '../audio/audio';
-import { MAX_LEVEL, NO_UPGRADES, UPGRADES, priceOf, type UpgradeId, type Upgrades } from '../game/upgrades';
+import { NO_UPGRADES, UPGRADES, priceOf, type UpgradeId, type Upgrades } from '../game/upgrades';
 import { ApiError, buyUpgrade, onlineEnabled, type KitchenState } from '../online/client';
 import { noteKitchen, refreshMe, useMe } from '../online/me';
 import { useSettings } from '../store/settings';
 import { Icon } from './Icon';
+import { Loader, Spinner } from './Loader';
 import { PixelArt, type ArtName } from './PixelArt';
 
 // Croutons, the kitchen shop and the moments that reward them. The pacing follows what makes
@@ -51,7 +52,7 @@ export function RollingNumber({ value, quiet = false }: { value: number; quiet?:
 
 export function canAffordUpgrade(kitchen: KitchenState | undefined): boolean {
   if (!kitchen) return false;
-  return UPGRADES.some((u) => { const price = priceOf(kitchen.levels[u.id]); return price !== null && price <= kitchen.croutons; });
+  return UPGRADES.some((u) => priceOf(u.id, kitchen.levels[u.id]) <= kitchen.croutons);
 }
 
 const MAX_FLYING = 10;
@@ -98,8 +99,7 @@ export function CroutonReward({ croutons, balance, fresh, onKitchen }: {
 
   const done = stage === 'done';
   const counted = done ? balance : balance - croutons + Math.round((croutons * landed) / flying);
-  const ready = done && canAffordUpgrade(me?.kitchen ?? { croutons: balance, earned: balance, levels: { ...NO_UPGRADES } });
-  const first = balance === croutons;
+  const ready = canAffordUpgrade(me?.kitchen ?? { croutons: balance, earned: balance, levels: { ...NO_UPGRADES } });
   const skip = () => { if (!done) { setLanded(flying); setStage('done'); } };
 
   return (
@@ -115,14 +115,11 @@ export function CroutonReward({ croutons, balance, fresh, onKitchen }: {
             <PixelArt name="croutonSmall" scale={3} />
           </span>
         ))}
+        {done && <div className="crouton-gain">+{croutons.toLocaleString()}</div>}
         <span className={`crouton-jar ${landed && !done ? 'bump' : ''}`} key={landed} ref={jarRef}>
           <CroutonCount size="md">{counted.toLocaleString()}</CroutonCount>
         </span>
       </div>
-      {done && <div className="crouton-gain">+{croutons} <small>{croutons === 1 ? 'crouton' : 'croutons'}</small></div>}
-      {done && <p className="crouton-note">{first
-        ? 'Spend them on kitchen upgrades: golden letters, slower soup and more!'
-        : `You have ${balance.toLocaleString()} croutons.`}</p>}
       <button className={`btn ${ready ? 'btn-primary upgrade-ready' : ''}`} onClick={(e) => { e.stopPropagation(); skip(); audio.click(); onKitchen(); }}>
         {ready && <span className="ready-badge" aria-hidden="true"><Icon name="up" size={2} /></span>}
         {ready ? 'Upgrade my kitchen' : 'My kitchen'}
@@ -131,7 +128,7 @@ export function CroutonReward({ croutons, balance, fresh, onKitchen }: {
   );
 }
 
-const ART_FOR: Record<UpgradeId, ArtName> = { golden: 'goldenLetter', simmer: 'flame', stove: 'stove', basket: 'basket' };
+const ART_FOR: Record<UpgradeId, ArtName> = { golden: 'goldenLetter', simmer: 'flame', stove: 'stove', salt: 'salt', pepper: 'pepper' };
 
 /** The upgrade shop. */
 export function KitchenDialog({ onClose }: { onClose: () => void }) {
@@ -172,51 +169,49 @@ export function KitchenDialog({ onClose }: { onClose: () => void }) {
         <h2 id="kitchen-title">My Kitchen</h2>
         <button type="button" className="btn close-btn" onClick={onClose}>Close</button>
       </header>
+      {onlineEnabled && !loaded && !kitchen ? <Loader label="Opening the kitchen…" /> : <>
       <div className="kitchen-balance" aria-live="polite">
         <CroutonCount size="lg"><RollingNumber value={croutons} quiet /></CroutonCount>
         <span>{croutons === 1 ? 'crouton' : 'croutons'}</span>
       </div>
       <p className="kitchen-intro">
         {!onlineEnabled ? 'Upgrades need an internet connection.'
-          : !loaded ? 'Opening the kitchen…'
-          : kitchen ? 'Upgrades help in every game after your Daily Bowl. Every game earns croutons.'
-          : 'Play a game to earn croutons. Your first game earns enough for an upgrade!'}
+          : kitchen ? 'Upgrades help in every game after your Daily Bowl.'
+          : 'Play a game to earn croutons.'}
       </p>
       {status && <p className="dialog-status" role="status">{status}</p>}
       <ul className="upgrade-list">
         {UPGRADES.map((u) => {
           const level = levels[u.id];
-          const price = priceOf(level);
-          const short = price !== null ? price - croutons : 0;
+          const price = priceOf(u.id, level);
+          const short = price - croutons;
           const pop = leveled?.id === u.id;
           return (
-            <li key={pop ? `${u.id}-${leveled.n}` : u.id} className={`upgrade-card ${pop ? 'leveled' : ''} ${price === null ? 'maxed' : ''}`}>
+            <li key={pop ? `${u.id}-${leveled.n}` : u.id} className={`upgrade-card ${pop ? 'leveled' : ''}`}>
               {pop && <span className="level-rays" aria-hidden="true" />}
-              {pop && <span className="level-banner" aria-hidden="true">Level {level}!</span>}
               {pop && Array.from({ length: 8 }, (_, i) => (
                 <span key={i} className="sparkle" aria-hidden="true" style={{ '--a': `${i * 45}deg` } as CSSProperties} />
               ))}
               <div className="upgrade-icon" aria-hidden="true"><PixelArt name={ART_FOR[u.id]} scale={3} /></div>
               <div className="upgrade-body">
-                <h3>{u.name} <small>Level {level} of {MAX_LEVEL}</small></h3>
-                <div className="pips" role="img" aria-label={`Level ${level} of ${MAX_LEVEL}`}>
-                  {Array.from({ length: MAX_LEVEL }, (_, i) => <i key={i} className={i < level ? (pop && i === level - 1 ? 'on new' : 'on') : ''} />)}
-                </div>
+                <h3>{u.name} <span className="level-tag">Level {level.toLocaleString()}</span></h3>
                 <p>{u.blurb}</p>
-                <p className="upgrade-now">Now: {u.effect(level)}</p>
-                {price !== null && <p className="upgrade-next">Next: {u.effect(level + 1)}</p>}
+                <p className="upgrade-step">
+                  {u.effect(level)} <Icon name="play" size={1.5} /><span className="sr-only">next level:</span> <b>{u.effect(level + 1)}</b>
+                </p>
               </div>
-              {price === null ? <span className="upgrade-max">Fully upgraded</span> : (
-                <button className={`btn ${short <= 0 && kitchen ? 'btn-primary' : ''} buy-btn`} disabled={!kitchen || short > 0 || busy !== null}
-                  onClick={() => { void buy(u.id); }}>
-                  <span className="buy-line">{busy === u.id ? 'Cooking…' : <>Upgrade <CroutonCount size="sm">{price}</CroutonCount></>}</span>
-                  {kitchen && short > 0 && <small>Need {short} more</small>}
-                </button>
-              )}
+              <button className={`btn ${short <= 0 && kitchen ? 'btn-primary' : ''} buy-btn`} disabled={!kitchen || short > 0 || busy !== null}
+                onClick={() => { void buy(u.id); }}>
+                <span className="buy-line">{busy === u.id ? <><Spinner /> Cooking…</> : <>Upgrade <CroutonCount size="sm">{price.toLocaleString()}</CroutonCount></>}</span>
+                {kitchen && short > 0 && <small>Need {short.toLocaleString()} more</small>}
+                {/* Fills as croutons come in, so the next level is always in sight. */}
+                {kitchen && short > 0 && <span className="buy-progress" aria-hidden="true"><i style={{ width: `${croutons / price * 100}%` }} /></span>}
+              </button>
             </li>
           );
         })}
       </ul>
+      </>}
     </dialog>
   );
 }

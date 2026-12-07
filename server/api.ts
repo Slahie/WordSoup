@@ -30,7 +30,6 @@ const sources = new Set(['direct', 'search', 'social', 'referral']);
 const errorCodes = new Set(['dictionary', 'replay_send', 'ranked_start', 'game_runtime']);
 const buyErrors: Record<string, [number, string]> = {
   poor: [409, 'You need more croutons for that upgrade.'],
-  max: [409, 'That upgrade is already at its top level.'],
   unknown: [400, 'Choose an upgrade.'],
 };
 /** Point-earning extra bowls per player per day, for each kind. */
@@ -331,10 +330,10 @@ export function makeApi(config: ApiConfig, requestUpstream = fetch) {
       const hash = hex(await crypto.subtle.digest('SHA-256', encode(JSON.stringify(body.events ?? null))));
       let summary;
       try {
-        // Extra bowls are replayed with the kitchen upgrades stored when they were issued; the Daily has none.
+        // Extra bowls are replayed with order words and the kitchen upgrades stored when they were issued; the Daily has neither.
         const upgrades = cleanUpgrades(run.upgrades);
         const events = validateReplay(body.events);
-        summary = replayRanked(run.seed, await loadDictionary(), events, upgrades);
+        summary = replayRanked(run.seed, await loadDictionary(), events, upgrades, route === 'bonusfinish');
       } catch (error) {
         if (!(error instanceof InvalidReplay)) throw error;
         await rpc(`${table}reject`, { p_run: body.id, p_claim: run.claim, p_hash: hash, p_flag: error.message });

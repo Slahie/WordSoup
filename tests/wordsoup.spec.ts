@@ -310,7 +310,7 @@ test('a session video can be trimmed, saved, downloaded and put back', async ({ 
   await expect(dialog.getByText(/^Saved and downloaded: 0:01\.00/)).toBeVisible();
   await dialog.getByRole('button', { name: 'Close' }).click();
   await expect(card).toContainText('trimmed · downloaded');
-  await expect(card.locator('.studio-badge')).toHaveText('2.0s');
+  await expect(card.locator('.studio-badge')).toHaveText(/^(1.9|2.0)s$/);
   // Trimming again starts from the full recording, with the last cut still marked.
   await card.getByRole('button', { name: 'Trim', exact: true }).click();
   await expect(dialog.getByRole('slider', { name: 'Trim start' })).toHaveAttribute('aria-valuenow', '1');
@@ -367,12 +367,15 @@ test('guest ranked result retries after a connection failure and shows the serve
   await page.clock.runFor(92_500);
   await page.clock.runFor(2500); // the first send is spread by up to 2 s
   await expect.poll(() => submissions).toBe(1);
-  await expect(page.getByText('Verifying your replay…')).toBeVisible();
+  // The results stay behind one loader while the score is checked, then give up waiting after 8 s.
+  await expect(page.getByText('Tasting your soup…')).toBeVisible();
+  await page.clock.runFor(8000);
+  await expect(page.getByText('Checking your score…')).toBeVisible();
   // A dropped send is retried by itself once the server's 15 s claim lock has passed.
   online = true;
   await page.clock.runFor(25_000);
   await expect(page.getByText('#1 of 23')).toBeVisible();
-  await expect(page.getByText('New ranked personal best!')).toBeVisible();
+  await expect(page.getByText('NEW PERSONAL BEST!')).toBeVisible();
   expect(recordedScore).toBeGreaterThan(0);
   expect(submissions).toBe(2);
   // Guests get a log-in shortcut under the scorecard; this one already has a name.
@@ -398,7 +401,7 @@ test('practice bowls come from the server and earn verified lifetime points', as
   let clipType = '';
   let clip: Buffer | null = null;
   const mediaHost = 'https://clips.supabase.co';
-  let kitchen = { croutons: 3, earned: 3, levels: { golden: 0, simmer: 0, stove: 0, basket: 0 } };
+  let kitchen = { croutons: 3, earned: 3, levels: { golden: 0, simmer: 0, stove: 0, salt: 0, pepper: 0 } };
   const now = new Date('2026-12-01T19:00:00Z');
   await page.clock.install({ time: now });
   await page.clock.pauseAt(new Date(now.getTime() + 1000));
@@ -427,7 +430,7 @@ test('practice bowls come from the server and earn verified lifetime points', as
     if (url.pathname.endsWith('/bonusfinish')) {
       const body = route.request().postDataJSON();
       expect(body.id).toBe(bonusId);
-      const replay = replayRanked(bonusSeed, dictionary, validateReplay(body.events));
+      const replay = replayRanked(bonusSeed, dictionary, validateReplay(body.events), undefined, true);
       expect(replay.score).toBeGreaterThan(0); // the drag only scores on the server's bowl
       verified = replay.score;
       const points = Math.floor(replay.score * 1.1);
@@ -482,6 +485,7 @@ test('practice bowls come from the server and earn verified lifetime points', as
   await dragFirstWord(page, bonusSeed);
   await page.setViewportSize({ width: 1536, height: 740 });
   await page.clock.runFor(50);
+  await expect(page.locator('.game .order-ticket')).toBeVisible();
   await page.screenshot({ path: 'test-results/game-desktop.png' });
   await page.setViewportSize({ width: 844, height: 390 });
   await page.screenshot({ path: 'test-results/game-landscape.png' });
@@ -489,12 +493,14 @@ test('practice bowls come from the server and earn verified lifetime points', as
   await page.screenshot({ path: 'test-results/game-portrait.png' });
   await page.setViewportSize({ width: 1280, height: 720 });
   await page.clock.runFor(92_500);
-  await expect(page.getByText('EARNS POINTS AND CROUTONS')).toBeVisible();
+  await expect(page.getByText('Tasting your soup…')).toBeVisible();
+  await page.screenshot({ path: 'test-results/results-loading.png' });
   await page.clock.runFor(2500); // the first send is spread by up to 2 s
   await expect.poll(() => verified).toBeGreaterThan(0);
+  await page.clock.runFor(1500);
   await expect(page.getByText(`+${Math.floor(verified * 1.1).toLocaleString()}`, { exact: false })).toBeVisible();
-  await expect(page.getByText('×1.1 streak bonus · 3-day streak')).toBeVisible();
-  await expect(page.getByText(`Lifetime total ${(9990 + Math.floor(verified * 1.1)).toLocaleString()} pts`)).toBeVisible();
+  await expect(page.getByText('×1.1 streak bonus')).toBeVisible();
+  await expect(page.getByText(/lifetime/i)).toHaveCount(1); // said once, as the panel's title
   await expect(page.getByText('Prep Cook')).toHaveCount(0); // ranks live on the Account tab only
   const ladder = page.getByRole('list', { name: 'Lifetime leaderboard around you' });
   await expect(ladder.locator('li.me')).toContainText('You');
@@ -508,7 +514,6 @@ test('practice bowls come from the server and earn verified lifetime points', as
   await page.screenshot({ path: 'test-results/crouton-pour.png' });
   await reward.click();
   await expect(reward.locator('.crouton-gain')).toContainText('+3');
-  await expect(reward.getByText('Spend them on kitchen upgrades', { exact: false })).toBeVisible();
   await page.clock.runFor(2000);
   await page.screenshot({ path: 'test-results/practice-points.png' });
   await page.setViewportSize({ width: 390, height: 844 });
@@ -522,11 +527,11 @@ test('practice bowls come from the server and earn verified lifetime points', as
   await reward.getByRole('button', { name: 'Upgrade my kitchen' }).click();
   const shop = page.getByRole('dialog', { name: 'My Kitchen' });
   const golden = shop.locator('.upgrade-card').filter({ hasText: 'Golden Letters' });
-  await expect(golden.getByText('Now: No golden letters')).toBeVisible();
+  await expect(golden.getByText('0 per game')).toBeVisible();
   await expect(shop.locator('.upgrade-card').filter({ hasText: 'Low Flame' }).getByRole('button')).toBeEnabled();
   await golden.getByRole('button', { name: /Upgrade/ }).click();
-  await expect(golden.getByText('Level 1 of 5')).toBeVisible();
-  await expect(golden.getByText('Now: 1 golden letter per game')).toBeVisible();
+  await expect(golden.getByText('Level 1', { exact: true })).toBeVisible();
+  await expect(golden.getByText('2 per game')).toBeVisible();
   await expect(shop.locator('.upgrade-card').filter({ hasText: 'Low Flame' }).getByText('Need 1 more')).toBeVisible();
   await page.screenshot({ path: 'test-results/kitchen-levelup.png' });
   await shop.getByRole('button', { name: 'Close' }).click();

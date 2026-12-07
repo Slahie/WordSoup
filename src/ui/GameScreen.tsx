@@ -6,18 +6,18 @@ import { HUD_GAP_RATIO, SoupEngine, bowlScale, fitGameBowl } from '../game/engin
 import type { ReplayEvent } from '../game/ranked';
 import { BOWL_CX, BOWL_CY, RIM_OUTER_RADIUS, comboMultiplier } from '../game/rules';
 import { CROUTON_POINTS, croutonsSoFar, type Upgrades } from '../game/upgrades';
-import { useMe } from '../online/me';
 import { GameSession, type RunSummary, type SessionEvent, type WordStatus } from '../game/session';
 import { PAL } from '../render/palette';
 import { FULL_BOWL_VIEW, PORTRAIT_BOWL_VIEW } from '../render/renderer';
 import { getSettings, updateSettings, useSettings } from '../store/settings';
 import type { Viewport } from './hooks';
 import {
-  COOK_BANNER, HINT_TEXT, READY_BANNER, READY_SECONDS, RESULTS_DELAY_SECONDS, TIMES_UP_BANNER, feedbackFor, fmtTime, phaseBanner,
+  COOK_BANNER, DOUBLE_BANNER, HINT_TEXT, READY_BANNER, READY_SECONDS, RESULTS_DELAY_SECONDS, TIMES_UP_BANNER, feedbackFor, fmtTime, phaseBanner,
   potentialParts, wordBanner, wordPopup, type BannerModel,
 } from './hudModel';
 import { Icon } from './Icon';
 import type { SceneLayout } from './Kitchen';
+import { OrderTicket } from './OrderTicket';
 import { CroutonCount } from './KitchenUi';
 import { PixelArt } from './PixelArt';
 import { rectOf } from './TitleScreen';
@@ -32,7 +32,9 @@ interface HudSnap {
   status: WordStatus;
   tier: number;
   potential: number;
-  goldLetter: boolean;
+  goldLetters: number;
+  order: string;
+  double: number; // seconds of Double Points left
   nextCombo: number;
   selecting: boolean;
   phase: number;
@@ -41,7 +43,7 @@ interface HudSnap {
 
 class HudStore {
   private snap: HudSnap = {
-    score: 0, seconds: 90, combo: 0, comboFrac: 0, word: '', status: 'none', tier: -1, potential: 0, goldLetter: false, nextCombo: 1,
+    score: 0, seconds: 90, combo: 0, comboFrac: 0, word: '', status: 'none', tier: -1, potential: 0, goldLetters: 0, order: '', double: 0, nextCombo: 1,
     selecting: false, phase: 0, served: 0,
   };
   private ls = new Set<() => void>();
@@ -64,7 +66,9 @@ class HudStore {
       status,
       tier: status === 'valid' ? this.dict.tier(s.currentWord) : -1,
       potential: s.potentialBase(),
-      goldLetter: s.goldSelected,
+      goldLetters: s.goldSelected,
+      order: s.order,
+      double: Math.ceil(s.doubleTimer),
       nextCombo: s.nextComboLevel(),
       selecting: s.selecting,
       phase: s.phase,
@@ -173,11 +177,8 @@ export function GameScreen(p: Props) {
   const [banner, setBanner] = useState<Banner | null>(null);
   const [feedback, setFeedback] = useState<Feedback | null>(null);
   const [earned, setEarned] = useState<Earned[]>([]);
-  const [jar, setJar] = useState(0); // croutons that have landed in the counter
+  const [jar, setJar] = useState(0); // croutons earned this game that have landed in the counter
   const jarRef = useRef<HTMLDivElement>(null);
-  const basket = useMe(false)?.kitchen?.levels.basket ?? 0;
-  const basketRef = useRef(basket);
-  basketRef.current = basket;
   const [jolt, setJolt] = useState(0); // bumps on every heat level-up
   const props = useRef(p);
   props.current = p;
@@ -197,11 +198,15 @@ export function GameScreen(p: Props) {
   const previewCss = Math.round(Math.min(TOUCH_PREVIEW_MAX, top - 8, p.vp.w - 136));
   const panelW = landscape ? SIDE_PANEL : Math.min(Math.max(css * 0.9, 420), p.vp.w - 16, 600);
 
+  // The order ticket hangs by the bowl's top left where there's room, otherwise under the pause button, clear of the touch preview.
+  const beside = (p.vp.w - css) / 2 - 150;
+  const ticketStyle = landscape || beside < 0 ? undefined : { left: beside / 1.4, top: (top + 56) / 1.4, zoom: 1.4 };
+
   const say = (text: string, kind: Feedback['kind']) => setFeedback({ id: uid++, text, kind });
   const shout = (b: BannerModel) => setBanner({ id: uid++, ...b });
 
   useEffect(() => {
-    const session = new GameSession({ mode: p.mode, seed: p.seed ?? dailySeed(p.dateKey), dict: p.dict, upgrades: p.upgrades });
+    const session = new GameSession({ mode: p.mode, seed: p.seed ?? dailySeed(p.dateKey), dict: p.dict, upgrades: p.upgrades, orders: p.mode !== 'daily' });
     const eng = new SoupEngine(canvasRef.current!, session, getSettings, p.ranked || !!p.earning);
     if (isPortraitTouch(props.current.vp)) eng.setView(PORTRAIT_BOWL_VIEW);
     engineRef.current = eng;
@@ -226,8 +231,8 @@ export function GameScreen(p: Props) {
           const cy = e.removed.reduce((s, b) => s + b.ry, 0) / e.removed.length;
           const pos = eng.toCanvasCss(cx, cy);
           setPopups((list) => [...list.slice(-5), { id: uid++, x: pos.x, y: pos.y, ...wordPopup(e.found, e.score) }]);
-          const total = croutonsSoFar(session.score, basketRef.current);
-          const gain = total - croutonsSoFar(session.score - e.found.points, basketRef.current);
+          const total = croutonsSoFar(session.score);
+          const gain = total - croutonsSoFar(session.score - e.found.points);
           const to = jarRef.current?.getBoundingClientRect();
           if (gain > 0 && to) {
             // Pops up just above the word, kept clear of the screen edges, then drops into the counter.
@@ -240,6 +245,9 @@ export function GameScreen(p: Props) {
           if (b) shout(b);
           break;
         }
+        case 'double':
+          shout(DOUBLE_BANNER);
+          break;
         case 'phase':
           shout(phaseBanner(e.index));
           break;
@@ -363,8 +371,9 @@ export function GameScreen(p: Props) {
   const bowlStatus = versusText || (p.ranked && !interrupted ? 'Ranked bowl' : unrankedStatus);
   const paying = p.pays && !interrupted;
   const heat = snap.combo;
+  const flames = Math.min(5, heat); // a Hot Pepper takes the number past five flames
   const showWord = snap.selecting && snap.word;
-  const potentialText = potentialParts(snap.selecting, snap.potential, snap.status, snap.tier, snap.nextCombo, snap.goldLetter);
+  const potentialText = potentialParts(snap.selecting, snap.potential, snap.status, snap.tier, snap.nextCombo, snap.goldLetters);
   const timeColor = snap.phase === 2 ? 'var(--broth-hi)' : snap.phase === 1 ? 'var(--pasta)' : 'var(--text)';
   const cooling = heat > 0 && snap.comboFrac < 0.34;
 
@@ -392,6 +401,8 @@ export function GameScreen(p: Props) {
           {bowlStatus}
         </div>
       )}
+
+      {p.mode !== 'daily' && <OrderTicket order={snap.order} double={snap.double} shown={stage === 'playing' && !paused} style={ticketStyle} />}
 
       <div ref={wrapRef} className={`bowl-wrap ${settings.scanlines ? 'scan' : ''}`} style={{ width: css, height: css }}>
         <canvas
@@ -459,13 +470,13 @@ export function GameScreen(p: Props) {
         </div>
       ))}
 
-      <div className={`panel hudbar heat${heat}`} style={{ width: panelW, marginTop: landscape ? 0 : Math.round(css * HUD_GAP_RATIO) }} data-keep>
+      <div className={`panel hudbar heat${flames} ${snap.double ? 'doubled' : ''}`} style={{ width: panelW, marginTop: landscape ? 0 : Math.round(css * HUD_GAP_RATIO) }} data-keep>
         <div className="cell">
           <div className="label">Score</div>
           <div className="val">{snap.score.toLocaleString()}</div>
           {paying && (
             <div className="hud-croutons" ref={jarRef} role="img" aria-label={`${jar} croutons earned`}>
-              <span key={jar} className={jar ? 'bump' : ''}><CroutonCount size="sm">{jar}</CroutonCount></span>
+              <span key={jar} className={jar ? 'bump' : ''}><CroutonCount size="sm">{jar.toLocaleString()}</CroutonCount></span>
               <span className="crouton-progress"><b style={{ width: `${(snap.score % CROUTON_POINTS) / CROUTON_POINTS * 100}%` }} /></span>
             </div>
           )}
@@ -476,16 +487,16 @@ export function GameScreen(p: Props) {
             {fmtTime(snap.seconds)}
           </div>
         </div>
-        <div className="cell heatbox" aria-label={`Heat multiplier ${comboMultiplier(heat).toFixed(1)}, level ${heat} of 5`}>
+        <div className="cell heatbox" aria-label={`Heat multiplier ${comboMultiplier(heat).toFixed(1)}`}>
           <div className="label">
             <Icon name="flame" size={2} /> Heat
           </div>
-          <div key={heat} className={`heat-mult l${heat} ${heat > 0 && !settings.reducedMotion ? 'bump' : ''}`}>
+          <div key={heat} className={`heat-mult l${flames} ${heat > 0 && !settings.reducedMotion ? 'bump' : ''}`}>
             ×{comboMultiplier(heat).toFixed(1)}
           </div>
           <div className="heat">
             {[1, 2, 3, 4, 5].map((i) => (
-              <i key={i} className={`${i <= heat ? `on l${i}` : ''} ${i === heat && cooling ? 'warn' : ''}`} />
+              <i key={i} className={`${i <= flames ? `on l${i}` : ''} ${i === flames && cooling ? 'warn' : ''}`} />
             ))}
           </div>
           <div className="drain">

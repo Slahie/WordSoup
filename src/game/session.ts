@@ -1,11 +1,12 @@
 import { dhypot } from './dmath';
 import type { Dictionary } from './dictionary';
-import { createBowl, goldLetterIndexes, type BowlSetup } from './letters';
+import { GOLD_AT_ONCE, createBowl, goldLetterIndexes, type BowlSetup } from './letters';
 import { World, type Body } from './physics';
+import { DOUBLE_SECONDS, canSpell, orderList, pickOrder } from './orders';
 import { stream } from './rng';
-import { NO_UPGRADES, comboWindow, flowScale, type Upgrades } from './upgrades';
+import { NO_UPGRADES, comboWindow, flowScale, saltPoints, topHeat, type Upgrades } from './upgrades';
 import {
-  COMBO_MULTIPLIERS, GAME_SECONDS, LETTER_RADIUS, MIN_WORD_LENGTH, PHYSICS,
+  GAME_SECONDS, LETTER_RADIUS, MIN_WORD_LENGTH, PHYSICS,
   RULES_VERSION, SLOWMO_RELEASE_SECONDS, SLOWMO_SCALE, basePoints, comboMultiplier, letterBonus,
   motionAt, phaseIndexAt, scoreWord, type WordScore,
 } from './rules';
@@ -30,6 +31,8 @@ export interface SessionOptions {
   dict: Dictionary | null;
   /** Kitchen upgrades for this bowl. The Daily Bowl, 1v1 and attract bowls never have any. */
   upgrades?: Upgrades;
+  /** Ask for order words that start Double Points. Every bowl people play except the Daily. */
+  orders?: boolean;
 }
 
 export type SessionEvent =
@@ -40,6 +43,7 @@ export type SessionEvent =
   | { type: 'reject'; reason: 'invalid' | 'duplicate' | 'short'; word: string; comboLost: boolean }
   | { type: 'cancel' }
   | { type: 'combo-expired' }
+  | { type: 'double' }
   | { type: 'phase'; index: number }
   | { type: 'spawn'; body: Body }
   | { type: 'end' };
@@ -99,11 +103,18 @@ export class GameSession {
   comboTimer = 0;
   maxComboLevel = 0;
   goldenFound = false;
+  /** The word the order ticket asks for, or ''. */
+  order = '';
+  /** Seconds of Double Points left. */
+  doubleTimer = 0;
+  private orderWords: string[];
+  private orderAt = 0; // when the next ticket is due
   phase = 0;
   log: LogEntry[] = [];
 
   private dict: Dictionary | null;
   private replIndex = 0;
+  private goldWaiting: number; // golden letters still to surface
   private pendingSpawns: number[] = []; // sim times at which a replacement is due
   private spawnRng;
   private startingIds = new Set<number>();
@@ -124,7 +135,10 @@ export class GameSession {
       b.born = -10; // already surfaced
       this.startingIds.add(b.id);
     }
-    for (const i of goldLetterIndexes(opts.seed, this.setup.letters, this.upgrades.golden)) this.world.bodies[i].gold = true;
+    const gold = goldLetterIndexes(opts.seed, this.setup.letters, this.upgrades.golden);
+    for (const i of gold) this.world.bodies[i].gold = true;
+    this.goldWaiting = this.upgrades.golden - gold.length;
+    this.orderWords = opts.orders && opts.dict ? orderList(opts.seed, opts.dict) : [];
     if (opts.mode === 'attract') this.status = 'playing';
   }
 
@@ -177,6 +191,8 @@ export class GameSession {
           this.emit({ type: 'combo-expired' });
         }
       }
+      this.doubleTimer = Math.max(0, this.doubleTimer - realDt);
+      this.nextOrder();
       const ph = phaseIndexAt(this.elapsed);
       if (ph !== this.phase) {
         this.phase = ph;
@@ -211,6 +227,13 @@ export class GameSession {
     if (steps === MAX_STEPS_PER_FRAME) this.acc = Math.min(this.acc, PHYSICS.dt * 0.999);
   }
 
+  /** Puts up a new ticket when one is due. Never in the middle of a drag, or with too little time to use it. */
+  private nextOrder(): void {
+    if (!this.orderWords.length || this.order || this.doubleTimer > 0 || this.selecting || this.elapsed < this.orderAt || this.timeLeft < 10) return;
+    this.order = pickOrder(this.orderWords, this.foundSet, this.world.bodies);
+    if (!this.order) this.orderAt = this.elapsed + 1;
+  }
+
   private afterStep(): void {
     while (this.pendingSpawns.length && this.pendingSpawns[0] <= this.world.time) {
       const spot = this.world.findOpenSpot(this.spawnRng, LETTER_RADIUS);
@@ -224,6 +247,10 @@ export class GameSession {
       const vx = flow[0] - (spot.x / d) * 1.5;
       const vy = flow[1] - (spot.y / d) * 1.5;
       const b = this.world.addBody(ch, spot.x, spot.y, vx, vy, this.spawnRng.range(-0.2, 0.2), LETTER_RADIUS, this.spawnRng.range(0, 6.28));
+      if (this.goldWaiting > 0 && !letterBonus(ch) && this.world.bodies.filter((o) => o.gold).length < GOLD_AT_ONCE) {
+        b.gold = true;
+        this.goldWaiting--;
+      }
       this.emit({ type: 'spawn', body: b });
     }
   }
@@ -291,14 +318,14 @@ export class GameSession {
     return w.length >= MIN_WORD_LENGTH ? basePoints(w.length) + letterBonus(w) : 0;
   }
 
-  /** The current selection uses a golden letter. */
-  get goldSelected(): boolean {
-    return this.selection.some((b) => b.gold);
+  /** Golden letters in the current selection. */
+  get goldSelected(): number {
+    return this.selection.filter((b) => b.gold).length;
   }
 
   /** Multiplier the next valid word would receive. */
   nextComboLevel(): number {
-    return this.comboTimer > 0 ? Math.min(this.comboLevel + 1, COMBO_MULTIPLIERS.length) : 1;
+    return this.comboTimer > 0 ? Math.min(this.comboLevel + 1, topHeat(this.upgrades)) : 1;
   }
 
   submit(): void {
@@ -327,7 +354,7 @@ export class GameSession {
     const tier = this.dict!.tier(lower);
     const level = this.nextComboLevel();
     const golden = !this.goldenFound && !!this.setup.golden && word === this.setup.golden;
-    const score = scoreWord(lower, tier, level, golden, this.goldSelected);
+    const score = scoreWord(lower, tier, level, golden, this.goldSelected, saltPoints(this.upgrades), this.doubleTimer > 0);
     const comboUp = level > 1;
     this.score += score.total;
     this.comboLevel = level;
@@ -347,6 +374,15 @@ export class GameSession {
     removed.forEach((_, i) => this.pendingSpawns.push(base + i * 0.16));
     this.endSelection();
     this.emit({ type: 'word', found, score, removed, comboLevel: level, comboUp });
+    if (lower === this.order) {
+      this.order = '';
+      this.doubleTimer = DOUBLE_SECONDS;
+      this.emit({ type: 'double' });
+    } else if (this.order && !canSpell(this.order, this.world.bodies)) {
+      // That word used up a letter the order needs: a new ticket, once fresh letters have surfaced.
+      this.order = '';
+      this.orderAt = this.elapsed + 1;
+    }
   }
 
   cancel(): void {

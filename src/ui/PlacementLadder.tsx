@@ -3,28 +3,34 @@ import { currentSession, getAround, type Around } from '../online/client';
 
 const displayName = (name: string) => (name.startsWith('guest_') ? `Guest ${name.slice(-7).toUpperCase()}` : name);
 
+export interface Placement { view: Around | null; done: boolean }
+
+/** Loads the leaderboard around the player once `on` (their result has been counted). */
+export function usePlacement(period: 'daily' | 'points', on: boolean): Placement {
+  const [state, setState] = useState<Placement>({ view: null, done: false });
+  useEffect(() => {
+    if (!on) return;
+    let active = true;
+    (async () => {
+      const session = await currentSession();
+      return session ? getAround(session, period) : null;
+    })().catch(() => null).then((view) => { if (active) setState({ view, done: true }); });
+    return () => { active = false; };
+  }, [period, on]);
+  return state;
+}
+
 /**
  * Where you placed, at a glance: a track from #1 to last place with your marker on it,
  * and a mini leaderboard of the top three and the players just around you.
  */
-export function PlacementLadder({ period, known }: {
+export function PlacementLadder({ period, view, known }: {
   period: 'daily' | 'points';
-  /** Placing already returned by the server, shown while the neighbourhood loads. */
+  view: Around | null;
+  /** Placing already returned by the server, for when the neighbourhood can't be loaded. */
   known?: { place: number; players: number };
 }) {
-  const [view, setView] = useState<Around | null>(null);
   const [shown, setShown] = useState(false);
-
-  useEffect(() => {
-    let active = true;
-    (async () => {
-      const session = await currentSession();
-      if (!session) return;
-      const around = await getAround(session, period);
-      if (active) setView(around);
-    })().catch(() => { /* the known placing is still shown */ });
-    return () => { active = false; };
-  }, [period]);
 
   // Slide the marker in from the bottom of the field once mounted.
   useEffect(() => {
@@ -43,7 +49,6 @@ export function PlacementLadder({ period, known }: {
     <div className="ladder">
       <div className="ladder-head">
         <span className="ladder-place">#{place.toLocaleString()}</span>
-        <span>of {players.toLocaleString()} {period === 'daily' ? 'today' : 'chefs'}</span>
         {players >= 5 && <span className="ladder-top">Top {top}%</span>}
       </div>
 
