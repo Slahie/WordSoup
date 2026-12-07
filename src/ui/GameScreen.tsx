@@ -372,7 +372,7 @@ export function GameScreen(p: Props) {
     setPauseWarning(false);
     setPaused(true);
   };
-  /** Pausing costs a leaderboard bowl its place, so ask first. The clock keeps running and the bowl is covered. */
+  /** Pausing costs a ranked bowl its place, so ask first. The clock keeps running and the bowl is covered. */
   const askPause = () => {
     if (p.ranked && !rankInterrupted.current) setPauseWarning(stage === 'playing');
     else pause();
@@ -394,8 +394,8 @@ export function GameScreen(p: Props) {
     ? `${p.versus.name} left · You win`
     : `VS ${p.versus.name} · ${p.versus.score.toLocaleString()}`);
   const upgraded = !!p.upgrades && Object.values(p.upgrades).some((level) => level > 0);
-  const unrankedStatus = upgraded ? 'Kitchen upgrades on' : p.earning ? null : 'Just for fun';
-  const bowlStatus = versusText || (p.ranked && !interrupted ? 'Leaderboard bowl' : unrankedStatus);
+  const casualStatus = upgraded ? 'Casual bowl · Upgrades on' : 'Casual bowl';
+  const bowlStatus = versusText || (p.ranked && !interrupted ? 'Ranked bowl' : casualStatus);
   const paying = p.pays && !interrupted;
   const heat = snap.combo;
   const flames = Math.min(5, heat); // a Hot Pepper takes the number past five flames
@@ -474,7 +474,7 @@ export function GameScreen(p: Props) {
           <div className="cover">
             <div className="panel" role="alertdialog" aria-labelledby="pause-title" aria-describedby="pause-text">
               <h2 id="pause-title">PAUSE?</h2>
-              <p id="pause-text">The timer is still going! If you pause, this score won’t go on the leaderboard.</p>
+              <p id="pause-text">The timer is still going! If you pause, this turns into a casual game and won’t go on the leaderboard.</p>
               <button className="btn btn-primary" onClick={() => setPauseWarning(false)} autoFocus>
                 <Icon name="play" /> Keep playing
               </button>
@@ -488,7 +488,7 @@ export function GameScreen(p: Props) {
           <div className="cover">
             <div className="panel">
               <h2>PAUSED</h2>
-              {p.ranked && interrupted && <p>The game stopped, so this score won’t go on the leaderboard or earn points. You can still finish for fun!</p>}
+              {p.ranked && interrupted && <p>This is now a casual game. It won’t go on the leaderboard or earn points, but you can still finish it!</p>}
               <button className="btn btn-primary" onClick={resume} autoFocus>
                 <Icon name="play" /> Resume
               </button>

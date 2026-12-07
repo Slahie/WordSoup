@@ -208,8 +208,8 @@ function scanlines(g: CanvasRenderingContext2D, x: number, y: number, w: number,
 }
 
 /**
- * Results card at the end of a round, in the style of the results screen, titled as a practice game's results
- * are ("PRACTICE BOWL #n · NOT RANKED"). Every number is the real summary; nothing about the player (personal
+ * Results card at the end of a round, in the style of the results screen, titled as a casual game
+ * ("CASUAL BOWL #n"). Every number is the real summary; nothing about the player (personal
  * best, streak) is shown, since the bot has none.
  */
 function drawEndCard(
@@ -221,10 +221,8 @@ function drawEndCard(
   g.fillRect(0, 0, view.w, view.h);
   const cx = view.w / 2;
   let y = top;
-  rawText(g, `PRACTICE BOWL ${formatBowlNumber(bowl)}`, cx, y, `14px ${PIXEL}`, 'center', C.pasta, [[2, 2]], 0);
-  y += 22;
-  rawText(g, 'NOT RANKED', cx, y, `9px ${PIXEL}`, 'center', C.brothHi, [[2, 2]], 0);
-  y += 86;
+  rawText(g, `CASUAL BOWL ${formatBowlNumber(bowl)}`, cx, y, `14px ${PIXEL}`, 'center', C.pasta, [[2, 2]], 0);
+  y += 108;
   const k = Math.min(1, d / 1.5);
   const shown = Math.round(s.score * (1 - Math.pow(1 - k, 3)));
   rawText(g, shown.toLocaleString(), cx, y, `56px ${PIXEL}`, 'center', C.gold, [[4, 4]], 0);

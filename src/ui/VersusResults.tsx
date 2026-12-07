@@ -75,7 +75,7 @@ export function VersusResults(p: Props) {
     <div className="screen results">
       <div className="col reveal" ref={colRef}>
         <h1>1V1 MATCH{p.round > 1 ? ` · ROUND ${p.round}` : ''}<br />
-          <span style={{ color: 'var(--broth-hi)', fontSize: 9 }}>NOT RANKED</span>
+          <span style={{ color: 'var(--broth-hi)', fontSize: 9 }}>CASUAL</span>
         </h1>
 
         <div className={`panel versus-outcome ${outcome}`} aria-live="polite">

@@ -137,7 +137,7 @@ function Help() {
       <p>
         <b>GOLDEN WORD</b> Every bowl hides one {GOLDEN_MIN}–{GOLDEN_MAX} letter word worth +{GOLDEN_BONUS}. It is revealed after the game.
       </p>
-      <p>Everyone gets the same Daily Bowl. Your first game each day is the official one; replays are practice.</p>
+      <p>Everyone gets the same Daily Bowl. Your first game each day is ranked. Every game after that is casual.</p>
     </div>
   );
 }

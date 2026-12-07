@@ -212,12 +212,12 @@ export default function App() {
     try {
       const bonus = await startBonus('practice', request.signal);
       if (request !== startRequest.current) return;
-      if (!bonus.id) showToast('Daily points limit reached. This bowl is just for fun.');
+      if (!bonus.id) showToast('Daily points limit reached. This casual bowl won’t earn points.');
       play('practice', dateKey, undefined, bonus.seed, bonus);
     } catch (error) {
       if (request !== startRequest.current) return;
       if (error instanceof CaptchaCancelled) { startRequest.current = null; setStarting(false); return; }
-      showToast('Offline practice: this bowl won’t earn points.');
+      showToast('You’re offline. This casual bowl won’t earn points.');
       play('practice', dateKey, undefined, record?.seed);
     }
   };
@@ -240,7 +240,7 @@ export default function App() {
         setStarting(false);
         await practice();
       } else {
-        showToast('Can’t reach the leaderboard. This bowl is just for fun.');
+        showToast('Ranked is unavailable right now. This casual bowl won’t earn points.');
         void reportError('ranked_start');
         play(record ? 'practice' : 'daily');
       }
@@ -283,7 +283,7 @@ export default function App() {
     if (ticket && events) preserveResult(ticket, events);
     setScreen({ name: 'results', mode, day, summary, outcome, fresh: true, seed, video, ticket: events ? ticket : undefined,
       bonus: bonus?.id && events ? bonus : undefined, events: bonus?.id ? events : undefined,
-      rankingNote: ticket && !events ? 'This score isn’t on the leaderboard because the game was paused or left early. You get a new try tomorrow!' : undefined });
+      rankingNote: ticket && !events ? 'This became a casual game because it was paused or left early, so it’s not on the leaderboard. You get a new ranked try tomorrow!' : undefined });
   };
 
   const scale = pixelScale(vp);

@@ -99,7 +99,7 @@ test('mobile layout and unreachable API allow an unranked game without signing i
   await expect(page.locator('.bowl-tag')).toHaveText(/^#\d{3}$/);
   await page.screenshot({ path: 'test-results/title-320.png' });
   await start.click();
-  await expect(page.getByText('Just for fun', { exact: true })).toBeVisible();
+  await expect(page.getByText('Casual bowl', { exact: true })).toBeVisible();
   await expect(page.getByRole('timer')).toBeVisible();
   expect(signUps).toBe(0);
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
@@ -372,7 +372,7 @@ test('guest ranked result retries after a connection failure and shows the serve
   const start = page.getByRole('button', { name: 'Start cooking' });
   await expect(start).toBeVisible();
   await start.evaluate((button: HTMLButtonElement) => button.click());
-  await expect(page.getByText('Leaderboard bowl', { exact: true })).toBeVisible();
+  await expect(page.getByText('Ranked bowl', { exact: true })).toBeVisible();
   await page.clock.runFor(1400);
 
   await dragFirstWord(page, seed);
@@ -429,12 +429,12 @@ test('a ranked bowl that stops counting reports why', async ({ page }) => {
     await page.getByRole('button', { name: /^(Start cooking|Play)$/ }).click();
     if (first) {
       // A newcomer is told how the daily works before its one try is used.
-      await expect(page.getByRole('heading', { name: 'TODAY’S BOWL' })).toBeVisible();
+      await expect(page.getByRole('heading', { name: 'RANKED BOWL' })).toBeVisible();
       expect(starts).toBe(0);
       await page.screenshot({ path: 'test-results/first-bowl-320.png' });
       await page.getByRole('button', { name: 'Let’s cook' }).click();
     }
-    await expect(page.getByText('Leaderboard bowl', { exact: true })).toBeVisible();
+    await expect(page.getByText('Ranked bowl', { exact: true })).toBeVisible();
     await page.waitForTimeout(2000);
   };
   const reasons = () => reports.map((report) => report.reason);
@@ -444,14 +444,14 @@ test('a ranked bowl that stops counting reports why', async ({ page }) => {
   await expect(page.getByText(/The timer is still going/)).toBeVisible();
   await page.screenshot({ path: 'test-results/pause-warning-320.png' });
   await page.getByRole('button', { name: 'Keep playing' }).click();
-  await expect(page.getByText('Leaderboard bowl', { exact: true })).toBeVisible();
+  await expect(page.getByText('Ranked bowl', { exact: true })).toBeVisible();
   expect(reports).toEqual([]);
   await page.getByRole('button', { name: 'Pause' }).click();
   await page.getByRole('button', { name: 'Pause anyway' }).click();
-  await expect(page.getByText(/You can still finish for fun/)).toBeVisible();
+  await expect(page.getByText(/This is now a casual game/)).toBeVisible();
   await page.screenshot({ path: 'test-results/paused-320.png' });
   await page.getByRole('button', { name: 'End game' }).click();
-  await expect(page.getByText(/You get a new try tomorrow/)).toBeVisible();
+  await expect(page.getByText(/You get a new ranked try tomorrow/)).toBeVisible();
   await page.screenshot({ path: 'test-results/left-early-320.png' });
   await expect.poll(reasons).toEqual(['paused', 'quit']);
   expect(reports[0].id).toBe(ticket);
@@ -558,7 +558,7 @@ test('practice bowls come from the server and earn verified lifetime points', as
   await expect(start).toBeEnabled();
   await start.evaluate((button: HTMLButtonElement) => button.click());
   await expect(page.locator('.game .bowl-wrap canvas')).toBeVisible();
-  await expect(page.locator('.game .bowl-status')).toHaveCount(0);
+  await expect(page.locator('.game .bowl-status')).toHaveText('Casual bowl');
   await page.clock.runFor(1400);
   await dragFirstWord(page, bonusSeed);
   await page.setViewportSize({ width: 1536, height: 740 });

@@ -27,7 +27,7 @@ const site = () => 'wordsoup.io';
 /** Text result. Never contains the Golden Word itself. */
 export function shareText(i: ShareInfo): string {
   const s = i.summary;
-  const title = i.practice ? 'WORD SOUP PRACTICE BOWL' : `WORD SOUP ${formatBowlNumber(i.bowl)}${i.unranked ? ' (UNRANKED)' : ''}`;
+  const title = i.practice ? 'WORD SOUP CASUAL BOWL' : `WORD SOUP ${formatBowlNumber(i.bowl)}${i.unranked ? ' (CASUAL)' : ''}`;
   const lines = [title, ''];
   if (i.rank) {
     const top = i.percentile !== null ? ` · TOP ${Math.max(1, Math.round(100 - i.percentile))}%` : '';
@@ -136,8 +136,8 @@ export async function makeShareCard(i: ShareInfo): Promise<Blob> {
   const s = i.summary;
   const L = 222 * S + 22;
   ctx.textBaseline = 'top';
-  text(i.practice ? 'PRACTICE BOWL' : `DAILY BOWL ${formatBowlNumber(i.bowl)}`, L, 50 * S + 6, 16, PAL.pasta);
-  if (!i.practice && i.unranked) text('UNRANKED', L, 50 * S + 32, 12, PAL.brothHi);
+  text(i.practice ? 'CASUAL BOWL' : `DAILY BOWL ${formatBowlNumber(i.bowl)}`, L, 50 * S + 6, 16, PAL.pasta);
+  if (!i.practice && i.unranked) text('CASUAL', L, 50 * S + 32, 12, PAL.brothHi);
   text(s.score.toLocaleString('en-US'), L, 66 * S + 10, 48, PAL.gold);
   text('POINTS', L, 86 * S + 6, 12, PAL.rim[2]);
   let y = 100 * S;

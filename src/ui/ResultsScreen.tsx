@@ -168,13 +168,7 @@ export function ResultsScreen(p: Props) {
     <div className="screen results">
       <div className="col reveal" ref={colRef}>
         <h1>
-          {practice ? 'KITCHEN BOWL' : `THE DAILY BOWL ${formatBowlNumber(p.bowl)}`}
-          {practice && !p.bonus && (
-            <>
-              <br />
-              <span style={{ color: 'var(--broth-hi)', fontSize: 9 }}>JUST FOR FUN</span>
-            </>
-          )}
+          {practice ? 'CASUAL BOWL' : `THE DAILY BOWL ${formatBowlNumber(p.bowl)}`}
         </h1>
 
         <div className="score-big">
@@ -201,7 +195,7 @@ export function ResultsScreen(p: Props) {
             {rankError ? <p>{rankError}</p> : <Loader label="Checking your score…" />}
             {rankError && rankRetry && <button className="btn" onClick={() => { void verify(); }}>Retry verification</button>}
           </> : <p>{p.rankingNote || (unfinished ? 'This bowl was left unfinished.' : practice
-            ? 'Practice bowl · Just for fun' : p.fresh ? 'Not on the leaderboard · Score saved on this device.' :
+            ? 'Casual bowl · Not on the leaderboard.' : p.fresh ? 'Casual score · Saved on this device.' :
               'Score saved on this device. Ranked history is available in Account.')}</p>}
           <button className="btn" onClick={p.onLeaderboard}>Leaderboard</button>
         </div>

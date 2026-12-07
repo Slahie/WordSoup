@@ -17,7 +17,7 @@ const periods: [Period, string, string][] = [
   ['daily', 'Daily', 'Your first ranked run of today’s bowl.'],
   ['weekly', 'Weekly', 'Best ranked run this week.'],
   ['all', 'Best ever', 'Best ranked run of all time.'],
-  ['points', 'Lifetime', 'Every verified bowl adds points: daily, practice and 1v1. Daily streaks multiply them.'],
+  ['points', 'Lifetime', 'Every verified bowl adds points: ranked, casual and 1v1. Daily streaks multiply them.'],
   ['skill', 'Skill', 'Average daily placing over your last 10 ranked bowls.'],
 ];
 const message = (error: unknown) => error instanceof Error ? error.message : 'Online play is temporarily unavailable.';
@@ -216,7 +216,7 @@ function Account({ authReturn, focusName }: { authReturn: AuthReturn | null; foc
       <ChefProgress points={points} />
       {(profile.multiplier ?? 1) > 1 && <p className="board-note">Your streak multiplies points ×{(profile.multiplier ?? 1).toFixed(1)}.</p>}
       {profile.bonusToday && <p className="board-note">
-        Bowls earning points today: practice {profile.bonusToday.practice}/10 · 1v1 {profile.bonusToday.versus}/10
+        Bowls earning points today: casual {profile.bonusToday.practice}/10 · 1v1 {profile.bonusToday.versus}/10
       </p>}
       <dl className="online-metrics">
         <div><dt>Verified bowls</dt><dd>{format(profile.games)}</dd></div>

@@ -41,7 +41,7 @@ npm run studio     # private Soup Studio build, served on http://localhost:4174 
   move the same for everyone.
 - **Golden Word:** one hidden 6–9 letter word per bowl, +1000, revealed after the game.
 - The first online Daily Bowl of the day reserves the ranked attempt. Finished runs are
-  verified from their drag paths. Replays and local runs stay unranked.
+  verified from their drag paths. Replays and local runs stay casual.
 
 ## Architecture
 
