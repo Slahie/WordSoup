@@ -9,8 +9,9 @@ import type { Dictionary } from './dictionary';
  * 3: kitchen upgrades (longer bowls, slower soup, longer streaks) on bowls after the Daily.
  * 4: golden letters replace longer bowls; gentler streak and stronger slow-soup steps.
  * 5: upgrades without a top level; every golden letter in a word counts; salt adds points to every word; heat past ×3; order words and Double Points.
+ * 6: no Golden Word bonus. RULES_VERSION stays, so the day's bowl doesn't change when this is deployed.
  */
-export const REPLAY_VERSION = 5;
+export const REPLAY_VERSION = 6;
 export const RANKED_VERSION = RULES_VERSION * 1000 + REPLAY_VERSION;
 const RATE = 60;
 /** The tick a bowl ends on. */

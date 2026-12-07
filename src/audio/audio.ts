@@ -643,20 +643,6 @@ export class ChipAudio {
     [95, 93, 91, 88, 95].forEach((m, i) => this.tone(midi(m), t + i * 0.05, 0.12, { type: 'triangle', gain: 0.1 }));
   }
 
-  golden(): void {
-    const t = this.now + 0.1;
-    // Up the G major chord.
-    const run = [79, 83, 86, 91, 95];
-    run.forEach((m, i) => {
-      this.tone(midi(m), t + i * 0.09, 0.14, { gain: 0.07 });
-      this.tone(midi(m - 12), t + i * 0.09, 0.14, { type: 'triangle', gain: 0.1 });
-    });
-    const end = t + run.length * 0.09;
-    for (const m of [86, 91, 95]) this.tone(midi(m), end, 0.7, { gain: 0.045 });
-    this.tone(midi(55), end, 0.8, { type: 'triangle', gain: 0.14 });
-    [98, 103, 107, 103, 107].forEach((m, i) => this.tone(midi(m), end + 0.3 + i * 0.06, 0.1, { type: 'triangle', gain: 0.06 }));
-  }
-
   phase(index: number): void {
     const t = this.now;
     for (let i = 0; i < (index + 1) * 2; i++) this.tone(midi(i % 2 ? 79 : 74), t + i * 0.09, 0.08, { gain: 0.045 });
@@ -954,8 +940,7 @@ export function soundForEvent(a: ChipAudio, e: SessionEvent): void {
       break;
     case 'word':
       a.word(e.found.word.length);
-      if (e.found.golden) a.golden();
-      else if (e.score.goldLetters || e.found.tier >= 2) a.rare();
+      if (e.score.goldLetters || e.found.tier >= 2) a.rare();
       if (e.comboUp) a.combo(e.comboLevel);
       break;
     case 'double':

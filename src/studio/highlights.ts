@@ -47,9 +47,9 @@ const fmt = (n: number) => n.toLocaleString('en-US');
 export function detectMoments(rec: RoundRecord, weights: QualityWeights, novelty: (w: string) => number = () => 1): Moment[] {
   const out: Moment[] = [];
   for (const w of rec.words) {
-    const factors = wordFactors({ word: w.word, tier: w.tier, points: w.points, comboLevel: w.comboLevel, comboUp: w.comboUp, golden: w.golden, fun: w.fun, timeLeft: w.timeLeft, rapid: w.rapid });
+    const factors = wordFactors({ word: w.word, tier: w.tier, points: w.points, comboLevel: w.comboLevel, comboUp: w.comboUp, fun: w.fun, timeLeft: w.timeLeft, rapid: w.rapid });
     const q = combineQuality(factors, weights) * novelty(w.word);
-    const tags = [`${w.word.length} letters`, w.tier > 0 ? rarityName(w.tier) : '', `+${fmt(w.points)}`, w.comboLevel > 1 ? `×${[1, 1.5, 2, 2.5, 3][w.comboLevel - 1].toFixed(1)}` : '', w.golden ? 'GOLDEN' : '', w.timeLeft < 2.5 ? `${w.timeLeft.toFixed(1)}s left` : '']
+    const tags = [`${w.word.length} letters`, w.tier > 0 ? rarityName(w.tier) : '', `+${fmt(w.points)}`, w.comboLevel > 1 ? `×${[1, 1.5, 2, 2.5, 3][w.comboLevel - 1].toFixed(1)}` : '', w.timeLeft < 2.5 ? `${w.timeLeft.toFixed(1)}s left` : '']
       .filter(Boolean).join(' · ');
     out.push({ kind: 'word', quality: Math.round(q * 10) / 10, factors, startF: w.beginFrame, endF: w.frame, words: [w], title: `${w.word.toUpperCase()} · ${tags}` });
   }
@@ -97,7 +97,7 @@ export function detectMoments(rec: RoundRecord, weights: QualityWeights, novelty
     });
   }
 
-  // The ending: a big total, lots of words, a last-second word, the golden word reveal.
+  // The ending: a big total, lots of words, a last-second word.
   const s = rec.summary;
   const last = rec.words[rec.words.length - 1];
   const factors: Factors = {
@@ -106,7 +106,7 @@ export function detectMoments(rec: RoundRecord, weights: QualityWeights, novelty
     points: finalScoreFactor(s.score),
     multiplier: 0,
     timing: last && last.timeLeft < 1.5 ? 1 : last && last.timeLeft < 3 ? 0.6 : 0,
-    entertainment: Math.max(s.goldenFound ? 0.6 : 0, Math.min(1, Math.max(0, (s.words.length - 25) / 25))),
+    entertainment: Math.min(1, Math.max(0, (s.words.length - 25) / 25)),
   };
   out.push({
     kind: 'final', quality: combineQuality(factors, weights), factors, startF: Math.max(rec.startFrame, rec.endFrame - 9 * FPS), endF: rec.endFrame,
@@ -129,7 +129,7 @@ export function planClips(rec: RoundRecord, moments: Moment[], o: ClipOptions): 
   const clips: ClipPlan[] = [];
   for (const m of moments) {
     if (m.quality < o.minQuality || clips.length >= o.maxClips) break;
-    const bigBanner = m.words.some((w) => w.golden || (w.comboUp && w.comboLevel >= 4));
+    const bigBanner = m.words.some((w) => w.comboUp && w.comboLevel >= 4);
     let start = m.startF - Math.round(o.preSeconds * FPS);
     let end = m.endF + Math.round((o.postSeconds + (bigBanner ? 0.4 : 0)) * FPS);
     // Near the end of the round: run on through TIME'S UP to the final score.

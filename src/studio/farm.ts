@@ -53,7 +53,7 @@ export function getLexicon(dict: Dictionary): Lexicon {
   return lexicon.lex;
 }
 
-/** A bowl seed that can never be a Daily Bowl (footage must not spoil a daily puzzle or its Golden Word). */
+/** A bowl seed that can never be a Daily Bowl (footage must not spoil a daily puzzle). */
 export function studioSeed(): number {
   const daily = new Set<number>();
   let key = easternDateKey(new Date(Date.now() + 400 * 86400000));
@@ -332,7 +332,7 @@ export class Farm {
       quality, favorite: false, personality: rec.spec.bot.personality, skill: rec.spec.bot.skill, seed: rec.spec.seed, botSeed: rec.spec.bot.seed,
       stats: {
         score: s.score, words: s.words.length, longest: s.longest, rarest: s.rarest?.word ?? '', rarestTier: s.rarest?.tier ?? -1,
-        maxCombo: comboMultiplier(s.maxComboLevel), goldenFound: s.goldenFound, golden: s.goldenFound ? s.golden : '',
+        maxCombo: comboMultiplier(s.maxComboLevel),
       },
       moment: lead
         ? {

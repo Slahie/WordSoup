@@ -9,7 +9,7 @@ import { ApiError, authClient, ensureGuest, getProfile, onlineEnabled } from './
  */
 
 export interface Player { id: string; name: string }
-export interface VersusResult { score: number; words: number; longest: string; maxCombo: number; goldenFound: boolean }
+export interface VersusResult { score: number; words: number; longest: string; maxCombo: number; orders: number }
 export type MatchEvent =
   | { type: 'opponent'; player: Player | null }
   | { type: 'start'; seed: number; round: number; sig?: string }
@@ -40,7 +40,7 @@ export const validCode = (code: string) => code.length === CODE_LENGTH && [...co
 const cleanName = (raw: unknown) => (typeof raw === 'string' ? raw.replace(/[^A-Za-z0-9_ ]/g, '').trim().slice(0, 20) : '') || 'Player';
 
 export function versusResult(s: RunSummary): VersusResult {
-  return { score: s.score, words: s.words.length, longest: s.longest, maxCombo: s.maxCombo, goldenFound: s.goldenFound };
+  return { score: s.score, words: s.words.length, longest: s.longest, maxCombo: s.maxCombo, orders: s.orders?.length ?? 0 };
 }
 
 function cleanResult(raw: unknown): VersusResult | null {
@@ -50,7 +50,7 @@ function cleanResult(raw: unknown): VersusResult | null {
     score: Math.max(0, Math.floor(r.score!)), words: Math.max(0, Math.floor(r.words!)),
     longest: typeof r.longest === 'string' ? r.longest.replace(/[^a-z]/gi, '').slice(0, 30) : '',
     maxCombo: Number.isFinite(r.maxCombo) ? Math.min(10, Math.max(1, r.maxCombo!)) : 1,
-    goldenFound: r.goldenFound === true,
+    orders: Number.isFinite(r.orders) ? Math.min(99, Math.max(0, Math.floor(r.orders!))) : 0,
   };
 }
 

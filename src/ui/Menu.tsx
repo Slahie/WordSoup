@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { audio } from '../audio/audio';
-import { COMBO_WINDOW_SECONDS, GAME_SECONDS, GOLDEN_BONUS, GOLDEN_MAX, GOLDEN_MIN, basePoints } from '../game/rules';
+import { DOUBLE_SECONDS } from '../game/orders';
+import { COMBO_WINDOW_SECONDS, GAME_SECONDS, basePoints } from '../game/rules';
 import { adsEnabled, allowAds, setAdPreference } from '../online/ads';
 import { updateSettings, useSettings, type Settings } from '../store/settings';
 
@@ -135,7 +136,7 @@ function Help() {
         <b>THE SOUP HEATS UP</b> from SIMMER to BOIL to a ROLLING BOIL, and the letters move faster.
       </p>
       <p>
-        <b>GOLDEN WORD</b> Every bowl hides one {GOLDEN_MIN}–{GOLDEN_MAX} letter word worth +{GOLDEN_BONUS}. It is revealed after the game.
+        <b>ORDERS</b> In casual and 1v1 games, a ticket asks for a word. Serve it to double your points for {DOUBLE_SECONDS} seconds.
       </p>
       <p>Everyone gets the same Daily Bowl. Your first game each day is ranked. Every game after that is casual.</p>
     </div>

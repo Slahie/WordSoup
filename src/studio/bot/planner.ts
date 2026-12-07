@@ -247,7 +247,7 @@ export class Planner {
         return (pts / (tau + 1.5)) * (fits ? 1 : 0.2);
       case 'viral': {
         const q = combineQuality(
-          wordFactors({ word: lex.words[i], tier, points: pts, comboLevel: level, comboUp: level > ctx.comboLevel, golden: false, fun: !!lex.fun[i], timeLeft: 99, rapid: 0 }),
+          wordFactors({ word: lex.words[i], tier, points: pts, comboLevel: level, comboUp: level > ctx.comboLevel, fun: !!lex.fun[i], timeLeft: 99, rapid: 0 }),
           DEFAULT_WEIGHTS,
         ) / 100;
         return ((q * q * 6 + pts / 700) / (tau + 1.2)) * (fits ? 1 : 0.35) * RECOGNISE[tier];

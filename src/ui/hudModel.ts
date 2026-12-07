@@ -45,12 +45,11 @@ export function wordPopup(found: FoundWord, score: WordScore): PopupModel {
     score.comboMult > 1 ? `HEAT ×${score.comboMult.toFixed(1)}` : '',
     score.salt ? `SALT +${score.salt}` : '',
   ].filter(Boolean).join(' ');
-  return { text: `+${found.points}`, sub: tags || undefined, kind: found.golden || score.double || score.goldLetters || found.tier >= 2 ? 'gold' : 'good' };
+  return { text: `+${found.points}`, sub: tags || undefined, kind: score.double || score.goldLetters || found.tier >= 2 ? 'gold' : 'good' };
 }
 
-/** Banner for a served word: the Golden Word, or a heat level-up call-out. */
-export function wordBanner(found: FoundWord, comboUp: boolean, comboLevel: number): BannerModel | null {
-  if (found.golden) return { text: 'GOLDEN WORD!', sub: `+1000 · ${found.word.toUpperCase()}`, big: true };
+/** Banner for a served word that raised the heat. */
+export function wordBanner(comboUp: boolean, comboLevel: number): BannerModel | null {
   if (comboUp && COMBO_MESSAGES[comboLevel]) return { text: COMBO_MESSAGES[comboLevel], sub: `HEAT ×${comboMultiplier(comboLevel).toFixed(1)}`, top: true };
   if (comboUp && comboLevel > 5) return { text: `HEAT ×${comboMultiplier(comboLevel)}!`, top: true };
   return null;
@@ -64,7 +63,7 @@ export function phaseBanner(index: number): BannerModel {
 export function feedbackFor(e: SessionEvent): { text: string; kind: FeedbackKind } | null {
   switch (e.type) {
     case 'word':
-      return { text: e.found.golden ? 'GOLDEN WORD!' : `${e.found.word.toUpperCase()} +${e.found.points}`, kind: e.found.golden || e.score.goldLetters || e.found.tier >= 2 ? 'gold' : 'good' };
+      return { text: `${e.found.word.toUpperCase()} +${e.found.points}`, kind: e.score.goldLetters || e.found.tier >= 2 ? 'gold' : 'good' };
     case 'reject': {
       if (e.reason === 'short') return { text: 'TOO SHORT', kind: 'info' };
       const msg = e.reason === 'invalid' ? 'NOT IN THE COOKBOOK' : 'ALREADY SERVED';

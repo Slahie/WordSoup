@@ -390,6 +390,7 @@ test('guest ranked result retries after a connection failure and shows the serve
   await page.clock.runFor(25_000);
   await expect(page.getByText('#1 of 23')).toBeVisible();
   await expect(page.getByText('NEW PERSONAL BEST!')).toBeVisible();
+  await expect(page.getByText(/golden word|Orders fulfilled/i)).toHaveCount(0); // ranked bowls have no orders
   expect(recordedScore).toBeGreaterThan(0);
   expect(submissions).toBe(2);
   // Guests get a log-in shortcut under the scorecard; this one already has a name.
@@ -594,6 +595,10 @@ test('practice bowls come from the server and earn verified lifetime points', as
   await expect(reward.locator('.crouton-gain')).toContainText('+3');
   await page.clock.runFor(2000);
   await page.screenshot({ path: 'test-results/practice-points.png' });
+  const orders = page.locator('.orders-fulfilled');
+  await expect(orders).toContainText('Orders fulfilled');
+  await expect(orders.locator('.count')).toHaveText('0');
+  await orders.screenshot({ path: 'test-results/orders-empty.png' });
   await page.setViewportSize({ width: 390, height: 844 });
   await page.getByText('#42', { exact: true }).scrollIntoViewIfNeeded();
   await page.screenshot({ path: 'test-results/results-portrait.png' });

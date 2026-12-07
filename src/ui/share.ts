@@ -22,9 +22,11 @@ export interface ShareInfo {
 const placeText = (r: { place: number; players: number }) =>
   `#${r.place.toLocaleString('en-US')} OF ${r.players.toLocaleString('en-US')}`;
 
+const ordersText = (n: number) => `${n} ORDER${n === 1 ? '' : 'S'} FULFILLED`;
+
 const site = () => 'wordsoup.io';
 
-/** Text result. Never contains the Golden Word itself. */
+/** Text result. */
 export function shareText(i: ShareInfo): string {
   const s = i.summary;
   const title = i.practice ? 'WORD SOUP CASUAL BOWL' : `WORD SOUP ${formatBowlNumber(i.bowl)}${i.unranked ? ' (CASUAL)' : ''}`;
@@ -36,7 +38,7 @@ export function shareText(i: ShareInfo): string {
   lines.push(`⭐ ${s.score.toLocaleString('en-US')} POINTS`);
   lines.push(`🔤 ${s.words.length} WORD${s.words.length === 1 ? '' : 'S'}`);
   lines.push(`🔥 ${s.maxCombo.toFixed(1)}× COMBO`);
-  if (s.goldenFound) lines.push('🥄 GOLDEN WORD FOUND');
+  if (s.orders?.length) lines.push(`🧾 ${ordersText(s.orders.length)}`);
   if (i.streak > 1) lines.push(`📅 ${i.streak}-DAY STREAK`);
   lines.push('', 'Can you beat my bowl?', site());
   return lines.join('\n');
@@ -149,7 +151,7 @@ export async function makeShareCard(i: ShareInfo): Promise<Blob> {
   if (i.percentile !== null) row(`TOP ${Math.max(1, Math.round(100 - i.percentile))}%`, PAL.gold);
   row(`${s.words.length} WORDS`);
   row(`${s.maxCombo.toFixed(1)}x COMBO`, PAL.brothHi);
-  if (s.goldenFound) row('GOLDEN WORD FOUND', PAL.gold);
+  if (s.orders?.length) row(ordersText(s.orders.length), PAL.gold);
   if (i.streak > 1) row(`${i.streak}-DAY STREAK`, PAL.good);
   ctx.textAlign = 'center';
   text(site().toUpperCase(), 306 * S, 199 * S, 12, PAL.rim[1]);

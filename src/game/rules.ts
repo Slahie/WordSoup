@@ -120,9 +120,6 @@ export const COMBO_MESSAGES: Record<number, string> = {
   4: 'FULL BOIL!',
   5: 'CHEF MODE!',
 };
-export const GOLDEN_BONUS = 1000;
-export const GOLDEN_MIN = 6;
-export const GOLDEN_MAX = 9;
 
 /** Heat past the usual five levels (a kitchen upgrade) adds a whole ×1 for each word: ×4, ×5 and on. */
 export function comboMultiplier(level: number): number {
@@ -137,7 +134,6 @@ export interface WordScore {
   rarity: number;
   rarityMult: number;
   comboMult: number;
-  golden: boolean;
   /** Golden letters (a kitchen upgrade) in the word. */
   goldLetters: number;
   /** Flat extra points from a kitchen upgrade. Only Double Points multiplies them. */
@@ -150,13 +146,13 @@ export interface WordScore {
 /** Points multiplier for a word: one golden letter doubles it, two triple it, and so on. */
 export const goldMultiplier = (goldLetters: number) => 1 + goldLetters;
 
-export function scoreWord(word: string, rarity: number, comboLevel: number, golden: boolean, goldLetters = 0, salt = 0, double = false): WordScore {
+export function scoreWord(word: string, rarity: number, comboLevel: number, goldLetters = 0, salt = 0, double = false): WordScore {
   const base = basePoints(word.length);
   const bonus = letterBonus(word);
   const rarityMult = RARITY[rarity].mult;
   const comboMult = comboMultiplier(comboLevel);
-  const total = (Math.round((base + bonus) * rarityMult * comboMult) * goldMultiplier(goldLetters) + salt) * (double ? 2 : 1) + (golden ? GOLDEN_BONUS : 0);
-  return { base, bonus, rarity, rarityMult, comboMult, golden, goldLetters, salt, double, total };
+  const total = (Math.round((base + bonus) * rarityMult * comboMult) * goldMultiplier(goldLetters) + salt) * (double ? 2 : 1);
+  return { base, bonus, rarity, rarityMult, comboMult, goldLetters, salt, double, total };
 }
 
 export function smoothstep(a: number, b: number, x: number): number {

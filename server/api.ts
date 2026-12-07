@@ -354,7 +354,7 @@ export function makeApi(config: ApiConfig, requestUpstream = fetch) {
 
       const compact = {
         score: summary.score, wordCount: summary.words.length, longest: summary.longest,
-        rarest: summary.rarest, maxCombo: summary.maxCombo, goldenFound: summary.goldenFound,
+        rarest: summary.rarest, maxCombo: summary.maxCombo, orders: summary.orders?.length,
       };
       const rapid = summary.words.filter((word, i, words) => i > 0 && word.t - words[i - 1].t < 0.2).length;
       const result = await rpc(`${table}finish`, {

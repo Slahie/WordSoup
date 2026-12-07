@@ -235,9 +235,9 @@ export class Director {
     rawText(g, `+${shown.toLocaleString('en-US')}`, 0, (asc * pts) / 2, `${pts}px ${PIXEL}`, 'center', gleam ? C.text : C.gold, SH4, 0);
     g.restore();
     y += 18 + asc * tag;
-    const tags = [`${word.length} LETTERS`, w.tier > 0 ? rarityName(w.tier).toUpperCase() : '', w.comboLevel > 1 ? `HEAT ×${comboMultiplier(w.comboLevel).toFixed(1)}` : '', w.golden ? 'GOLDEN WORD' : '']
+    const tags = [`${word.length} LETTERS`, w.tier > 0 ? rarityName(w.tier).toUpperCase() : '', w.comboLevel > 1 ? `HEAT ×${comboMultiplier(w.comboLevel).toFixed(1)}` : '']
       .filter(Boolean).join(' · ');
-    rawText(g, tags, W / 2, y, `${tag}px ${PIXEL}`, 'center', w.tier >= 2 || w.golden ? C.gold : C.good, SH2, 0);
+    rawText(g, tags, W / 2, y, `${tag}px ${PIXEL}`, 'center', w.tier >= 2 ? C.gold : C.good, SH2, 0);
     g.restore();
   }
 

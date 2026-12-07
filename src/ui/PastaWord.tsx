@@ -14,7 +14,7 @@ export function pastaWordWidth(text: string): number {
   return w;
 }
 
-/** Draws text in the pasta alphabet. Used for the logo, the Golden Word reveal and share cards. */
+/** Draws text in the pasta alphabet. Used for the logo. */
 export function drawPastaWord(
   ctx: CanvasRenderingContext2D, text: string, x: number, y: number, t: number, animate: boolean, state: LetterState, hc: boolean,
 ): void {

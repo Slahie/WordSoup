@@ -37,7 +37,7 @@ export interface PlayerProfile {
   points?: number; pointGames?: number; streak?: number; multiplier?: number;
   bonusToday?: { practice: number; versus: number };
   kitchen?: KitchenState;
-  history: { day: string; score: number; points?: number | null; summary: { wordCount: number; longest: string; maxCombo: number; goldenFound: boolean } }[];
+  history: { day: string; score: number; points?: number | null; summary: { wordCount: number; longest: string; maxCombo: number } }[];
 }
 /** What stopped a ranked bowl from counting. */
 export type LeaveReason = 'quit' | 'paused' | 'hidden' | 'closed';

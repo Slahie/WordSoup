@@ -21,7 +21,7 @@ export const NORMAL_SCORE_CAP = 3000;
 
 /**
  * An everyday player, whatever the skill setting: slow to spot words, mostly common ones of 3 to 5 letters.
- * Words stop at 5 letters, so the bot cannot stumble onto the Golden Word (6+ letters) and jump past the cap.
+ * Words stop at 5 letters.
  */
 const NORMAL_PROFILE: SkillProfile = {
   think: 1.3, thinkPerLetter: 0.14, jitter: 1.1, dragSpeed: 56, legBase: 0.09, approachA: 0.2, approachB: 0.2, hold: 0.2,

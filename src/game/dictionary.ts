@@ -3,21 +3,21 @@ import { DICTIONARY_FILE } from './rules';
 /** Word list with precomputed SCOWL frequency tiers (0 common .. 3 legendary). */
 export class Dictionary {
   private tiers = new Map<string, number>();
-  goldenCandidates: string[] = [];
+  starterWords: string[] = [];
 
   static parse(text: string): Dictionary {
     const dict = new Dictionary();
     let tier = 0;
-    let golden = false;
+    let starters = false;
     for (const raw of text.split('\n')) {
       const line = raw.trim();
       if (!line) continue;
       if (line[0] === '#') {
-        golden = line === '#G';
-        if (!golden) tier = Number(line.slice(1));
+        starters = line === '#G';
+        if (!starters) tier = Number(line.slice(1));
         continue;
       }
-      if (golden) dict.goldenCandidates.push(line);
+      if (starters) dict.starterWords.push(line);
       else dict.tiers.set(line, tier);
     }
     return dict;

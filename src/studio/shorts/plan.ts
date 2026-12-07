@@ -198,7 +198,7 @@ export function isAbsurd(w: WordMoment): boolean {
 }
 
 export function absurdity(w: WordMoment): number {
-  return Math.max(0, w.word.length - 7) * 1.2 + w.tier * 2 + (w.golden ? 1 : 0) + Math.log10(Math.max(1, w.points));
+  return Math.max(0, w.word.length - 7) * 1.2 + w.tier * 2 + Math.log10(Math.max(1, w.points));
 }
 
 function planRidiculous(rec: RoundRecord, long: boolean, target: number): ShortCut | null {

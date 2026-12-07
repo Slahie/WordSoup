@@ -179,8 +179,7 @@ export function bindSessionEffects(session: GameSession, renderer: SoupRenderer,
         for (const b of e.removed) fx.splash(b.rx, b.ry, b.ch, b.ra, reduced);
         const cx = e.removed.reduce((s, b) => s + b.rx, 0) / e.removed.length;
         const cy = e.removed.reduce((s, b) => s + b.ry, 0) / e.removed.length;
-        if (e.found.golden) fx.goldenBurst();
-        else if (e.found.tier >= 2) fx.sparkle(cx, cy, reduced ? 6 : 16, PAL.gold, 12);
+        if (e.found.tier >= 2) fx.sparkle(cx, cy, reduced ? 6 : 16, PAL.gold, 12);
         for (const b of e.removed) if (b.gold) fx.sparkle(b.rx, b.ry, reduced ? 8 : 24, PAL.gold, 16);
         if (e.comboUp) fx.heatBurst(Math.min(5, e.comboLevel), reduced);
         break;

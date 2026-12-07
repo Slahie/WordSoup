@@ -8,7 +8,7 @@ const WEIGHT_LABELS: Record<keyof QualityWeights, string> = {
   points: 'Points',
   multiplier: 'Heat multiplier',
   timing: 'Last-second timing',
-  entertainment: 'Entertainment (funny, golden, rapid)',
+  entertainment: 'Entertainment (funny, rapid)',
 };
 
 export function SettingsPanel({ disabled }: { disabled: boolean }) {

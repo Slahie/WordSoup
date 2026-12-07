@@ -253,7 +253,7 @@ export function GameScreen(p: Props) {
             const y = Math.max(60, bowl.top + pos.y - 52);
             setEarned((list) => [...list, { id: uid++, gain, total, x, y, dx: to.left + 8 - x, dy: to.top + to.height / 2 - y }]);
           } else if (gain > 0) setJar(total);
-          const b = wordBanner(e.found, e.comboUp, e.comboLevel);
+          const b = wordBanner(e.comboUp, e.comboLevel);
           if (b) shout(b);
           break;
         }

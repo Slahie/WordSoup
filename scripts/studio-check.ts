@@ -144,7 +144,6 @@ check(clipsOk && clipCount > 0, 'clip windows: 10–45 s, contain their moments,
   let ok = true;
   for (const r of records) {
     const words = new Set(r.summary.words.map((w) => w.word.toUpperCase()));
-    if (r.summary.goldenFound) words.add(r.summary.golden.toUpperCase());
     const ms = detectMoments(r, DEFAULT_WEIGHTS);
     const caps = [...captionsForRound(r, ms), ...planClips(r, ms, { minQuality: 0, maxClips: 3, preSeconds: 4.5, postSeconds: 2.8, minSeconds: 10, maxSeconds: 45 }).flatMap((c) => captionsForClip(r, c))];
     for (const c of caps) {

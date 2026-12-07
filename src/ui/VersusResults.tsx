@@ -3,6 +3,7 @@ import { audio } from '../audio/audio';
 import type { RunSummary } from '../game/session';
 import type { VersusResult } from '../online/match';
 import type { BonusTicket } from '../online/client';
+import { OrdersFulfilled } from './OrderTicket';
 import type { ReplayEvent } from '../game/ranked';
 import { Loader, Spinner, useReveal } from './Loader';
 import { PointsPanel, useBonusClaim } from './PointsPanel';
@@ -91,11 +92,12 @@ export function VersusResults(p: Props) {
               {row('Words', String(s.words.length), theirs((r) => String(r.words), String(them.words)))}
               {row('Longest', s.longest ? s.longest.toUpperCase() : dash, theirs((r) => (r.longest ? r.longest.toUpperCase() : dash)))}
               {row('Heat', `×${s.maxCombo.toFixed(1)}`, theirs((r) => `×${r.maxCombo.toFixed(1)}`))}
-              {row('Golden word', s.goldenFound ? 'FOUND' : 'MISSED', theirs((r) => (r.goldenFound ? 'FOUND' : 'MISSED')))}
+              {row('Orders', String(s.orders?.length ?? 0), theirs((r) => String(r.orders)))}
             </tbody>
           </table>
-          {s.golden && <p className="center-note">Golden word: {s.golden}</p>}
         </div>
+
+        {s.orders && <OrdersFulfilled words={s.orders} />}
 
         <PointsPanel {...points} />
 

@@ -13,8 +13,6 @@ export interface ItemStats {
   rarest: string;
   rarestTier: number;
   maxCombo: number;
-  goldenFound: boolean;
-  golden: string;
 }
 
 export interface GalleryItem {

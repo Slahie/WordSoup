@@ -555,11 +555,10 @@ try {
       for (let n = 0; n <= 5; n++) assert.equal(gold(n).length, n, 'one golden letter for each level');
       assert.ok(gold(1).every((id) => gold(5).includes(id)), 'a new level adds a letter and keeps the others');
       const [word] = upgradedRun.expected.words;
-      const plain = scoreWord(word.word, word.tier, word.comboLevel, false).total;
+      const plain = scoreWord(word.word, word.tier, word.comboLevel).total;
       assert.ok([2, 3, 4].some((times) => word.points === times * plain + 5), 'a golden letter doubles its word, two triple it, and salt adds 5');
-      assert.equal(scoreWord('golden', 0, 1, true, 1).total, 2 * 175 + 1000, 'the Golden Word bonus is not doubled');
-      assert.equal(scoreWord('golden', 0, 1, false, 2).total, 3 * 175);
-      assert.equal(scoreWord('golden', 0, 6, false).total, 4 * 175, 'the first level past the usual top heat is ×4');
+      assert.equal(scoreWord('golden', 0, 1, 2).total, 3 * 175);
+      assert.equal(scoreWord('golden', 0, 6).total, 4 * 175, 'the first level past the usual top heat is ×4');
       // Past what fits in the bowl, the rest surface as golden letters are used.
       const many = new GameSession({ mode: 'daily', seed: 777, dict: dictionary, upgrades: { ...NO_UPGRADES, golden: 33 } });
       const inBowl = () => many.world.bodies.filter((b) => b.gold).length;
@@ -591,18 +590,20 @@ try {
         assert.match(g.order, /^[a-z]{4,5}$/);
         assert.ok(canSpell(g.order, g.world.bodies));
         const first = serve(g, g.order);
-        assert.equal(first.points, scoreWord(first.word, first.tier, 1, false).total, 'the order word itself scores as usual');
+        assert.equal(first.points, scoreWord(first.word, first.tier, 1).total, 'the order word itself scores as usual');
         assert.equal(g.doubleTimer, DOUBLE_SECONDS);
         assert.equal(g.order, '');
+        assert.deepEqual(g.summary().orders, [first.word], 'the results list the orders fulfilled');
         run(g, 10);
         const short = [...'AEIOU'].flatMap((v) => [`T${v}N`, `S${v}T`, `R${v}T`, `N${v}T`, `T${v}R`]).find((w) => dictionary.has(w) && canSpell(w, g.world.bodies))!;
         const doubled = serve(g, short);
-        assert.equal(doubled.points, 2 * scoreWord(doubled.word, doubled.tier, doubled.comboLevel, false).total, 'words during Double Points score double');
+        assert.equal(doubled.points, 2 * scoreWord(doubled.word, doubled.tier, doubled.comboLevel).total, 'words during Double Points score double');
         run(g, 11.1);
         assert.equal(g.doubleTimer, 0);
         assert.ok(g.order, 'a new order follows');
       }
       const daily = new GameSession({ mode: 'daily', seed: 1, dict: dictionary });
+      assert.equal(daily.summary().orders, undefined, 'ranked results have no orders section');
       daily.start();
       run(daily, 2);
       assert.equal(daily.order, '');

@@ -31,7 +31,6 @@ function forMoment(m: Moment, rec: RoundRecord): CaptionSuggestion[] {
     if (s.words.length >= 25) out.push({ hook: 'How many words can you find in 90 seconds?', caption: `The bot found ${s.words.length}. Final score ${fmt(s.score)}.` });
     const last = m.words[0];
     if (last && last.timeLeft < 2.5) out.push({ hook: 'Wait for the last second…', caption: `${up(last.word)} with ${last.timeLeft.toFixed(1)}s on the clock for +${fmt(last.points)}.` });
-    if (s.goldenFound) out.push({ hook: 'It found the hidden Golden Word.', caption: `Golden Word: ${up(s.golden)} (+1,000). Final score ${fmt(s.score)}.` });
     return out;
   }
   if (m.kind === 'message') {
@@ -50,7 +49,6 @@ function forMoment(m: Moment, rec: RoundRecord): CaptionSuggestion[] {
   const w = m.words[0];
   const mult = comboMultiplier(w.comboLevel);
   const tier = w.tier > 0 ? rarityName(w.tier) : '';
-  if (w.golden) out.push({ hook: 'It found the hidden Golden Word.', caption: `${up(w.word)} was this bowl's hidden Golden Word: +${fmt(w.points)} including the 1,000 bonus.` });
   if (w.timeLeft < 2.5) out.push({ hook: 'Wait for the last second…', caption: `${up(w.word)} with ${w.timeLeft.toFixed(1)}s left for +${fmt(w.points)}.` });
   if (w.word.length >= 8) out.push({ hook: 'Can you find a longer word?', caption: `${up(w.word)}: ${w.word.length} letters for ${fmt(w.points)} points.` });
   if (w.tier >= 3) out.push({ hook: "I didn't even know this was a word.", caption: `${up(w.word)} is a LEGENDARY-rarity word in Word Soup (+${fmt(w.points)}).` });

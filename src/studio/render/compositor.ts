@@ -252,23 +252,10 @@ function drawEndCard(
     ['Longest word', s.longest ? `${s.longest.toUpperCase()} (${s.longest.length})` : '—', false],
     ['Rarest word', s.rarest ? `${s.rarest.word.toUpperCase()} · ${rarityName(s.rarest.tier)}` : '—', !!s.rarest && s.rarest.tier >= 2],
     ['Highest heat', `×${comboMultiplier(s.maxComboLevel).toFixed(1)}`, false],
-    ['Golden word', s.goldenFound ? 'FOUND' : 'MISSED', s.goldenFound],
   ];
-  const golden = s.golden && s.goldenFound;
-  panel.h = 16 * 2 + rows.length * 30 + (golden ? 118 : 0);
+  panel.h = 16 * 2 + rows.length * 30;
   drawPanel(g, panel, C.line);
   let ry = panel.y + 16;
-  if (golden) {
-    rawText(g, 'GOLDEN WORD', cx, ry + 14, `13px ${BODY}`, 'center', C.muted, [[2, 2]], 1);
-    const w = pastaWordWidth(s.golden);
-    const art = makeCanvas(w, 22);
-    drawPastaWord(art.getContext('2d')!, s.golden, 0, 0, d, true, 'gold', false);
-    const sc = Math.max(2, Math.min(4, Math.floor(480 / w)));
-    g.imageSmoothingEnabled = false;
-    g.drawImage(art, Math.round(cx - (w * sc) / 2), Math.round(ry + 24), w * sc, 22 * sc);
-    rawText(g, 'FOUND IT! +1000', cx, ry + 24 + 22 * sc + 14, `11px ${PIXEL}`, 'center', C.gold, [[2, 2]], 0);
-    ry += 118;
-  }
   for (const [key, val, gold] of rows) {
     const base = ry + 21;
     rawText(g, key, panel.x + 16, base, `17px ${BODY}`, 'left', C.text, [], 0);
@@ -337,7 +324,7 @@ function drawCallout(g: CanvasRenderingContext2D, w: WordMoment, d: number): voi
   const cx = 1920 - 300, cy = 470;
   const aw = pastaWordWidth(w.word);
   const art = makeCanvas(aw, 22);
-  drawPastaWord(art.getContext('2d')!, w.word, 0, 0, d, true, w.golden || w.tier >= 2 ? 'gold' : 'valid', false);
+  drawPastaWord(art.getContext('2d')!, w.word, 0, 0, d, true, w.tier >= 2 ? 'gold' : 'valid', false);
   const ps = Math.max(2, Math.min(6, Math.floor(500 / aw)));
   g.save();
   g.globalAlpha = op;

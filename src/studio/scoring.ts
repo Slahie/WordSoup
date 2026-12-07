@@ -30,7 +30,6 @@ export interface WordFacts {
   points: number;
   comboLevel: number; // level this word was scored at (1..5)
   comboUp: boolean;
-  golden: boolean;
   fun: boolean;
   timeLeft: number; // seconds left on the clock when served
   rapid: number; // valid words served in the 6 s up to and including this one
@@ -51,8 +50,7 @@ export function wordFactors(f: WordFacts): Factors {
   const len = f.word.length;
   const hard = hardLetterCount(f.word);
   let entertainment = 0;
-  if (f.golden) entertainment = 1;
-  else if (f.fun) entertainment = 0.75;
+  if (f.fun) entertainment = 0.75;
   if (hard) entertainment = Math.max(entertainment, Math.min(0.65, 0.35 + 0.15 * hard));
   if (f.rapid >= 4) entertainment = Math.max(entertainment, Math.min(0.8, 0.4 + 0.1 * (f.rapid - 3)));
   let multiplier = 0;
@@ -63,7 +61,7 @@ export function wordFactors(f: WordFacts): Factors {
   return {
     length: clamp01(Math.pow(Math.max(0, len - 5) / 9, 1.5)),
     rarity: RARITY_FACTOR[f.tier] ?? 0,
-    points: clamp01(Math.log(Math.max(1, f.points) / 500) / Math.log(12) + (f.golden ? 0.25 : 0)),
+    points: clamp01(Math.log(Math.max(1, f.points) / 500) / Math.log(12)),
     multiplier,
     timing: f.timeLeft < 1.5 ? 1 : f.timeLeft < 3 ? 0.6 : f.timeLeft < 5 ? 0.25 : 0,
     entertainment,

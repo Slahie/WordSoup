@@ -66,7 +66,6 @@ interface Served {
   word: string;
   points: number;
   tier: number;
-  golden: boolean;
   mult: number;
   born: number;
 }
@@ -107,12 +106,12 @@ export class HudState {
     switch (e.type) {
       case 'word': {
         if (e.comboUp) this.joltAt = t;
-        this.served = { word: e.found.word.toUpperCase(), points: e.found.points, tier: e.found.tier, golden: e.found.golden, mult: e.score.comboMult, born: t };
+        this.served = { word: e.found.word.toUpperCase(), points: e.found.points, tier: e.found.tier, mult: e.score.comboMult, born: t };
         const cx = e.removed.reduce((s, b) => s + b.rx, 0) / e.removed.length;
         const cy = e.removed.reduce((s, b) => s + b.ry, 0) / e.removed.length;
         const p = worldToCss(this.L, cx, cy);
         this.popups = [...this.popups.slice(-5), { ...wordPopup(e.found, e.score), born: t, x: p.x - this.L.bowl.x, y: p.y - this.L.bowl.y }];
-        const b = wordBanner(e.found, e.comboUp, e.comboLevel);
+        const b = wordBanner(e.comboUp, e.comboLevel);
         if (b) this.setBanner(b, t);
         break;
       }
@@ -279,7 +278,7 @@ export class HudState {
       if (this.art.width !== aw) this.art.width = aw;
       const a = this.art.getContext('2d')!;
       a.clearRect(0, 0, aw, 22);
-      const gold = served.golden || served.tier >= 2;
+      const gold = served.tier >= 2;
       drawPastaWord(a, served.word, 0, 0, d, true, gold ? 'gold' : 'valid', false);
       // Whole device pixels per art pixel keep the pasta letters crisp.
       const dpr = this.L.dpr;

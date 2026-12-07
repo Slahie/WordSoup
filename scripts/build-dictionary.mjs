@@ -3,7 +3,7 @@
 // Output: public/data/words-v1.txt
 //   Lines starting with '#' switch the rarity tier for the words that follow:
 //   #0 common (SCOWL 10/20/35), #1 uncommon (40/50), #2 rare (55/60), #3 legendary (70)
-//   A final '#G' section lists Golden Word candidates (common 6-9 letter words).
+//   A final '#G' section lists starter word candidates (common 6-9 letter words).
 //
 // The output is committed so ranked play never depends on an npm install.
 // Changing this file's logic means bumping DICTIONARY_VERSION in src/game/rules.ts.
@@ -44,7 +44,7 @@ const tiers = [[], [], [], []];
 for (const [w, level] of best) tiers[tierOf(level)].push(w);
 tiers.forEach((t) => t.sort());
 
-// Golden Word candidates: familiar 6-9 letter words, not plurals, no awkward letters.
+// starter word candidates: familiar 6-9 letter words, not plurals, no awkward letters.
 const golden = [...best]
   .filter(([w, level]) => level <= 20 && w.length >= 6 && w.length <= 9)
   .map(([w]) => w)

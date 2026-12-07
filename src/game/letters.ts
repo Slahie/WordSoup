@@ -24,7 +24,7 @@ export interface LetterSpawn {
 
 export interface BowlSetup {
   letters: LetterSpawn[];
-  golden: string; // '' when the mode has no Golden Word
+  starter: string; // a familiar 6-9 letter word the starting letters can always spell, or ''
   replacements: string[]; // fixed sequence: identical for every player of the same seed
 }
 
@@ -41,9 +41,9 @@ function drawLetter(rng: Rng, vowel: boolean, counts: Map<string, number>, allow
   return fallback;
 }
 
-/** Starting letters: ~40% vowels, weighted consonants, few hard letters, Golden Word guaranteed present. */
-export function startingLetters(rng: Rng, golden: string): string[] {
-  const letters = golden.toUpperCase().split('');
+/** Starting letters: ~40% vowels, weighted consonants, few hard letters, the starter word guaranteed present. */
+export function startingLetters(rng: Rng, starter: string): string[] {
+  const letters = starter.toUpperCase().split('');
   const counts = new Map<string, number>();
   for (const ch of letters) counts.set(ch, (counts.get(ch) ?? 0) + 1);
   let hard = letters.filter((c) => HARD.includes(c)).length;
@@ -59,7 +59,7 @@ export function startingLetters(rng: Rng, golden: string): string[] {
   for (let i = 0; i < needC; i++) letters.push(drawLetter(rng, false, counts, allowHard));
   // A Q without a U is a dead letter.
   if (letters.includes('Q') && !letters.includes('U')) {
-    const i = letters.findIndex((c, k) => k >= golden.length && isVowel(c));
+    const i = letters.findIndex((c, k) => k >= starter.length && isVowel(c));
     if (i >= 0) letters[i] = 'U';
   }
   return rng.shuffle(letters);
@@ -117,10 +117,6 @@ function placeLetters(rng: Rng, letters: string[]): LetterSpawn[] {
   return placed;
 }
 
-export function chooseGolden(rng: Rng, candidates: readonly string[]): string {
-  return candidates.length ? rng.pick(candidates) : '';
-}
-
 /** The most golden letters in the bowl together. A kitchen with more serves the rest as golden ones are used. */
 export const GOLD_AT_ONCE = 30;
 
@@ -132,12 +128,13 @@ export function goldLetterIndexes(seed: number, letters: readonly LetterSpawn[],
 }
 
 /** Everything about a bowl that must be identical for every player of a seed. */
-export function createBowl(seed: number, goldenCandidates: readonly string[] | null): BowlSetup {
-  const golden = goldenCandidates ? chooseGolden(stream(seed, 'golden'), goldenCandidates).toUpperCase() : '';
-  const letters = startingLetters(stream(seed, 'letters'), golden);
+export function createBowl(seed: number, starterWords: readonly string[] | null): BowlSetup {
+  // The stream keeps its old name: renaming it would change every bowl.
+  const starter = starterWords?.length ? stream(seed, 'golden').pick(starterWords).toUpperCase() : '';
+  const letters = startingLetters(stream(seed, 'letters'), starter);
   return {
     letters: placeLetters(stream(seed, 'layout'), letters),
-    golden,
+    starter,
     replacements: replacementSequence(stream(seed, 'replacements')),
   };
 }

@@ -940,23 +940,11 @@ button {
   color: var(--muted);
   line-height: 1.4;
 }
-.golden {
-  text-align: center;
-}
-.golden canvas {
-  margin: 0 auto;
-}
-.golden .state {
-  font-family: var(--pixel);
-  font-size: 11px;
-  margin-top: 12px;
-}
-.golden .state.found {
-  color: var(--gold);
-}
-.golden .state.missed {
-  color: var(--muted);
-}
+.orders-fulfilled { text-align: center; }
+.orders-fulfilled .count { margin: 10px 0 14px; font-family: var(--pixel); font-size: 26px; line-height: 1; color: var(--gold); }
+.orders-fulfilled p { margin: 0; font-size: 15px; color: var(--muted); }
+.orders-fulfilled ul { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; margin: 0; padding: 0; list-style: none; }
+.orders-fulfilled li { min-width: 92px; padding-inline: 10px; }
 .table {
   width: 100%;
   font-size: 17px;

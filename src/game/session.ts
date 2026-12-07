@@ -21,7 +21,6 @@ export interface FoundWord {
   points: number;
   tier: number;
   comboLevel: number;
-  golden: boolean;
   t: number;
 }
 
@@ -65,8 +64,8 @@ export interface RunSummary {
   rarest: { word: string; tier: number } | null;
   maxComboLevel: number;
   maxCombo: number;
-  golden: string;
-  goldenFound: boolean;
+  /** Order words served, on bowls that have orders. */
+  orders?: string[];
   startingLettersUsed: number;
   /** Played by the Soup Studio bot. Never counts as player progress or a ranked result. */
   automated?: true;
@@ -102,12 +101,12 @@ export class GameSession {
   comboLevel = 0;
   comboTimer = 0;
   maxComboLevel = 0;
-  goldenFound = false;
   /** The word the order ticket asks for, or ''. */
   order = '';
   /** Seconds of Double Points left. */
   doubleTimer = 0;
   private orderWords: string[];
+  private fulfilled: string[] = [];
   private orderAt = 0; // when the next ticket is due
   phase = 0;
   log: LogEntry[] = [];
@@ -127,7 +126,7 @@ export class GameSession {
     this.upgrades = opts.upgrades ?? NO_UPGRADES;
     this.comboWindow = comboWindow(this.upgrades);
     this.flowScale = flowScale(this.upgrades);
-    this.setup = createBowl(opts.seed, opts.dict && opts.mode !== 'attract' ? opts.dict.goldenCandidates : null);
+    this.setup = createBowl(opts.seed, opts.dict && opts.mode !== 'attract' ? opts.dict.starterWords : null);
     this.world = new World(stream(opts.seed, 'flow').next() * 2 ** 31);
     this.spawnRng = stream(opts.seed, 'spawn');
     for (const l of this.setup.letters) {
@@ -353,15 +352,13 @@ export class GameSession {
 
     const tier = this.dict!.tier(lower);
     const level = this.nextComboLevel();
-    const golden = !this.goldenFound && !!this.setup.golden && word === this.setup.golden;
-    const score = scoreWord(lower, tier, level, golden, this.goldSelected, saltPoints(this.upgrades), this.doubleTimer > 0);
+    const score = scoreWord(lower, tier, level, this.goldSelected, saltPoints(this.upgrades), this.doubleTimer > 0);
     const comboUp = level > 1;
     this.score += score.total;
     this.comboLevel = level;
     this.comboTimer = this.comboWindow;
     this.maxComboLevel = Math.max(this.maxComboLevel, level);
-    if (golden) this.goldenFound = true;
-    const found: FoundWord = { word: lower, points: score.total, tier, comboLevel: level, golden, t: this.elapsed };
+    const found: FoundWord = { word: lower, points: score.total, tier, comboLevel: level, t: this.elapsed };
     this.found.push(found);
     this.foundSet.add(lower);
 
@@ -375,6 +372,7 @@ export class GameSession {
     this.endSelection();
     this.emit({ type: 'word', found, score, removed, comboLevel: level, comboUp });
     if (lower === this.order) {
+      this.fulfilled.push(lower);
       this.order = '';
       this.doubleTimer = DOUBLE_SECONDS;
       this.emit({ type: 'double' });
@@ -415,8 +413,7 @@ export class GameSession {
       rarest,
       maxComboLevel: this.maxComboLevel,
       maxCombo: comboMultiplier(this.maxComboLevel),
-      golden: this.setup.golden,
-      goldenFound: this.goldenFound,
+      ...(this.orderWords.length ? { orders: [...this.fulfilled] } : {}),
       startingLettersUsed: this.setup.letters.length - this.startingIds.size,
       ...(this.mode === 'studio' ? { automated: true as const } : {}),
     };

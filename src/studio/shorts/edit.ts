@@ -197,10 +197,10 @@ function shoot(cut: ShortCut, segs: Segment[], rec: RoundRecord, id: EditId): { 
   const open = fx.k === 'challenge' ? o(fx.goF) + F(0.9) : beat(loop + F(0.6));
   const close = Math.min(total - F(loop ? 0.9 : 0.6), rec.endFrame >= 0 ? o(rec.endFrame) : total);
 
-  // Then the best of the rest, with room around each: golden words, top heat, rare words, big scores.
+  // Then the best of the rest, with room around each: top heat, rare words, big scores.
   const inside = rec.words.filter((w) => segs.some((s) => w.frame >= s.startF && w.frame < s.endF));
   const most = Math.max(1, ...inside.map((w) => w.points));
-  const worth = (w: WordMoment) => (w.golden ? 50 : 0) + (w.comboUp && w.comboLevel === 5 ? 40 : 0) + (w.tier >= 2 ? 25 : 0) + (w.points / most) * 12 + rng.next() * 10;
+  const worth = (w: WordMoment) => (w.comboUp && w.comboLevel === 5 ? 40 : 0) + (w.tier >= 2 ? 25 : 0) + (w.points / most) * 12 + rng.next() * 10;
   const ranked = inside.map((word) => ({ word, score: worth(word) })).sort((a, b) => b.score - a.score);
   let extra = Math.floor(total / F(style === 'smooth' ? 7 : 5));
   for (const { word } of ranked) {

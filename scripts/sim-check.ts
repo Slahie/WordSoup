@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { Dictionary } from '../src/game/dictionary';
 import { dailySeed } from '../src/game/daily';
 import { GameSession } from '../src/game/session';
-import { CONTAIN_RADIUS, GAME_SECONDS, LETTER_RADIUS, PHASES } from '../src/game/rules';
+import { CONTAIN_RADIUS, GAME_SECONDS, LETTER_RADIUS, PHASES, scoreWord } from '../src/game/rules';
 import { isVowel } from '../src/game/letters';
 
 const dict = Dictionary.parse(readFileSync(new URL('../public/data/words-v1.txt', import.meta.url), 'utf8'));
@@ -55,8 +55,8 @@ function run(seedKey: string, opts: { slowmoAt?: number; wordAt?: number } = {})
       s.cancel();
     }
     if (opts.wordAt !== undefined && !wordResult && t >= opts.wordAt) {
-      // Spell the golden word from letters in the bowl.
-      const word = s.setup.golden;
+      // Spell the starter word from letters in the bowl.
+      const word = s.setup.starter;
       const used = new Set<number>();
       for (const ch of word) {
         const b = s.world.bodies.find((x) => x.ch === ch && !used.has(x.id))!;
@@ -135,7 +135,7 @@ const s = a.s;
 const letters = s.setup.letters.map((l) => l.ch);
 const vowelShare = letters.filter(isVowel).length / letters.length;
 const coverage = (letters.length * LETTER_RADIUS ** 2) / CONTAIN_RADIUS ** 2;
-console.log(`bowl ${key}: ${letters.length} letters, golden "${s.setup.golden}"`);
+console.log(`bowl ${key}: ${letters.length} letters, starter word "${s.setup.starter}"`);
 console.log(`letters: ${[...letters].sort().join('')}`);
 
 check(letters.length === 70, 'letter count is 70');
@@ -152,14 +152,14 @@ check(a.centreFrac < 0.2, 'letters not piled at the centre', `${(a.centreFrac * 
 check(a.contactsPerSec > 1, 'letters collide', `${a.contactsPerSec.toFixed(1)} new contacts/s`);
 check(!!a.slowmo && Math.abs(a.slowmo.sim - 0.2) < 0.02, 'slow motion: 2s real → 0.2s sim', a.slowmo ? `${a.slowmo.sim.toFixed(3)}s sim` : '');
 check(Math.abs(s.elapsed - GAME_SECONDS) < 0.05, 'game clock runs at real time through slow motion', `${s.elapsed.toFixed(2)}s`);
-check(!!a.wordResult && a.wordResult.removed === s.setup.golden.length, 'valid word removes its letters', a.wordResult?.word);
+check(!!a.wordResult && a.wordResult.removed === s.setup.starter.length, 'valid word removes its letters', a.wordResult?.word);
 check(!!a.wordResult && a.wordResult.respawnedAfter3s === a.wordResult.removed, 'replacements spawn', `${a.wordResult?.respawnedAfter3s}/${a.wordResult?.removed}`);
 check(!!a.wordResult && a.wordResult.spawnOverlap <= 0, 'replacements never spawn inside another letter', `${a.wordResult?.spawnOverlap.toFixed(2)}px`);
-check(s.goldenFound && s.score > 1000, 'golden word bonus awarded', `score ${s.score}`);
+check(s.score === scoreWord(s.setup.starter, s.found[0].tier, 1).total, 'the starter word scores like any other word', `score ${s.score}`);
 check(a.hash === b.hash, 'deterministic: same seed + inputs → identical bowl');
 
 const other = run('2026-11-30');
-check(other.hash !== a.hash && other.s.setup.golden !== '', 'different day → different bowl', `golden "${other.s.setup.golden}"`);
+check(other.hash !== a.hash && other.s.setup.starter !== '', 'different day → different bowl', `starter word "${other.s.setup.starter}"`);
 
 console.log(failures ? `\n${failures} check(s) failed` : '\nall checks passed');
 process.exit(failures ? 1 : 0);

@@ -50,7 +50,7 @@ const score = next(host, 'score');
 guest.sendScore(420, 3);
 assert.deepEqual(await score, { type: 'score', score: 420, words: 3 });
 const final = next(guest, 'final');
-host.sendFinal({ score: 900, words: 6, longest: 'noodles', maxCombo: 2, goldenFound: false });
+host.sendFinal({ score: 900, words: 6, longest: 'noodles', maxCombo: 2, orders: 1 });
 assert.equal((await final as Extract<MatchEvent, { type: 'final' }>).result.score, 900);
 step('live scores and final results exchanged');
 

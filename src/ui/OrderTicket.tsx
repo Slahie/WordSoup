@@ -27,3 +27,16 @@ export function OrderTicket({ order, double, shown, style }: { order: string; do
     </div>
   );
 }
+
+/** Results section: a ticket for each order word served. */
+export function OrdersFulfilled({ words }: { words: readonly string[] }) {
+  return (
+    <div className="panel orders-fulfilled">
+      <div className="label">Orders fulfilled</div>
+      <div className="count">{words.length}</div>
+      {words.length > 0
+        ? <ul>{words.map((word) => <li key={word} className="order-ticket"><b>{word}</b></li>)}</ul>
+        : <p>Serve the word on the ticket to double your points!</p>}
+    </div>
+  );
+}

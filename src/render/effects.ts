@@ -125,19 +125,6 @@ export class Effects {
     return { x: Math.cos(a) * r, y: Math.sin(a) * r, t: 0, dur: rand(0.8, 1.8), vx: rand(-4, 4), color: hot[Math.floor(Math.random() * hot.length)] };
   }
 
-  goldenBurst(): void {
-    for (let i = 0; i < 70; i++) {
-      const ang = (i / 70) * Math.PI * 2;
-      const r = rand(10, BROTH_RADIUS - 6);
-      this.sparks.push({
-        x: Math.cos(ang) * r, y: Math.sin(ang) * r, t: -Math.random() * 0.5, dur: rand(0.8, 1.6), color: i % 3 ? PAL.gold : PAL.text,
-        vx: Math.cos(ang) * rand(4, 12), vy: Math.sin(ang) * rand(4, 12),
-      });
-    }
-    this.ripple(0, 0, 4, BROTH_RADIUS - 2, 1.3, PAL.gold);
-    this.ripple(0, 0, 2, BROTH_RADIUS - 20, 1.0, PAL.gold);
-  }
-
   /** simDt: world-time seconds this frame (10% during selection). intensity: 0 simmer .. 1 rolling boil. */
   /** heat: smoothed heat (combo) level, 0..5. Purely visual: it never touches the physics. */
   update(simDt: number, world: World, intensity: number, reduced: boolean, heat = 0): void {

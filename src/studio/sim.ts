@@ -35,7 +35,6 @@ export interface WordMoment {
   tier: number;
   comboLevel: number;
   comboUp: boolean;
-  golden: boolean;
   fun: boolean;
   beginFrame: number;
   frame: number; // served
@@ -128,7 +127,7 @@ export async function simulateRound(
       const cx = e.removed.reduce((s, b) => s + b.rx, 0) / e.removed.length;
       const cy = e.removed.reduce((s, b) => s + b.ry, 0) / e.removed.length;
       words.push({
-        word: e.found.word, points: e.found.points, tier: e.found.tier, comboLevel: e.comboLevel, comboUp: e.comboUp, golden: e.found.golden,
+        word: e.found.word, points: e.found.points, tier: e.found.tier, comboLevel: e.comboLevel, comboUp: e.comboUp,
         fun: !!lex.fun[lex.index.get(e.found.word) ?? -1], beginFrame, frame, timeLeft: session.timeLeft, rapid, x: cx, y: cy,
       });
     } else if (e.type === 'reject') rejects++;

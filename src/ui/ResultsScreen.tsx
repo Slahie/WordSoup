@@ -15,7 +15,7 @@ import type { DailyRecord, RecordOutcome } from '../store/progress';
 import { useSettings } from '../store/settings';
 import { useNow, type Viewport } from './hooks';
 import type { SceneLayout } from './Kitchen';
-import { PastaWord, pastaWordWidth } from './PastaWord';
+import { OrdersFulfilled } from './OrderTicket';
 import { makeShareCard, shareImage, shareText, type ShareInfo } from './share';
 import { RunShare } from './RunShare';
 import type { RunVideo } from './run-video';
@@ -152,7 +152,6 @@ export function ResultsScreen(p: Props) {
   }, [card]);
 
   const words = [...s.words].sort((a, b) => b.points - a.points);
-  const goldenScale = Math.max(2, Math.min(5, Math.floor(Math.min(p.vp.w - 60, 460) / pastaWordWidth(s.golden || 'SOUP'))));
   const unfinished = !!p.official?.unfinished && !practice;
   const leave = async (next: () => void) => {
     if (leaving) return;
@@ -203,15 +202,7 @@ export function ResultsScreen(p: Props) {
 
         {meChecked && <SaveScore onAccount={p.onAccount} />}
 
-        {s.golden && (
-          <div className="panel golden">
-            <div className="label" style={{ marginBottom: 12 }}>
-              {practice ? 'This bowl’s golden word' : 'Today’s golden word'}
-            </div>
-            <PastaWord text={s.golden} scale={goldenScale} state={s.goldenFound ? 'gold' : 'normal'} animate={s.goldenFound} />
-            <div className={`state ${s.goldenFound ? 'found' : 'missed'}`}>{s.goldenFound ? 'FOUND IT! +1000' : 'NOT FOUND THIS TIME'}</div>
-          </div>
-        )}
+        {s.orders && <OrdersFulfilled words={s.orders} />}
 
         <div className="panel table">
           <Row k="Words served" v={String(s.words.length)} />
@@ -233,7 +224,6 @@ export function ResultsScreen(p: Props) {
                 <div key={w.word} className={`t${w.tier}`}>
                   <span>
                     {w.word}
-                    {w.golden ? ' ★' : ''}
                   </span>
                   <span>{w.points}</span>
                 </div>

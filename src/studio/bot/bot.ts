@@ -12,8 +12,8 @@ import { NORMAL_SCORE_CAP, approachTime, effectiveProfile, legTime, type BotConf
 
 // The Soup Studio bot. It sees what a player sees (letter positions and motion,
 // the score, the clock, the heat meter) and plays with a cursor, through the
-// same SelectionInput hit-testing as a mouse. It never reads the hidden Golden
-// Word or the upcoming replacement letters.
+// same SelectionInput hit-testing as a mouse. It never reads the bowl's
+// starter word or the upcoming replacement letters.
 
 /** The slice of SelectionInput the bot uses (so a recorder can sit in between). */
 export interface InputLike {
