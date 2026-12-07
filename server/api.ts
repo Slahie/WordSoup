@@ -29,6 +29,8 @@ const hex = (value: ArrayBuffer) => Array.from(new Uint8Array(value), (b) => b.t
 /** 'internal' comes from a browser an administrator has used; it keeps that account out of the stats. */
 const sources = new Set(['direct', 'search', 'social', 'referral', 'internal']);
 const errorCodes = new Set(['dictionary', 'replay_send', 'ranked_start', 'game_runtime']);
+/** How a ranked bowl can stop counting before it ends (mirrors ws_left). */
+const leaveReasons = new Set(['quit', 'paused', 'hidden', 'closed']);
 const buyErrors: Record<string, [number, string]> = {
   poor: [409, 'You need more croutons for that upgrade.'],
   unknown: [400, 'Choose an upgrade.'],
@@ -36,7 +38,7 @@ const buyErrors: Record<string, [number, string]> = {
 /** Point-earning extra bowls per player per day, for each kind. */
 export const BONUS_CAP = 10;
 const readRoutes = ['profile', 'admin', 'around'];
-const writeRoutes = ['start', 'finish', 'bonus', 'bonusfinish', 'username', 'moderate', 'error', 'share-run', 'buy'];
+const writeRoutes = ['start', 'finish', 'bonus', 'bonusfinish', 'username', 'moderate', 'error', 'share-run', 'buy', 'left'];
 /** Every route this API serves. The Pages Function forwards these and nothing else, so a new route needs no second list. */
 export const ROUTES: ReadonlySet<string> = new Set(['leaderboard', 'watch', ...readRoutes, ...writeRoutes]);
 const periods = ['daily', 'weekly', 'all', 'skill', 'points'];
@@ -237,9 +239,9 @@ export function makeApi(config: ApiConfig, requestUpstream = fetch) {
         return response(await rpc('around', { p_player: user.id, p_day: day, p_period: period }));
       }
       if (route === 'admin') {
-        const admin = await rpc('admin', { p_actor: user.id, p_day: day });
+        const admin = await rpc<object | null>('admin', { p_actor: user.id, p_day: day });
         if (!admin) throw new HttpError(403, 'forbidden', 'Administrators only.');
-        return response(admin);
+        return response({ ...admin, unfinished: await rpc('unfinished', { p_day: day }) });
       }
       const body = await readBody(request);
       if (route === 'share-run') return await shareRun(body, user.id);
@@ -309,6 +311,15 @@ export function makeApi(config: ApiConfig, requestUpstream = fetch) {
         if (failure) throw new HttpError(failure[0], kitchen.status === 'unknown' ? 'params' : 'buy', failure[1]);
         const { status: _, ...state } = kitchen;
         return response(state);
+      }
+      if (route === 'left') {
+        const second = Number(body.second);
+        if (typeof body.id !== 'string' || !uuid.test(body.id) || !leaveReasons.has(String(body.reason)) ||
+            !Number.isInteger(second) || second < 0 || second > 90) {
+          throw new HttpError(400, 'params', 'Invalid report.');
+        }
+        await rpc('left', { p_player: user.id, p_run: body.id, p_reason: body.reason, p_second: second });
+        return response({ ok: true });
       }
       if (route === 'error') {
         if (typeof body.code !== 'string' || !errorCodes.has(body.code)) throw new HttpError(400, 'params', 'Invalid error code.');

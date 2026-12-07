@@ -39,10 +39,13 @@ export interface PlayerProfile {
   kitchen?: KitchenState;
   history: { day: string; score: number; points?: number | null; summary: { wordCount: number; longest: string; maxCombo: number; goldenFound: boolean } }[];
 }
+/** What stopped a ranked bowl from counting. */
+export type LeaveReason = 'quit' | 'paused' | 'hidden' | 'closed';
 export interface AdminReport {
   dau: number; mau: number; totalBowls?: number; newPlayers: number; returning: number; started: number; completed: number;
   averageDuration: number | null; conversion: number | null; retention: Record<string, number> | null;
   sources: Record<string, number>; scores: Record<string, number>; errors: Record<string, number>;
+  unfinished?: { reason: LeaveReason | 'check' | 'unknown'; from: number | null; total: number }[];
   flags: { id: string; day: string; username: string; score: number | null; flag: string; status: string }[];
 }
 
@@ -157,6 +160,7 @@ export async function startRanked(signal: AbortSignal): Promise<Ticket> {
     try {
       const ticket = await api<Omit<Ticket, 'player'>>('start', { session, signal, body });
       startKey = undefined;
+      ticketToken = session.access_token;
       return { ...ticket, player: session.user.id };
     } catch (error) {
       const transient = !(error instanceof ApiError) || (error.status >= 500 && error.code !== 'unconfigured');
@@ -166,6 +170,15 @@ export async function startRanked(signal: AbortSignal): Promise<Ticket> {
   }
 }
 let startKey: string | undefined;
+let ticketToken = '';
+
+/** Notes why a ranked bowl stopped counting. Sent at once with the start's token: a closing page can't wait for a session lookup. */
+export function reportLeft(ticket: Ticket, reason: LeaveReason, second: number): void {
+  void fetch('/api/left', {
+    method: 'POST', keepalive: true, headers: { Authorization: `Bearer ${ticketToken}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ id: ticket.id, reason, second }),
+  }).catch(() => { /* statistics only */ });
+}
 
 /** Ask for an extra point-earning bowl. A 1v1 guest passes the host's signed seed. */
 export async function startBonus(kind: 'practice' | 'versus', signal?: AbortSignal, shared?: { seed: number; sig: string }): Promise<BonusTicket> {

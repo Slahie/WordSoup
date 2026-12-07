@@ -759,6 +759,30 @@ button {
   margin: 0 0 4px;
 }
 
+/* ---------- Small popups ---------- */
+
+.popup {
+  width: min(400px, calc(100vw - 32px));
+  max-height: calc(100dvh - 24px);
+  margin: auto;
+  border: 0;
+  overflow-y: auto;
+  background: #16120d;
+  color: var(--text);
+  font-size: 18px;
+  line-height: 1.35;
+  text-align: center;
+}
+.popup::backdrop { background: #0c0a07d9; }
+.popup h2 { margin: 4px 0 14px; font-family: var(--pixel); font-size: 16px; color: var(--pasta); }
+.popup p { margin: 0 0 14px; }
+.popup .btn { width: 100%; justify-content: center; margin-top: 10px; }
+.cover { z-index: 30; } /* over the banners and word popups */
+.cover .panel { width: min(340px, calc(100% - 16px)); }
+.cover .btn { white-space: nowrap; }
+.cover .btn-primary { padding-inline: 12px; font-size: 13px; }
+.cover .panel p { margin: 0; }
+
 /* ---------- Modal menu ---------- */
 
 .modal {

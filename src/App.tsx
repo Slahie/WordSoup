@@ -6,7 +6,7 @@ import type { RunSummary } from './game/session';
 import type { ReplayEvent } from './game/ranked';
 import {
   ApiError, CaptchaCancelled, hasPendingResult, onPendingChange, onlineEnabled, preserveResult, reportError, sendPending,
-  startBonus, startRanked,
+  reportLeft, startBonus, startRanked,
   type BonusTicket, type Ticket,
 } from './online/client';
 import { readAuthReturn } from './online/auth-flow';
@@ -14,6 +14,7 @@ import {
   currentStreak, getDailyRecord, markDailyStarted, personalBest, recordDaily, type RecordOutcome,
 } from './store/progress';
 import { useSettings } from './store/settings';
+import { FirstBowlDialog, firstBowlSeen } from './ui/FirstBowlDialog';
 import { GameScreen, gameBowlFit } from './ui/GameScreen';
 import { useViewport, type Viewport } from './ui/hooks';
 import { KitchenBackground, sameLayout, type SceneLayout } from './ui/Kitchen';
@@ -64,6 +65,7 @@ export default function App() {
   const [focusName, setFocusName] = useState(false);
   const [kitchenOpen, setKitchenOpen] = useState(false);
   const [starting, setStarting] = useState(false);
+  const [firstBowl, setFirstBowl] = useState(false);
   const startRequest = useRef<AbortController | null>(null);
   const [restoring, setRestoring] = useState(false);
   const [lobbyOpen, setLobbyOpen] = useState(false);
@@ -219,9 +221,10 @@ export default function App() {
       play('practice', dateKey, undefined, record?.seed);
     }
   };
-  const start = async () => {
+  const start = async (explained = false) => {
     if (starting) return;
     if (!onlineEnabled || !navigator.onLine) { play(record ? 'practice' : 'daily'); return; }
+    if (!explained && !record && !firstBowlSeen()) { setFirstBowl(true); return; }
     audio.unlock();
     const request = new AbortController();
     startRequest.current = request;
@@ -237,7 +240,7 @@ export default function App() {
         setStarting(false);
         await practice();
       } else {
-        showToast('Online play is unavailable. Starting an unranked bowl.');
+        showToast('Can’t reach the leaderboard. This bowl is just for fun.');
         void reportError('ranked_start');
         play(record ? 'practice' : 'daily');
       }
@@ -280,7 +283,7 @@ export default function App() {
     if (ticket && events) preserveResult(ticket, events);
     setScreen({ name: 'results', mode, day, summary, outcome, fresh: true, seed, video, ticket: events ? ticket : undefined,
       bonus: bonus?.id && events ? bonus : undefined, events: bonus?.id ? events : undefined,
-      rankingNote: ticket && !events ? 'This run was interrupted. The score is saved on this device.' : undefined });
+      rankingNote: ticket && !events ? 'This score isn’t on the leaderboard because the game was paused or left early. You get a new try tomorrow!' : undefined });
   };
 
   const scale = pixelScale(vp);
@@ -323,6 +326,7 @@ export default function App() {
           upgrades={screen.mode === 'practice' ? screen.bonus?.upgrades : undefined}
           onStarted={(empty) => screen.mode === 'daily' && markDailyStarted(screen.day, bowlNumber(screen.day), empty, screen.seed)}
           onFinish={(summary, events, video) => finish(screen, summary, events, video)}
+          onLeave={(reason, second) => { if (screen.ticket) reportLeft(screen.ticket, reason, second); }}
           onQuit={(summary, started) => {
             if (screen.mode === 'daily' && started) finish(screen, summary);
             else setScreen({ name: 'title' });
@@ -401,6 +405,8 @@ export default function App() {
         />
       )}
 
+      {firstBowl && !studioOpen && <FirstBowlDialog onClose={() => setFirstBowl(false)}
+        onPlay={() => { setFirstBowl(false); void start(true); }} />}
       {menu && !studioOpen && <Menu initialTab={menu} onClose={() => setMenu(null)} />}
       {online && !studioOpen && <Suspense fallback={<DialogLoader />}>
         <OnlineDialog screen={online} bowl={bowl} authReturn={authReturn} focusName={focusName} onClose={() => {

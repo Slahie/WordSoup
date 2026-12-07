@@ -4,6 +4,7 @@ import type { Dictionary } from '../game/dictionary';
 import { dailySeed } from '../game/daily';
 import { HUD_GAP_RATIO, SoupEngine, bowlScale, fitGameBowl } from '../game/engine';
 import type { ReplayEvent } from '../game/ranked';
+import type { LeaveReason } from '../online/client';
 import { BOWL_CX, BOWL_CY, RIM_OUTER_RADIUS, comboMultiplier } from '../game/rules';
 import { CROUTON_POINTS, croutonsSoFar, type Upgrades } from '../game/upgrades';
 import { GameSession, type RunSummary, type SessionEvent, type WordStatus } from '../game/session';
@@ -103,6 +104,8 @@ interface Props {
   onStarted: (empty: RunSummary) => void;
   onFinish: (summary: RunSummary, events?: ReplayEvent[], video?: RunVideo) => void;
   onQuit: (summary: RunSummary, started: boolean) => void;
+  /** A ranked bowl stopped counting, this many seconds in. */
+  onLeave?: (reason: LeaveReason, second: number) => void;
   onLayout: (l: SceneLayout) => void;
   /** Live 1v1 opponent. The clock can't be paused in a match. */
   versus?: { name: string; score: number; left: boolean };
@@ -167,12 +170,14 @@ export function GameScreen(p: Props) {
   const wrapRef = useRef<HTMLDivElement>(null);
   const engineRef = useRef<SoupEngine | null>(null);
   const rankInterrupted = useRef(false);
+  const leftAt = useRef<number | null>(null);
   const [interrupted, setInterrupted] = useState(false);
   const hud = useMemo(() => new HudStore(p.dict), [p.dict]);
   const snap = useSyncExternalStore(hud.subscribe, hud.get);
   const [stage, setStage] = useState<'ready' | 'playing' | 'over'>('ready');
   const [paused, setPaused] = useState(false);
   const [forfeit, setForfeit] = useState(false);
+  const [pauseWarning, setPauseWarning] = useState(false);
   const [popups, setPopups] = useState<Popup[]>([]);
   const [banner, setBanner] = useState<Banner | null>(null);
   const [feedback, setFeedback] = useState<Feedback | null>(null);
@@ -202,6 +207,13 @@ export function GameScreen(p: Props) {
   const beside = (p.vp.w - css) / 2 - 150;
   const ticketStyle = landscape || beside < 0 ? undefined : { left: beside / 1.4, top: (top + 56) / 1.4, zoom: 1.4 };
 
+  // The first interruption is what voids the bowl. Quitting or closing straight from it (the clock hasn't moved) replaces it.
+  const leave = (reason: LeaveReason) => {
+    const elapsed = engineRef.current?.session.elapsed;
+    if (!props.current.ranked || elapsed === undefined || (leftAt.current !== null && leftAt.current !== elapsed)) return;
+    leftAt.current = elapsed;
+    props.current.onLeave?.(reason, Math.min(90, Math.floor(elapsed)));
+  };
   const say = (text: string, kind: Feedback['kind']) => setFeedback({ id: uid++, text, kind });
   const shout = (b: BannerModel) => setBanner({ id: uid++, ...b });
 
@@ -255,6 +267,7 @@ export function GameScreen(p: Props) {
           video = recording?.stop();
           setStage('over');
           setForfeit(false);
+          setPauseWarning(false);
           shout(TIMES_UP_BANNER);
           timers.push(window.setTimeout(() => {
             const trace = eng.ranked && !rankInterrupted.current && !eng.ranked.overflow ? eng.ranked.events : undefined;
@@ -286,13 +299,17 @@ export function GameScreen(p: Props) {
         if (eng.ranked && props.current.ranked) {
           rankInterrupted.current = true;
           setInterrupted(true);
+          leave('hidden');
         }
         session.setPaused(true);
         recording?.frame(true);
+        setPauseWarning(false);
         setPaused(true);
       }
     };
+    const onClose = () => leave('closed');
     document.addEventListener('visibilitychange', onVis);
+    window.addEventListener('pagehide', onClose);
 
     return () => {
       timers.forEach(clearTimeout);
@@ -303,6 +320,7 @@ export function GameScreen(p: Props) {
       audio.setIntensity(0); // the song itself carries on, into the results and the menu
       audio.stopAmbient();
       document.removeEventListener('visibilitychange', onVis);
+      window.removeEventListener('pagehide', onClose);
     };
   }, [p.mode, p.dateKey, p.dict, p.seed, p.ranked, p.earning, p.upgrades, hud]);
 
@@ -321,7 +339,8 @@ export function GameScreen(p: Props) {
       if (e.key !== 'Escape') return;
       if (p.versus) setForfeit((f) => !f && stage === 'playing');
       else if (paused) resume();
-      else pause();
+      else if (pauseWarning) setPauseWarning(false);
+      else askPause();
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
@@ -347,9 +366,16 @@ export function GameScreen(p: Props) {
     if (engine.ranked && p.ranked) {
       rankInterrupted.current = true;
       setInterrupted(true);
+      leave('paused');
     }
     s.setPaused(true);
+    setPauseWarning(false);
     setPaused(true);
+  };
+  /** Pausing costs a leaderboard bowl its place, so ask first. The clock keeps running and the bowl is covered. */
+  const askPause = () => {
+    if (p.ranked && !rankInterrupted.current) setPauseWarning(stage === 'playing');
+    else pause();
   };
   const resume = () => {
     engineRef.current?.session.setPaused(false);
@@ -359,6 +385,7 @@ export function GameScreen(p: Props) {
     const s = engineRef.current?.session;
     if (!s) return;
     const started = s.status !== 'ready';
+    leave('quit');
     s.abandon();
     p.onQuit(s.summary(), started);
   };
@@ -367,8 +394,8 @@ export function GameScreen(p: Props) {
     ? `${p.versus.name} left · You win`
     : `VS ${p.versus.name} · ${p.versus.score.toLocaleString()}`);
   const upgraded = !!p.upgrades && Object.values(p.upgrades).some((level) => level > 0);
-  const unrankedStatus = upgraded ? 'Kitchen upgrades on' : p.earning ? null : 'Unranked bowl';
-  const bowlStatus = versusText || (p.ranked && !interrupted ? 'Ranked bowl' : unrankedStatus);
+  const unrankedStatus = upgraded ? 'Kitchen upgrades on' : p.earning ? null : 'Just for fun';
+  const bowlStatus = versusText || (p.ranked && !interrupted ? 'Leaderboard bowl' : unrankedStatus);
   const paying = p.pays && !interrupted;
   const heat = snap.combo;
   const flames = Math.min(5, heat); // a Hot Pepper takes the number past five flames
@@ -386,7 +413,7 @@ export function GameScreen(p: Props) {
             <Icon name="pause" />
           </button>
         ) : (
-          <button className="btn btn-icon" aria-label="Pause" onClick={pause} disabled={stage !== 'playing'}>
+          <button className="btn btn-icon" aria-label="Pause" onClick={askPause} disabled={stage !== 'playing'}>
             <Icon name="pause" />
           </button>
         )}
@@ -443,16 +470,30 @@ export function GameScreen(p: Props) {
             </div>
           </div>
         )}
+        {pauseWarning && stage === 'playing' && (
+          <div className="cover">
+            <div className="panel" role="alertdialog" aria-labelledby="pause-title" aria-describedby="pause-text">
+              <h2 id="pause-title">PAUSE?</h2>
+              <p id="pause-text">The timer is still going! If you pause, this score won’t go on the leaderboard.</p>
+              <button className="btn btn-primary" onClick={() => setPauseWarning(false)} autoFocus>
+                <Icon name="play" /> Keep playing
+              </button>
+              <button className="btn" onClick={pause}>
+                Pause anyway
+              </button>
+            </div>
+          </div>
+        )}
         {paused && (
           <div className="cover">
             <div className="panel">
               <h2>PAUSED</h2>
-              {p.ranked && interrupted && <p>This bowl will continue unranked.</p>}
+              {p.ranked && interrupted && <p>The game stopped, so this score won’t go on the leaderboard or earn points. You can still finish for fun!</p>}
               <button className="btn btn-primary" onClick={resume} autoFocus>
                 <Icon name="play" /> Resume
               </button>
               <button className="btn" onClick={quit}>
-                {p.mode === 'daily' ? 'End game (score counts)' : 'Quit to menu'}
+                {p.mode === 'daily' ? 'End game' : 'Quit to menu'}
               </button>
             </div>
           </div>

@@ -201,7 +201,7 @@ export function ResultsScreen(p: Props) {
             {rankError ? <p>{rankError}</p> : <Loader label="Checking your score…" />}
             {rankError && rankRetry && <button className="btn" onClick={() => { void verify(); }}>Retry verification</button>}
           </> : <p>{p.rankingNote || (unfinished ? 'This bowl was left unfinished.' : practice
-            ? 'Practice bowl · Unranked' : p.fresh ? 'Unranked · Score saved on this device.' :
+            ? 'Practice bowl · Just for fun' : p.fresh ? 'Not on the leaderboard · Score saved on this device.' :
               'Score saved on this device. Ranked history is available in Account.')}</p>}
           <button className="btn" onClick={p.onLeaderboard}>Leaderboard</button>
         </div>

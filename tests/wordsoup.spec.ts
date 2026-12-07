@@ -77,6 +77,7 @@ test('Slahie Studios credits, canonical pages and production isolation', async (
 });
 
 test('mobile layout and unreachable API allow an unranked game without signing in', async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem('wordsoup:first-bowl', '1'));
   await page.setViewportSize({ width: 320, height: 640 });
   const cdp = await page.context().newCDPSession(page);
   await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 1 });
@@ -98,7 +99,7 @@ test('mobile layout and unreachable API allow an unranked game without signing i
   await expect(page.locator('.bowl-tag')).toHaveText(/^#\d{3}$/);
   await page.screenshot({ path: 'test-results/title-320.png' });
   await start.click();
-  await expect(page.getByText('Unranked bowl', { exact: true })).toBeVisible();
+  await expect(page.getByText('Just for fun', { exact: true })).toBeVisible();
   await expect(page.getByRole('timer')).toBeVisible();
   expect(signUps).toBe(0);
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
@@ -333,6 +334,7 @@ test('a session video can be trimmed, saved, downloaded and put back', async ({ 
 });
 
 test('guest ranked result retries after a connection failure and shows the server score', async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem('wordsoup:first-bowl', '1'));
   let guests = 0, submissions = 0;
   let online = true;
   let recordedScore = 0;
@@ -370,7 +372,7 @@ test('guest ranked result retries after a connection failure and shows the serve
   const start = page.getByRole('button', { name: 'Start cooking' });
   await expect(start).toBeVisible();
   await start.evaluate((button: HTMLButtonElement) => button.click());
-  await expect(page.getByText('Ranked bowl', { exact: true })).toBeVisible();
+  await expect(page.getByText('Leaderboard bowl', { exact: true })).toBeVisible();
   await page.clock.runFor(1400);
 
   await dragFirstWord(page, seed);
@@ -405,7 +407,71 @@ test('guest ranked result retries after a connection failure and shows the serve
   await expect(page.getByRole('button', { name: 'Enable ads' })).toHaveCount(0);
 });
 
+test('a ranked bowl that stops counting reports why', async ({ page }) => {
+  let starts = 0;
+  await page.setViewportSize({ width: 320, height: 568 });
+  const reports: { id: string; reason: string; second: number }[] = [];
+  await page.route('https://auth.wordsoup.test/**', (route) => route.fulfill({ json: route.request().url().includes('/signup')
+    ? { user: account, access_token: testJwt, refresh_token: 'test-refresh-token', expires_in: 3600, token_type: 'bearer' } : account }));
+  await page.route('**/api/**', (route) => {
+    const url = route.request().url();
+    if (url.endsWith('/start')) { starts++; return route.fulfill({ json: { id: ticket, seed, day: '2026-12-01', rules: 2002 } }); }
+    if (url.includes('/profile')) return route.fulfill({ json: {
+      username: 'soup_taster', registered: false, games: 0, words: 0, best: 0, division: null, rating: null, admin: false, history: [],
+    } });
+    if (!url.endsWith('/left')) return route.fulfill({ json: { rows: [], more: false } });
+    expect(route.request().headers().authorization).toBe(`Bearer ${testJwt}`);
+    reports.push(route.request().postDataJSON());
+    return route.fulfill({ json: { ok: true } });
+  });
+  const begin = async (first = false) => {
+    await page.goto('/');
+    await page.getByRole('button', { name: /^(Start cooking|Play)$/ }).click();
+    if (first) {
+      // A newcomer is told how the daily works before its one try is used.
+      await expect(page.getByRole('heading', { name: 'TODAY’S BOWL' })).toBeVisible();
+      expect(starts).toBe(0);
+      await page.screenshot({ path: 'test-results/first-bowl-320.png' });
+      await page.getByRole('button', { name: 'Let’s cook' }).click();
+    }
+    await expect(page.getByText('Leaderboard bowl', { exact: true })).toBeVisible();
+    await page.waitForTimeout(2000);
+  };
+  const reasons = () => reports.map((report) => report.reason);
+  await begin(true);
+  // Reaching for pause only warns: nothing is lost until the player confirms.
+  await page.getByRole('button', { name: 'Pause' }).click();
+  await expect(page.getByText(/The timer is still going/)).toBeVisible();
+  await page.screenshot({ path: 'test-results/pause-warning-320.png' });
+  await page.getByRole('button', { name: 'Keep playing' }).click();
+  await expect(page.getByText('Leaderboard bowl', { exact: true })).toBeVisible();
+  expect(reports).toEqual([]);
+  await page.getByRole('button', { name: 'Pause' }).click();
+  await page.getByRole('button', { name: 'Pause anyway' }).click();
+  await expect(page.getByText(/You can still finish for fun/)).toBeVisible();
+  await page.screenshot({ path: 'test-results/paused-320.png' });
+  await page.getByRole('button', { name: 'End game' }).click();
+  await expect(page.getByText(/You get a new try tomorrow/)).toBeVisible();
+  await page.screenshot({ path: 'test-results/left-early-320.png' });
+  await expect.poll(reasons).toEqual(['paused', 'quit']);
+  expect(reports[0].id).toBe(ticket);
+  expect(reports[1].second).toBe(reports[0].second);
+  // Playing on after a pause keeps the pause as the reason, even if the page is closed later.
+  await begin();
+  await page.keyboard.press('Escape');
+  await page.getByRole('button', { name: 'Pause anyway' }).click();
+  await page.keyboard.press('Escape');
+  await page.waitForTimeout(300);
+  await page.evaluate(() => window.dispatchEvent(new Event('pagehide')));
+  await page.waitForTimeout(300);
+  expect(reasons()).toEqual(['paused', 'quit', 'paused']);
+  await begin();
+  await page.evaluate(() => window.dispatchEvent(new Event('pagehide')));
+  await expect.poll(reasons).toEqual(['paused', 'quit', 'paused', 'closed']);
+});
+
 test('practice bowls come from the server and earn verified lifetime points', async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem('wordsoup:first-bowl', '1'));
   const bonusId = 'cccccccc-3333-4333-8333-333333333333';
   const bonusSeed = 2894711235;
   let verified = 0;

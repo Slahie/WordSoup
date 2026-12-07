@@ -135,7 +135,7 @@ try {
     grant insert on storage.objects to anon, authenticated;`);
   for (const id of Object.values(players)) await db.query('insert into auth.users values ($1)', [id]);
   const backfill = readFileSync(new URL('../supabase/migrations/202612020002_backfill_lifetime.sql', import.meta.url), 'utf8');
-  for (const migration of ['202612010001_wordsoup.sql', '202612020001_lifetime_points.sql', '202612020003_run_clips.sql', '202612030001_start_retry_and_bonus_moderation.sql', '202612060001_croutons.sql', '202612060002_golden_letters.sql', '202612060003_endless_upgrades.sql', '202612070001_player_stats.sql']) {
+  for (const migration of ['202612010001_wordsoup.sql', '202612020001_lifetime_points.sql', '202612020003_run_clips.sql', '202612030001_start_retry_and_bonus_moderation.sql', '202612060001_croutons.sql', '202612060002_golden_letters.sql', '202612060003_endless_upgrades.sql', '202612070001_player_stats.sql', '202612070002_unfinished_runs.sql']) {
     await db.exec(readFileSync(new URL(`../supabase/migrations/${migration}`, import.meta.url), 'utf8'));
   }
   await db.exec('set role authenticated');
@@ -369,6 +369,23 @@ try {
   assert.equal(admin.completed, 1);
   assert.equal(admin.flags[0].id, second.id);
   {
+    // Why b's ranked bowl never finished. A quit replaces the pause before it, and nothing replaces a quit.
+    await db.exec('begin');
+    await db.query("update word_soup.runs set status = 'issued', claimed_at = null, flag = null where id = $1", [second.id]);
+    const left = (player: string, reason: string, at: number) => request('left', player, { id: second.id, reason, second: at });
+    const unfinished = async () => (await (await request('admin', 'c')).json()).unfinished;
+    assert.deepEqual(await unfinished(), [], 'a fresh ticket may still finish');
+    assert.equal((await left('b', 'bored', 5)).status, 400);
+    assert.equal((await left('b', 'quit', 91)).status, 400);
+    assert.equal((await left('a', 'quit', 5)).status, 200);
+    assert.deepEqual(await unfinished(), [], 'only the run’s own player can report it');
+    for (const reason of ['paused', 'quit', 'hidden']) assert.equal((await left('b', reason, 12)).status, 200);
+    assert.deepEqual(await unfinished(), [{ reason: 'quit', from: 10, total: 1 }]);
+    await db.query("update word_soup.runs set left_reason = null, left_second = null, issued_at = now() - interval '21 minutes' where id = $1", [second.id]);
+    assert.deepEqual(await unfinished(), [{ reason: 'unknown', from: null, total: 1 }]);
+    await db.query('update word_soup.runs set claimed_at = now() where id = $1', [second.id]);
+    assert.deepEqual(await unfinished(), [{ reason: 'check', from: null, total: 1 }]);
+    await db.exec('rollback');
     // b started a ranked bowl but never finished one, so only a is active.
     assert.deepEqual([admin.dau, admin.mau, admin.totalBowls], [1, 1, 2], 'active players have a verified bowl');
     await db.exec('begin');

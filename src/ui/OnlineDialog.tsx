@@ -309,6 +309,12 @@ function nextDivision(rating: number): string {
   return `${remaining.toLocaleString()} rating points to ${tier[1]}.`;
 }
 
+const leaveLabels = {
+  quit: 'Quit', paused: 'Paused', hidden: 'Switched away', closed: 'Closed the page', check: 'Score check failed', unknown: 'Unknown',
+};
+/** Seconds into the bowl, by the start of each range. */
+const leaveTimes: Record<number, string> = { 0: '0–9 s', 10: '10–29 s', 30: '30–59 s', 60: '60–90 s' };
+
 function Admin({ session, close }: { session: Session; close: () => void }) {
   const [report, setReport] = useState<AdminReport | null>(null);
   const [status, setStatus] = useState('');
@@ -346,6 +352,8 @@ function Admin({ session, close }: { session: Session; close: () => void }) {
       <MetricGroup label="Retention" values={report.retention ?? {}} suffix="%" />
       <MetricGroup label="Traffic sources" values={report.sources} />
       <MetricGroup label="Score distribution (500-point buckets)" values={report.scores} />
+      <MetricGroup label="Unfinished ranked bowls (7 days)" values={Object.fromEntries((report.unfinished ?? []).map((row) =>
+        [leaveLabels[row.reason] + (row.from == null ? '' : `, ${leaveTimes[row.from]}`), row.total]))} />
       <MetricGroup label="Application errors" values={report.errors} />
       <h3>Flagged results</h3>
       {report.flags.length === 0 && <p>No flagged results.</p>}
