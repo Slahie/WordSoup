@@ -42,6 +42,8 @@ For a full local backend, install the Supabase CLI and run Docker Desktop or ano
 insert into word_soup.admins(player_id) values ('OWNER-AUTH-USER-UUID');
 ```
 
+Administrators are left out of the player metrics, and so is any account that starts a bowl in a browser where an administrator has signed in. To leave out another account, such as an old test guest, run `insert into word_soup.internal_players(player_id) values ('PLAYER-UUID') on conflict do nothing;`.
+
 ## 3. Cloudflare Pages, GitHub, and private staging
 
 1. Open Cloudflare **Workers & Pages** and use a Direct Upload project for staging. The CLI creates the project without uploading a build.

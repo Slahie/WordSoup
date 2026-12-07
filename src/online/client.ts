@@ -40,7 +40,7 @@ export interface PlayerProfile {
   history: { day: string; score: number; points?: number | null; summary: { wordCount: number; longest: string; maxCombo: number; goldenFound: boolean } }[];
 }
 export interface AdminReport {
-  dau: number; mau: number; newPlayers: number; returning: number; started: number; completed: number;
+  dau: number; mau: number; totalBowls?: number; newPlayers: number; returning: number; started: number; completed: number;
   averageDuration: number | null; conversion: number | null; retention: Record<string, number> | null;
   sources: Record<string, number>; scores: Record<string, number>; errors: Record<string, number>;
   flags: { id: string; day: string; username: string; score: number | null; flag: string; status: string }[];
@@ -128,7 +128,11 @@ export async function publishRunVideo(id: string, file: File): Promise<string> {
   return new URL(result.path, location.origin).href;
 }
 
+/** Set once an administrator's profile loads here, so guest play in the owner's browsers stays out of the stats. */
+const internalKey = 'wordsoup:internal';
+
 function trafficSource() {
+  try { if (localStorage.getItem(internalKey)) return 'internal'; } catch { /* storage is blocked */ }
   if (!document.referrer) return 'direct';
   const host = new URL(document.referrer).hostname.toLowerCase();
   if (host === location.hostname) return 'direct';
@@ -277,7 +281,11 @@ export interface Around {
   rows: { rank: number; pos: number; username: string; value: number; points: number; me: boolean }[];
 }
 export const getAround = (session: Session, period: 'daily' | 'points') => api<Around | null>(`around?period=${period}`, { session });
-export const getProfile = (session: Session, offset: number) => api<PlayerProfile>(`profile?offset=${offset}`, { session });
+export async function getProfile(session: Session, offset: number): Promise<PlayerProfile> {
+  const profile = await api<PlayerProfile>(`profile?offset=${offset}`, { session });
+  if (profile.admin) try { localStorage.setItem(internalKey, '1'); } catch { /* storage is blocked */ }
+  return profile;
+}
 export const setUsername = (session: Session, name: string) => api<{ username: string }>('username', { session, body: { name } });
 /** Buys the next level of an upgrade with croutons. */
 export async function buyUpgrade(upgrade: UpgradeId): Promise<KitchenState> {

@@ -335,9 +335,11 @@ function Admin({ session, close }: { session: Session; close: () => void }) {
     {status && <p role="status">{status}</p>}
     {!report ? (status ? <p>Report unavailable.</p> : <Loader label="Loading administration…" />) : <>
       <h3>Online activity</h3>
+      <p>Active players finished a verified bowl. Your own accounts are left out.</p>
       <dl className="online-metrics">{[
         ['Daily active', format(report.dau)], ['Monthly active', format(report.mau)], ['New today', format(report.newPlayers)],
-        ['Returning today', format(report.returning)], ['Bowls started', format(report.started)], ['Bowls verified', format(report.completed)],
+        ['Returning today', format(report.returning)], ['Total bowls', report.totalBowls == null ? '—' : format(report.totalBowls)],
+        ['Ranked started today', format(report.started)], ['Ranked verified today', format(report.completed)],
         ['Average ranked duration', report.averageDuration == null ? '—' : `${report.averageDuration} s`],
         ['30-day account conversion', report.conversion == null ? '—' : `${report.conversion}%`],
       ].map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>

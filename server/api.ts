@@ -26,7 +26,8 @@ const MAX_BODY = 1_200_000;
 const uuid = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i;
 const encode = (value: string) => new TextEncoder().encode(value);
 const hex = (value: ArrayBuffer) => Array.from(new Uint8Array(value), (b) => b.toString(16).padStart(2, '0')).join('');
-const sources = new Set(['direct', 'search', 'social', 'referral']);
+/** 'internal' comes from a browser an administrator has used; it keeps that account out of the stats. */
+const sources = new Set(['direct', 'search', 'social', 'referral', 'internal']);
 const errorCodes = new Set(['dictionary', 'replay_send', 'ranked_start', 'game_runtime']);
 const buyErrors: Record<string, [number, string]> = {
   poor: [409, 'You need more croutons for that upgrade.'],

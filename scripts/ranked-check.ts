@@ -135,7 +135,7 @@ try {
     grant insert on storage.objects to anon, authenticated;`);
   for (const id of Object.values(players)) await db.query('insert into auth.users values ($1)', [id]);
   const backfill = readFileSync(new URL('../supabase/migrations/202612020002_backfill_lifetime.sql', import.meta.url), 'utf8');
-  for (const migration of ['202612010001_wordsoup.sql', '202612020001_lifetime_points.sql', '202612020003_run_clips.sql', '202612030001_start_retry_and_bonus_moderation.sql', '202612060001_croutons.sql', '202612060002_golden_letters.sql', '202612060003_endless_upgrades.sql']) {
+  for (const migration of ['202612010001_wordsoup.sql', '202612020001_lifetime_points.sql', '202612020003_run_clips.sql', '202612030001_start_retry_and_bonus_moderation.sql', '202612060001_croutons.sql', '202612060002_golden_letters.sql', '202612060003_endless_upgrades.sql', '202612070001_player_stats.sql']) {
     await db.exec(readFileSync(new URL(`../supabase/migrations/${migration}`, import.meta.url), 'utf8'));
   }
   await db.exec('set role authenticated');
@@ -368,6 +368,21 @@ try {
   assert.equal(admin.started, 2);
   assert.equal(admin.completed, 1);
   assert.equal(admin.flags[0].id, second.id);
+  {
+    // b started a ranked bowl but never finished one, so only a is active.
+    assert.deepEqual([admin.dau, admin.mau, admin.totalBowls], [1, 1, 2], 'active players have a verified bowl');
+    await db.exec('begin');
+    await db.query('select word_soup.touch_player($1, true, $2::date, $3)', [players.c, day, 'direct']);
+    await db.query(`insert into word_soup.runs(player_id, day, seed, rules, status, score) values ($1, $2::date, 1, 1, 'verified', 900)`, [players.c, day]);
+    const own = await (await request('admin', 'c')).json();
+    assert.deepEqual(own, admin, 'the administrator playing changes no metric');
+    assert.equal((await request('bonus', 'a', { version: RANKED_VERSION, kind: 'practice', source: 'internal' })).status, 200);
+    const internal = await (await request('admin', 'c')).json();
+    assert.deepEqual([internal.dau, internal.mau, internal.totalBowls, internal.started, internal.completed], [0, 0, 0, 1, 0],
+      'a guest in an administrator browser is left out, including its earlier bowls');
+    assert.equal(internal.flags.length, admin.flags.length, 'moderation still sees every flag');
+    await db.exec('rollback');
+  }
   assert.equal((await request('moderate', 'c', { id: ticket.id, action: 'remove_result' })).status, 200);
   const removed = await (await request('leaderboard?period=all')).json();
   assert.deepEqual(removed.rows, []);
