@@ -7,6 +7,7 @@ import { VideoWriter, choosePlan } from '../record/encoder';
 import { breathe, throwIfAborted, type RenderControl, type RenderResult, type RenderSettings } from '../record/render';
 import { DT, FPS, READY_FRAMES, Replay, type RoundRecord } from '../sim';
 import { Director } from './director';
+import type { EditedCut } from './edit';
 import { fitSegments, type Segment, type ShortCut } from './plan';
 
 // Renders a session video: the cut's segments of a simulated round, in the vertical frame, with the director's
@@ -19,7 +20,7 @@ const SAMPLES_PER_FRAME = SAMPLE_RATE / FPS;
 /** Fade at each jump cut, so the sound effects never click. */
 const CUT_FADE = Math.round(0.004 * SAMPLE_RATE);
 
-export async function renderShort(dict: Dictionary, rec: RoundRecord, cut: ShortCut, set: RenderSettings, ctl: RenderControl = {}): Promise<RenderResult> {
+export async function renderShort(dict: Dictionary, rec: RoundRecord, cut: EditedCut, set: RenderSettings, ctl: RenderControl = {}): Promise<RenderResult> {
   const L = await measureGameLayout(set.dpr, 'vertical');
   const width = Math.round(L.view.w * set.dpr), height = Math.round(L.view.h * set.dpr);
   const plan = await choosePlan(width, height, set.fps, set.bitrate, set.container);

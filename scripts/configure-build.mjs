@@ -16,6 +16,15 @@ const authOrigin = authUrl ? ` ${new URL(authUrl).origin} ${new URL(authUrl).ori
 const headers = await readFile(path, 'utf8');
 await writeFile(path, headers.replace(' https://*.supabase.co wss://*.supabase.co', authOrigin)
   .replace("media-src 'self' blob:;", `media-src 'self' blob:${authUrl ? ` ${new URL(authUrl).origin}` : ''};`));
+if (env.WORDSOUP_STAGING !== 'true' && /^ca-pub-\d{16}$/.test(publisher)) {
+  const homepagePath = 'dist/index.html';
+  const homepage = await readFile(homepagePath, 'utf8');
+  const verificationTag = `<meta name="google-adsense-account" content="${publisher}" />`;
+  if (!homepage.includes(verificationTag)) {
+    await writeFile(homepagePath, homepage.replace(/^([ \t]*)<\/head>/im,
+      (_closingHead, indent) => `${indent}  ${verificationTag}\n${indent}</head>`));
+  }
+}
 if (env.VITE_ADS_PROVIDER === 'google') {
   const publisherId = publisher.replace(/^ca-/, '');
   if (!/^ca-pub-\d{16}$/.test(publisher) || !new RegExp(`^https://fundingchoicesmessages\\.google\\.com/i/${publisherId}(?:\\?ers=1)?$`).test(cmp)) {

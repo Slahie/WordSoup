@@ -55,7 +55,7 @@ const SFX_BASE = 67;
 // second figure 8 | breakdown 4 | third figure 8 | back to the first figure.
 
 const BAR = 14; // eighth notes: seven quarter beats
-const BPM = 105;
+export const BPM = 105; // the Studio cuts its videos to this beat
 /** One eighth note, in seconds. The tempo never changes, so layers can come and go without a seam. */
 const EIGHTH = 30 / BPM;
 /** Level of the whole song under the effects. */

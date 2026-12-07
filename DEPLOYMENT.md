@@ -17,7 +17,7 @@ npm test
 npm run e2e
 ```
 
-The first time on a machine, install Chromium for Playwright with `npx playwright install chromium`. Set `WORDSOUP_BROWSER` to a local Chrome or Chromium executable if you prefer to use it. The Vite development server is reachable on the local network. Use `npm run studio` and `http://localhost:4174/#studio` for the separate local recording build. Use the temporary unlock key shown in your own terminal or an ignored `.env.local` containing `SOUP_STUDIO_KEY`. Keep this host on loopback.
+The first time on a machine, install Chromium for Playwright with `npx playwright install chromium`. Set `WORDSOUP_BROWSER` to a local Chrome or Chromium executable if you prefer to use it. The Vite development server is reachable on the local network. Use `npm run studio` and `http://localhost:4174/#studio` for the separate local recording build. Use the developer code shown in your own terminal; it is new at every start. Keep this host on loopback.
 
 For a full local backend, install the Supabase CLI and run Docker Desktop or another supported Docker engine. From the repository root, run `supabase start`, `supabase db reset` and `npm run build:verifier`. The reset command replaces the **local** database and applies the migrations.
 

@@ -1,4 +1,4 @@
-import { defineConfig, loadEnv, type Plugin } from 'vite';
+import { defineConfig, type Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
 import { soupStudioAuth } from './vite/studioAuth.ts';
 
@@ -28,14 +28,13 @@ function preloadFonts(): Plugin {
 // The public build (`npm run build`) compiles it out entirely: __SOUP_STUDIO__
 // is false there, so the studio code is never shipped to players.
 export default defineConfig(({ command, mode, isPreview }) => {
-  const env = loadEnv(mode, process.cwd(), '');
   const studioBuild = mode === 'studio';
   const studio = (command === 'serve' && !isPreview) || studioBuild;
   return {
     plugins: [
       react(),
       preloadFonts(),
-      ...(studio ? [soupStudioAuth({ key: env.SOUP_STUDIO_KEY, protect: ['/src/studio/', '/assets/studio/'] })] : []),
+      ...(studio ? [soupStudioAuth({ key: process.env.SOUP_STUDIO_KEY, protect: ['/src/studio/', '/assets/studio/'] })] : []),
     ],
     define: {
       __SOUP_STUDIO__: JSON.stringify(studio),

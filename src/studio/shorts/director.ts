@@ -7,9 +7,10 @@ import { C, drawPanel, rawText } from '../render/hud';
 import { worldToCss, type Box, type GameLayout } from '../render/layout';
 import { FPS, type RoundRecord } from '../sim';
 import { CARD, CHALLENGE_SECONDS, COUNT_SECONDS, type Featured, type MessageLine, type ShortCut, type ShortFx } from './plan';
+import { outFrame, type EditedCut } from './edit';
 
 // The edit on top of a session video's gameplay. The compositor draws the game exactly as a recording does
-// (vertical frame); the director then frames it (the zoom on a ridiculous word) and adds what each video type
+// (vertical frame); the director then frames it (the mouse-following zoom and the full-screen cuts, edit.ts) and adds what each video type
 // needs: the challenge countdown, the big score card, the sentence building word by word. Everything is a
 // function of the source frame, so the same frame always looks the same (the zoom's mouse-following camera is
 // worked out for the whole cut up front).
@@ -19,10 +20,11 @@ const SH2: [number, number][] = [[2, 2], [-2, 2], [2, -2], [-2, -2]];
 const SH3: [number, number][] = [[3, 3], [-3, 3], [3, -3], [-3, -3]];
 const SH4: [number, number][] = [[4, 4], [-3, 3], [3, -3], [-3, -3]];
 const DARK = 'rgba(16, 13, 9, 0.9)';
-/** Closest zoom on a ridiculous word: moderate, so the hard follow stays watchable. */
+/** Zoom while following the mouse: moderate, so the hard follow stays watchable. */
 const ZOOM = 1.3;
-/** Seconds the zoom takes to snap in, and out. */
-const ZOOM_IN = 0.4, ZOOM_OUT = 0.5;
+const UNZOOMED = 1.0005;
+/** How far the picture punches in when a big word lands, and for how long. */
+const PUNCH = 0.1, PUNCH_SECONDS = 0.3;
 /** Gaming-edit follow: the camera locks onto the pointer and chases it hard. A tiny dead zone (CSS px) only
  * soaks up jitter; a stiff, critically damped spring (no overshoot) keeps the pointer about 0.1 s behind centre. */
 const DEAD_X = 10, DEAD_Y = 10;
@@ -40,15 +42,15 @@ const pop = (age: number, dur = 0.18) => (age < 0 ? 1 : age < dur ? 1.35 - 0.35 
 export class Director {
   private art = makeCanvas(1, 22);
   /** Where the zoomed camera looks on each frame of the cut (CSS px), following the mouse. */
-  private track: { from: number; x: Float32Array; y: Float32Array } | null = null;
+  private track: { from: number; x: Float32Array; y: Float32Array };
 
-  constructor(readonly cut: ShortCut, readonly L: GameLayout, rec?: RoundRecord) {
-    if (cut.fx.k === 'ridiculous' && rec) this.track = followMouse(cut, L, rec);
+  constructor(readonly cut: EditedCut, readonly L: GameLayout, rec: RoundRecord) {
+    this.track = followMouse(cut, L, rec);
   }
 
   /** Compositor options for source frame f. */
   options(f: number): FrameOptions {
-    return { cursor: true, scanlines: false, hook: null, callouts: [], hideBand: this.hideBand(f) };
+    return { cursor: true, scanlines: false, hook: null, callouts: [], hideBand: this.hideBand(f), bare: this.camera(f).z > UNZOOMED };
   }
 
   private hideBand(f: number): boolean {
@@ -74,23 +76,29 @@ export class Director {
     return cur;
   }
 
-  /** Where the camera looks (CSS px) and how close, for source frame f. */
+  /** Where the camera looks (CSS px) and how close, for source frame f: following the mouse or the full screen (edit.ts). */
   camera(f: number): { z: number; x: number; y: number } {
-    const fx = this.cut.fx;
+    const { shots, hits } = this.cut.edit;
     const W = this.L.view.w, H = this.L.view.h;
-    const ft = this.featured(f);
-    if (fx.k !== 'ridiculous' || !ft) return { z: 1, x: W / 2, y: H / 2 };
-    const w = ft.word;
-    const inEnd = ft.zoomFrom + Math.round(ZOOM_IN * FPS);
-    const holdEnd = w.frame + Math.round(1.1 * FPS), outEnd = holdEnd + Math.round(ZOOM_OUT * FPS);
-    const k = f < inEnd ? smooth((f - ft.zoomFrom) / (inEnd - ft.zoomFrom)) : f < holdEnd ? 1 : f < outEnd ? 1 - smooth((f - holdEnd) / (outEnd - holdEnd)) : 0;
-    const p = this.lookAt(f) ?? worldToCss(this.L, w.x, w.y);
-    return { z: 1 + (ZOOM - 1) * k, x: W / 2 + (p.x - W / 2) * k, y: H / 2 + (p.y - H / 2) * k };
+    const o = outFrame(this.cut.segments, f);
+    let i = shots.length - 1;
+    while (i > 0 && shots[i].at > o) i--;
+    const to = shots[i].follow ? 1 : 0, from = i && shots[i - 1].follow ? 1 : 0;
+    const k = shots[i].glide ? from + (to - from) * smooth((o - shots[i].at) / shots[i].glide) : to;
+    const p = this.lookAt(f);
+    const cam = { z: 1 + (ZOOM - 1) * k, x: W / 2 + (p.x - W / 2) * k, y: H / 2 + (p.y - H / 2) * k };
+    // A big word lands: the picture punches towards it and settles.
+    const hit = hits.find((h) => o >= h.at && o < h.at + PUNCH_SECONDS * FPS);
+    if (hit) {
+      const left = 1 - (o - hit.at) / (PUNCH_SECONDS * FPS);
+      cam.z *= 1 + PUNCH * left * left;
+      if (!k) Object.assign(cam, worldToCss(this.L, hit.x, hit.y));
+    }
+    return cam;
   }
 
-  private lookAt(f: number): { x: number; y: number } | null {
+  private lookAt(f: number): { x: number; y: number } {
     const t = this.track;
-    if (!t) return null;
     const i = Math.max(0, Math.min(t.x.length - 1, f - t.from));
     return { x: t.x[i], y: t.y[i] };
   }
@@ -101,7 +109,7 @@ export class Director {
     const cam = this.camera(f);
     out.setTransform(1, 0, 0, 1, 0, 0);
     out.globalAlpha = 1;
-    if (cam.z > 1.0005) {
+    if (cam.z > UNZOOMED) {
       // Smooth scaling: a nearest-neighbour zoom at fractional scales shimmers on video.
       const hw = W / (2 * cam.z), hh = H / (2 * cam.z);
       const cx = clamp(cam.x, hw, W - hw), cy = clamp(cam.y, hh, H - hh);
@@ -113,6 +121,7 @@ export class Director {
       out.drawImage(comp.canvas, 0, 0);
     }
     out.setTransform(dpr, 0, 0, dpr, 0, 0);
+    if (cam.z > UNZOOMED) comp.drawFixed(out, this.hideBand(f));
     this.overlay(out, comp, f, this.cut.fx);
     out.setTransform(1, 0, 0, 1, 0, 0);
     out.globalAlpha = 1;

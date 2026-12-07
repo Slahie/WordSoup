@@ -101,7 +101,7 @@ export default function StudioGate({ dict, onOpenChange }: Props) {
 
   if (mode === 'open') {
     return (
-      <LoadBoundary onError={() => (setError('Your studio session expired. Enter the key again.'), setMode('prompt'))}>
+      <LoadBoundary onError={() => (setError('Your studio session expired. Enter the code again.'), setMode('prompt'))}>
         <Suspense fallback={<div className="studio-loading panel">Opening Soup Studio…</div>}>
           <Studio dict={dict} onClose={() => setMode('closed')} />
         </Suspense>
@@ -119,10 +119,10 @@ export default function StudioGate({ dict, onOpenChange }: Props) {
         }}
       >
         <h2 className="studio-gate-title">SOUP STUDIO</h2>
-        <p className="center-note">Developer tools. Enter the developer key shown in the terminal running the dev server.</p>
+        <p className="center-note">Enter the developer code shown in the terminal.</p>
         <label className="setting">
-          <span>Developer key</span>
-          <input ref={inputRef} className="studio-input" type="password" autoComplete="off" value={key} onChange={(e) => setKey(e.target.value)} onKeyDown={(e) => e.key === 'Escape' && setMode('closed')} />
+          <span>Developer code</span>
+          <input ref={inputRef} className="studio-input" type="text" autoComplete="off" autoCapitalize="none" spellCheck={false} value={key} onChange={(e) => setKey(e.target.value)} onKeyDown={(e) => e.key === 'Escape' && setMode('closed')} />
         </label>
         {error && <p className="studio-error" role="alert">{error}</p>}
         <div className="studio-row">

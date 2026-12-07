@@ -3,6 +3,7 @@ import { canPickFolder, downloadBlob } from '../gallery/exporter';
 import { done, getBlob, open, request } from '../gallery/db';
 import { makeZip, type ZipEntry } from '../gallery/zip';
 import { KIND_INFO, kindLabel, type ShortKind } from './kinds';
+import type { EditId } from './edit';
 import { hhmm, type SlotTime } from './schedule';
 
 // Recording sessions: one video per session, kept in the studio's IndexedDB (metadata in 'sessions', the video in
@@ -13,7 +14,26 @@ import { hhmm, type SlotTime } from './schedule';
 //       2026-12-05_0700_session-1_hidden-messages.mp4
 //       title.txt
 
-export interface SessionItem {
+/** What changes when a session is edited again: its video's details. */
+interface Version {
+  duration: number;
+  width: number;
+  height: number;
+  fps: number;
+  mime: string;
+  ext: string;
+  size: number;
+  codec: string;
+  thumb: Blob;
+  /** How it was edited (absent in sessions from before edits). */
+  edit?: EditId;
+  /** Trimmed: the part of the full recording that `id`'s video now holds. */
+  trim?: { start: number; end: number };
+  /** Trimmed: the full recording's details. Its video is kept under fullVideoId, so a trim can be changed or undone. */
+  full?: { duration: number; size: number; mime: string; thumb: Blob };
+}
+
+export interface SessionItem extends Version {
   id: string;
   /** Local day it was recorded, YYYY-MM-DD. */
   day: string;
@@ -28,28 +48,20 @@ export interface SessionItem {
   long?: boolean;
   title: string;
   summary: string;
-  duration: number;
-  width: number;
-  height: number;
-  fps: number;
-  mime: string;
-  ext: string;
-  size: number;
-  codec: string;
+  /** The length a long cut aimed for, seconds. */
+  target?: number;
   seed: number;
   botSeed: number;
   personality: string;
   skill: string;
   score: number;
   downloaded: boolean;
-  thumb: Blob;
-  /** Trimmed: the part of the full recording that `id`'s video now holds. */
-  trim?: { start: number; end: number };
-  /** Trimmed: the full recording's details. Its video is kept under fullVideoId, so a trim can be changed or undone. */
-  full?: { duration: number; size: number; mime: string; thumb: Blob };
+  /** The version before "Redo edits", trim and all. Its videos are kept under lastVideoId. */
+  last?: Version;
 }
 
 const fullVideoId = (id: string) => `${id}:full`;
+const lastVideoId = (id: string) => `${id}:last`;
 
 /** What the trim dialog cuts from: always the full recording, so trimming again never loses quality. */
 export function trimSource(i: SessionItem): SessionItem {
@@ -130,14 +142,47 @@ export async function untrimSession(id: string): Promise<void> {
   changed();
 }
 
+const version = (i: SessionItem): Version => ({
+  duration: i.duration, width: i.width, height: i.height, fps: i.fps, mime: i.mime, ext: i.ext, size: i.size, codec: i.codec, thumb: i.thumb,
+  edit: i.edit, trim: i.trim, full: i.full,
+});
+
+/**
+ * Makes a new edit the session's video and keeps the one it replaces. Without `next`, swaps back to the kept one
+ * (and again to return), so a redo never loses an edit you liked.
+ */
+export async function swapEdit(id: string, next?: { blob: Blob; version: Version }): Promise<void> {
+  const db = await open();
+  const tx = db.transaction(['sessions', 'blobs'], 'readwrite');
+  const sessions = tx.objectStore('sessions'), blobs = tx.objectStore('blobs');
+  const read = async (key: string) => (await request(blobs.get(key) as IDBRequest<{ id: string; blob: Blob } | undefined>))?.blob;
+  const cur = await request(sessions.get(id) as IDBRequest<SessionItem | undefined>);
+  const old = lastVideoId(id);
+  const now = [await read(id), await read(fullVideoId(id))];
+  const then = next ? [next.blob, undefined] : [await read(old), await read(fullVideoId(old))];
+  const to = next?.version ?? cur?.last;
+  if (!cur || !now[0]) throw new Error('This session was deleted');
+  if (!to || !then[0]) throw new Error('The last edit is missing');
+  const write = (key: string, blob?: Blob) => (blob ? blobs.put({ id: key, blob }) : blobs.delete(key));
+  write(id, then[0]);
+  write(fullVideoId(id), then[1]);
+  write(old, now[0]);
+  write(fullVideoId(old), now[1]);
+  sessions.put({ ...cur, edit: undefined, trim: undefined, full: undefined, ...to, last: version(cur), downloaded: false });
+  await done(tx);
+  changed();
+}
+
 export async function deleteSessions(ids: string[]): Promise<void> {
   if (!ids.length) return;
   const db = await open();
   const tx = db.transaction(['sessions', 'blobs'], 'readwrite');
   for (const id of ids) {
     tx.objectStore('sessions').delete(id);
-    tx.objectStore('blobs').delete(id);
-    tx.objectStore('blobs').delete(fullVideoId(id));
+    for (const key of [id, lastVideoId(id)]) {
+      tx.objectStore('blobs').delete(key);
+      tx.objectStore('blobs').delete(fullVideoId(key));
+    }
   }
   await done(tx);
   changed();

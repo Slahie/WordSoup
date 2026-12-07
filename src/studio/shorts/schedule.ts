@@ -1,8 +1,8 @@
 import { SHORT_KINDS, type ShortKind } from './kinds';
 
 // The daily recording schedule and the shuffle that decides what each session makes. Times are the computer's
-// local time. Every day the five sessions draw from a shuffled bag holding all four video types plus one extra,
-// so each type appears every day, the order is never the same, and the next type is never shown in advance.
+// local time. Every day the five sessions draw from a shuffled bag holding each video type you picked (one to four)
+// plus one extra, so each appears every day, the order is never the same, and the next type is never shown in advance.
 // The pure functions take the state and return a new one; persistence is separate.
 
 export const SLOT_TIMES = ['07:00', '10:30', '13:00', '16:00', '20:00'] as const;
@@ -21,6 +21,8 @@ export interface SlotRecord {
 
 export interface ScheduleState {
   auto: boolean;
+  /** The video types sessions may make: at least one. */
+  kinds: ShortKind[];
   /** Today's remaining draws. */
   bag: { day: string; kinds: ShortKind[] } | null;
   last: ShortKind | null;
@@ -30,7 +32,7 @@ export interface ScheduleState {
   recentTitles: string[];
 }
 
-export const INITIAL_SCHEDULE: ScheduleState = { auto: false, bag: null, last: null, slots: {}, recentTitles: [] };
+export const INITIAL_SCHEDULE: ScheduleState = { auto: false, kinds: [...SHORT_KINDS], bag: null, last: null, slots: {}, recentTitles: [] };
 
 const pad = (n: number) => String(n).padStart(2, '0');
 
@@ -91,12 +93,12 @@ function shuffle<T>(a: T[], rand: () => number): T[] {
 }
 
 /**
- * A fresh bag: every type once (plus one random extra on a day's first bag, for five sessions), shuffled so that
- * the same type never plays twice in a row, including across bags.
+ * A fresh bag: every picked type once (plus one random extra on a day's first bag, for five sessions), shuffled so that
+ * the same type never plays twice in a row, including across bags (unless only one is picked).
  */
-export function newBag(last: ShortKind | null, extra: boolean, rand: () => number): ShortKind[] {
-  const kinds = [...SHORT_KINDS];
-  if (extra) kinds.push(SHORT_KINDS[Math.floor(rand() * SHORT_KINDS.length)]);
+export function newBag(picked: readonly ShortKind[], last: ShortKind | null, extra: boolean, rand: () => number): ShortKind[] {
+  const kinds = [...picked];
+  if (extra) kinds.push(picked[Math.floor(rand() * picked.length)]);
   for (let tries = 0; tries < 50; tries++) {
     const b = shuffle([...kinds], rand);
     if (b[0] !== last && b.every((k, i) => i === 0 || k !== b[i - 1])) return b;
@@ -107,9 +109,15 @@ export function newBag(last: ShortKind | null, extra: boolean, rand: () => numbe
 /** Draws the next video type for a session on `day`. */
 export function drawKind(state: ScheduleState, day: string, rand: () => number): { kind: ShortKind; state: ScheduleState } {
   let kinds = state.bag?.day === day ? state.bag.kinds : [];
-  if (!kinds.length) kinds = newBag(state.last, state.bag?.day !== day, rand);
+  if (!kinds.length) kinds = newBag(state.kinds, state.last, state.bag?.day !== day, rand);
   const [kind, ...rest] = kinds;
   return { kind, state: { ...state, bag: { day, kinds: rest }, last: kind } };
+}
+
+/** Picks or drops a video type. The last one picked stays. */
+export function toggleKind(state: ScheduleState, kind: ShortKind): ScheduleState {
+  const kinds = SHORT_KINDS.filter((k) => (k === kind ? !state.kinds.includes(k) : state.kinds.includes(k)));
+  return kinds.length ? { ...state, kinds, bag: null } : state;
 }
 
 export function markSlot(state: ScheduleState, day: string, slot: SlotTime, rec: SlotRecord): ScheduleState {

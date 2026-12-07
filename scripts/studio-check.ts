@@ -179,6 +179,9 @@ check(clipsOk && clipCount > 0, 'clip windows: 10–45 s, contain their moments,
   const { ATTEMPTS, CHALLENGE_LEAD, CHALLENGE_SECONDS, botFor, cutIsGreat, cutScore, fitSegments, isAbsurd, lengthRange, planShort } = await import('../src/studio/shorts/plan');
   const { TITLES, UNIVERSAL_TITLES, pickTitle } = await import('../src/studio/shorts/titles');
   const S = await import('../src/studio/shorts/schedule');
+  const { EDIT_STYLES, SHORTEST, applyEdit, outFrame } = await import('../src/studio/shorts/edit');
+  let edits = 0, editsOk = true;
+  const editLog: string[] = [];
   const rng = new Rng(20261205);
   const rand = () => rng.next();
   for (const kind of SHORT_KINDS) for (const long of [false, true]) {
@@ -228,6 +231,35 @@ check(clipsOk && clipCount > 0, 'clip windows: 10–45 s, contain their moments,
         });
       }
       if (fx.k === 'speedrun' && (cut.loopSeconds <= 0 || !cut.continuousMusic)) ok = false;
+      // Every way of editing it: the right length, the featured moments whole, and cuts that can be followed.
+      for (const style of EDIT_STYLES) for (const seed of [1, 2, 3]) {
+        const e = applyEdit(cut, rec, { seed, style });
+        const { shots, hits } = e.edit;
+        const es = e.segments;
+        const total = es.reduce((s, x) => s + x.endF - x.startF, 0);
+        const viewAt = (o: number) => shots.filter((s) => s.at <= o).pop()!;
+        const bad: string[] = [];
+        if (!(e.duration >= range.min * SHORTEST - 1e-6 && e.duration <= range.max + 1e-6)) bad.push(`length ${e.duration.toFixed(2)}`);
+        if (es.some((s, i) => s.startF >= s.endF || (i > 0 && es[i - 1].endF >= s.startF)) || es[0].startF < 0) bad.push('segments');
+        if (shots.some((s, i) => i > 0 && (s.at - shots[i - 1].at < 16 || s.follow === shots[i - 1].follow))) bad.push('shots');
+        if (shots[0].at !== 0 || shots[0].follow || viewAt(total - 1).follow || shots[shots.length - 1].at > total) bad.push('ends');
+        if (!shots.some((s) => s.follow) || hits.some((h) => viewAt(h.at).follow)) bad.push('hits');
+        const whole = (a: number, b: number) => es.some((s) => a >= s.startF && b <= s.endF);
+        // Nobody watches the bot think: the longest stretch without a drag or a featured moment.
+        const busy = [...rec.words.map((w) => [w.beginFrame, w.frame]), ...(fx.k === 'challenge' ? [[fx.countStartF, fx.goF]] : fx.k === 'message' ? fx.lines.map((l) => [l.words[0].beginFrame - 144, l.until]) : fx.k === 'ridiculous' ? fx.words.map((w) => [w.zoomFrom, w.word.frame + 201]) : [])];
+        let idle = 0, longest = 0;
+        for (const s of es) for (let f = s.startF; f < s.endF; f++) longest = Math.max(longest, (idle = busy.some(([a, b]) => f >= a && f <= b) ? 0 : idle + 1));
+        if (longest > 2.5 * FPS && e.duration > range.min * SHORTEST + 0.1) bad.push(`idle ${(longest / FPS).toFixed(1)}s`);
+        if (fx.k === 'challenge' && (!whole(fx.countStartF, fx.goF) || shots.some((s) => s.follow && s.at < outFrame(es, fx.goF)))) bad.push('countdown');
+        if (fx.k === 'ridiculous' && !fx.words.every((w) => whole(w.zoomFrom, w.word.frame + 60) && hits.some((h) => h.at === outFrame(es, w.word.frame)))) bad.push('featured');
+        if (fx.k === 'message' && !fx.lines.every((l) => whole(l.words[0].beginFrame, l.until))) bad.push('message');
+        if (JSON.stringify(applyEdit(cut, rec, { seed, style })) !== JSON.stringify(e)) bad.push('repeat');
+        if (bad.length) {
+          editsOk = false;
+          editLog.push(`${kind}${long ? ' long' : ''} ${style} ${seed}: ${bad.join(', ')}`);
+        } else if (seed === 1 && n === 0) editLog.push(`${kind}${long ? ' long' : ''} ${style}: ${e.duration.toFixed(1)}s, ${shots.length - 1} camera cuts, ${es.length - 1} jump cuts`);
+        edits++;
+      }
       const rp = replayRound(dict, rec);
       while (!rp.done) rp.step();
       if (!rp.verify()) ok = false;
@@ -235,6 +267,8 @@ check(clipsOk && clipCount > 0, 'clip windows: 10–45 s, contain their moments,
     }
     check(ok, `session video ${info.video} (${info.name}${long ? ', long cut' : ''}): found, ${range.min}–${range.max} s, replays exactly`, made.join(' | '));
   }
+
+  check(editsOk, `${edits} edits keep their length and moments, with readable cuts`, editLog.join(' | '));
 
   // The session hooks leave ordinary bot play untouched.
   {
@@ -281,6 +315,15 @@ check(clipsOk && clipCount > 0, 'clip windows: 10–45 s, contain their moments,
     ok &&= S.dueSlot(st, at(10, 31)) === '10:30' && S.slotStatus(st, '2026-12-05', '07:00', at(10, 31)) === 'missed';
     const marked = S.markSlot(st, '2026-12-05', '13:00', { status: 'done', at: at(13, 2) });
     ok &&= S.dueSlot(marked, at(13, 30)) === null && S.nextSlot(marked, at(13, 30))?.slot === '16:00' && S.nextSlot(marked, at(21, 0))?.slot === '20:00' && S.nextSlot(marked, at(21, 45))?.day === '2026-12-06';
+    // Picking types: only those are drawn, and the last one can't be dropped.
+    let picked = S.toggleKind(S.toggleKind(S.INITIAL_SCHEDULE, 'challenge'), 'speedrun');
+    for (let i = 0; i < 12; i++) {
+      const d = S.drawKind(picked, '2026-12-05', rand);
+      if (!['ridiculous', 'message'].includes(d.kind) || d.kind === picked.last) ok = false;
+      picked = d.state;
+    }
+    const one = S.toggleKind(picked, 'message');
+    ok &&= S.toggleKind(one, 'ridiculous') === one && S.drawKind(one, '2026-12-05', rand).kind === 'ridiculous' && S.drawKind(S.drawKind(one, '2026-12-05', rand).state, '2026-12-05', rand).kind === 'ridiculous';
     check(ok, 'daily schedule: 7:00, 10:30, 1:00, 4:00, 8:00 with all four types shuffled each day', seen.join(' | '));
   }
 }

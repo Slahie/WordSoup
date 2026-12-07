@@ -848,6 +848,18 @@
   justify-content: flex-start;
   padding-top: 4px;
 }
+.studio-modes {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+  gap: 10px;
+  padding: 4px 4px 6px;
+}
+.studio-mode[aria-pressed='false'] {
+  opacity: 0.55;
+}
+.studio-mode:disabled {
+  opacity: 1;
+}
 .studio-sess-note {
   margin: 4px 0 10px;
   line-height: 1.45;

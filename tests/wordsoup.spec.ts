@@ -257,7 +257,7 @@ test('the private Studio locks its code and does not request ads or ranking APIs
   page.on('request', (req) => { if (/\/api\/|googlesyndication|doubleclick|fundingchoices/.test(req.url())) unwanted.push(req.url()); });
   await page.goto(`${studio}/#studio`);
   await expect(page.getByRole('dialog', { name: /developer access/ })).toBeVisible();
-  await page.locator('input[type=password]').fill('studio-browser-test-fixture');
+  await page.getByLabel('Developer code').fill('studio-browser-test-fixture');
   await page.getByRole('button', { name: 'Unlock', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Soup Studio' })).toBeVisible();
   await expect(page.getByRole('dialog', { name: 'Soup Studio', exact: true }).getByText('Slahie Studios')).toBeVisible();
@@ -269,7 +269,7 @@ test('the private Studio locks its code and does not request ads or ranking APIs
 
 test('a session video can be trimmed, saved, downloaded and put back', async ({ page }) => {
   await page.goto('http://127.0.0.1:4188/#studio');
-  await page.locator('input[type=password]').fill('studio-browser-test-fixture');
+  await page.getByLabel('Developer code').fill('studio-browser-test-fixture');
   await page.getByRole('button', { name: 'Unlock', exact: true }).click();
   const tab = (name: string) => page.getByRole('tab', { name }).or(page.getByRole('button', { name, exact: true }));
   await tab('Sessions').click();
@@ -318,6 +318,15 @@ test('a session video can be trimmed, saved, downloaded and put back', async ({ 
   await card.getByRole('button', { name: 'Use full video' }).click();
   await expect(card.locator('.studio-badge')).toHaveText('3.0s');
   await expect(card.getByRole('button', { name: 'Use full video' })).toHaveCount(0);
+  // Any one to four video types can be picked; the last one stays on.
+  const modes = page.getByRole('group', { name: 'Video types to make' });
+  for (const name of ['Interactive challenge', 'Ridiculous words', 'Hidden messages']) await modes.getByRole('button', { name }).click();
+  await expect(modes.getByRole('button', { name: 'Satisfying speedrun' })).toBeDisabled();
+  await expect(modes.locator('[aria-pressed=true]')).toHaveCount(1);
+  // This stand-in has no real round behind it, so it can't be edited again and its video is left alone.
+  await card.getByRole('button', { name: 'Redo edits' }).click();
+  await expect(page.locator('.studio-log')).toContainText('can’t be edited again', { timeout: 30_000 });
+  await expect(card.locator('.studio-badge')).toHaveText('3.0s');
 });
 
 test('guest ranked result retries after a connection failure and shows the server score', async ({ page }) => {

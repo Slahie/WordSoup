@@ -6,13 +6,13 @@ import type { SessionRunner, SessionSnapshot } from '../shorts/runner';
 import { GRACE_MINUTES, SLOT_TIMES, dayKey, nextSlot, slotLabel, slotStatus, type SlotStatus } from '../shorts/schedule';
 import {
   canPickFolder, deleteSessions, downloadDay, downloadSession, downloadSessionVideo, listSessions, onSessionsChange, postCaption, saveToFolder,
-  trimSession, trimSource, untrimSession, updateSession, type SessionItem,
+  swapEdit, trimSession, trimSource, untrimSession, updateSession, type SessionItem,
 } from '../shorts/store';
 import { Stage } from './Studio';
 import { TrimDialog, fmtTrim, type TrimResult } from './TrimDialog';
 
 // Recording sessions: one button records a session now; auto-record runs the five daily sessions on schedule.
-// Each session is one short vertical video of a randomly drawn type, kept here by day in numbered, dated folders
+// Each session is one short vertical video of one of the types you pick, kept here by day in numbered, dated folders
 // with a title you can shuffle until you download it.
 
 function useSessions(): SessionItem[] {
@@ -63,7 +63,6 @@ export function SessionsPanel({ runner, snap }: { runner: SessionRunner; snap: S
     for (const list of m.values()) list.sort((a, b) => b.number - a.number);
     return [...m.entries()].sort((a, b) => (a[0] < b[0] ? 1 : -1));
   }, [items]);
-  const todays = items.filter((i) => i.day === today);
   const sessionFor = (id?: string) => (id ? items.find((i) => i.id === id) : undefined);
 
   const run = async (label: string, fn: (p: (k: number) => void) => Promise<unknown>) => {
@@ -98,7 +97,6 @@ export function SessionsPanel({ runner, snap }: { runner: SessionRunner; snap: S
           {!running && !snap.lastId && (
             <div className="studio-stage-note">
               <p>Each recording session plays one bowl and makes one short vertical video for TikTok, Reels, Shorts and Facebook.</p>
-              <p>The video type is drawn at random when the session starts.</p>
             </div>
           )}
           {running && snap.current && (
@@ -121,6 +119,19 @@ export function SessionsPanel({ runner, snap }: { runner: SessionRunner; snap: S
 
       <div className="studio-col studio-col-main studio-sess-main">
         <div className="panel studio-sess-control">
+          <div className="studio-modes" role="group" aria-label="Video types to make">
+            {SHORT_KINDS.map((k) => {
+              const on = sched.kinds.includes(k);
+              return (
+                <button key={k} className="btn studio-mode" aria-pressed={on} disabled={on && sched.kinds.length === 1} title={KIND_INFO[k].blurb} onClick={() => runner.toggleKind(k)}>
+                  {KIND_INFO[k].name}
+                </button>
+              );
+            })}
+          </div>
+          <p className="studio-dim studio-sess-note">
+            {sched.kinds.length === 1 ? 'Every session makes this type.' : 'Each session makes one of the types you picked, shuffled.'} About 1 in 3 is a longer cut (around 30–60 s).
+          </p>
           <div className="studio-actions">
             {!running ? (
               <button
@@ -144,7 +155,7 @@ export function SessionsPanel({ runner, snap }: { runner: SessionRunner; snap: S
           <p className="studio-dim studio-sess-note">
             {sched.auto
               ? next
-                ? `Next session ${next.day === today ? 'today' : 'tomorrow'} at ${slotLabel(next.slot)} (in ${fmtIn(next.at - now)}). Its video type is a surprise.`
+                ? `Next session ${next.day === today ? 'today' : 'tomorrow'} at ${slotLabel(next.slot)} (in ${fmtIn(next.at - now)}).`
                 : 'All of today’s sessions are finished.'
               : 'Auto-record is off: sessions only run when you press the button.'}{' '}
             Sessions run while this Studio tab stays open and the computer is awake; a session up to {GRACE_MINUTES} minutes late still starts.
@@ -168,10 +179,6 @@ export function SessionsPanel({ runner, snap }: { runner: SessionRunner; snap: S
               );
             })}
           </ol>
-          <p className="studio-dim studio-sess-note">
-            Types: {SHORT_KINDS.map((k) => `${KIND_INFO[k].video}. ${KIND_INFO[k].name} (${KIND_INFO[k].min}–${KIND_INFO[k].max} s)`).join(' · ')}. Every day draws all four plus one repeat, shuffled. About 1 in 3 sessions, at random, is a long cut of 30–60 s instead.
-            {todays.length ? ` Today so far: ${todays.length} session${todays.length === 1 ? '' : 's'}.` : ''}
-          </p>
         </div>
 
         {busy && <p className="studio-busy">{busy}</p>}
@@ -196,7 +203,7 @@ export function SessionsPanel({ runner, snap }: { runner: SessionRunner; snap: S
               </header>
               <div className="studio-sess-grid">
                 {list.map((i) => (
-                  <SessionCard key={i.id} item={i} runner={runner} fresh={i.id === snap.lastId} onTrim={() => setTrimming(i)} />
+                  <SessionCard key={i.id} item={i} runner={runner} fresh={i.id === snap.lastId} busy={running} onTrim={() => setTrimming(i)} />
                 ))}
               </div>
             </section>
@@ -207,7 +214,7 @@ export function SessionsPanel({ runner, snap }: { runner: SessionRunner; snap: S
   );
 }
 
-function SessionCard({ item, runner, fresh, onTrim }: { item: SessionItem; runner: SessionRunner; fresh: boolean; onTrim: () => void }) {
+function SessionCard({ item, runner, fresh, busy, onTrim }: { item: SessionItem; runner: SessionRunner; fresh: boolean; busy: boolean; onTrim: () => void }) {
   const [thumb, setThumb] = useState<string | null>(null);
   const [video, setVideo] = useState<string | null>(null);
   const [note, setNote] = useState('');
@@ -221,8 +228,8 @@ function SessionCard({ item, runner, fresh, onTrim }: { item: SessionItem; runne
     if (video) URL.revokeObjectURL(video);
   }, [video]);
 
-  // A new trim (or going back to the full video) replaces what the player was showing.
-  useEffect(() => setVideo(null), [item.trim?.start, item.trim?.end]);
+  // A new edit or trim (or going back) replaces what the player was showing.
+  useEffect(() => setVideo(null), [item.trim?.start, item.trim?.end, item.edit?.seed]);
 
   const play = async () => {
     const b = await getBlob(item.id);
@@ -281,7 +288,15 @@ function SessionCard({ item, runner, fresh, onTrim }: { item: SessionItem; runne
           <button className="btn studio-small" onClick={act('Downloading…', () => downloadSessionVideo(item))}>
             Video only
           </button>
-          <button className="btn studio-small" onClick={() => { setVideo(null); onTrim(); }} title="Keep just the part you want. Downloads then use the trimmed video.">
+          <button className="btn studio-small" disabled={busy} onClick={() => void runner.redo(item)} title="Cut the same round a different way. This version is kept, so you can go back.">
+            Redo edits
+          </button>
+          {item.last && (
+            <button className="btn studio-small" disabled={busy} onClick={act('Switching…', () => swapEdit(item.id))} title="Switch to the version from before Redo edits. Press again to switch back.">
+              Last edit
+            </button>
+          )}
+          <button className="btn studio-small" disabled={busy} onClick={() => { setVideo(null); onTrim(); }} title="Keep just the part you want. Downloads then use the trimmed video.">
             Trim
           </button>
           {item.trim && (

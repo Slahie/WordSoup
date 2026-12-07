@@ -130,8 +130,8 @@ farm runs at full speed (about 4× real time on a typical machine). The videos a
 - Press **Ctrl+Shift+K** (⌘+Shift+K) on `http://localhost`. (Edge reserves that shortcut for
   duplicating a tab: open `http://localhost:5173/#studio` instead.)
 - The server checks access, not the shortcut (`vite/studioAuth.ts`): only loopback clients with a
-  loopback Host header can unlock, using the developer key printed in the dev-server terminal (or
-  `SOUP_STUDIO_KEY` in `.env.local`, which git ignores). Unlocking sets an HttpOnly, SameSite=Strict
+  loopback Host header can unlock, using the developer code printed in the terminal, which is
+  new every time the server starts. Unlocking sets an HttpOnly, SameSite=Strict
   session cookie, and every request for studio code requires it, so phones and other devices on the
   Wi-Fi can still play the public game but get a 403 for anything studio-related. **Lock** ends the
   session, and sessions don't survive a server restart.
@@ -155,6 +155,10 @@ farm runs at full speed (about 4× real time on a typical machine). The videos a
 - **Raw desktop** (default): the full round, from READY to the results card, 1920×1080 or 2560×1440, at 60 fps.
 - **Highlight clips**: 10–45 s windows around the best moments, cut from the same unzoomed footage, with
   optional burned-in hook text and word call-outs. Both overlays are off by default.
+- **Session videos** (Sessions tab): short vertical videos of the types you pick, edited like gaming content
+  (`src/studio/shorts/edit.ts`). The camera follows the mouse, cuts to the full screen as big words land and on
+  the song's beat, and waits are jump-cut. **Redo edits** replays the same round and cuts it another way; **Last
+  edit** switches back.
 - **Facecam composition**: from the Facecam tab, for any saved gameplay video.
 
 ### Integrity

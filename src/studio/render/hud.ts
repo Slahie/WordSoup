@@ -242,11 +242,16 @@ export class HudState {
     }
   }
 
+  /** The band is showing a word (being dragged, or just served). */
+  bandWord(s: GameSession, t: number): boolean {
+    return (s.selecting && !!s.currentWord) || (!!this.served && t - this.served.born < SERVED_SECONDS && !(this.feedback && this.feedback.born > this.served.born));
+  }
+
   /**
    * Vertical word band: the word being dragged, in large letters coloured by whether it counts; then each served
    * word as pasta letters with what it earned, so a phone viewer can read every word from across the room.
    */
-  private drawBand(ctx: CanvasRenderingContext2D, B: Box, s: GameSession, dict: Dictionary, t: number): void {
+  drawBand(ctx: CanvasRenderingContext2D, B: Box, s: GameSession, dict: Dictionary, t: number): void {
     const cx = B.x + B.w / 2;
     const asc = this.L.pixelAscent;
     const fit = (str: string, max: number) => Math.max(10, Math.min(max, Math.floor((B.w - 8) / Math.max(1, str.length))));

@@ -2,20 +2,22 @@ import type { Dictionary } from '../../game/dictionary';
 import type { Farm } from '../farm';
 import { getLexicon, studioSeed } from '../farm';
 import { newId } from '../gallery/db';
+import type { Personality, Skill } from '../bot/profile';
 import { breathe } from '../record/render';
 import { bitrateFor, dprFor, getStudio } from '../settings';
 import { simulateRound, type RoundRecord } from '../sim';
 import { KIND_INFO, kindLabel, type ShortKind } from './kinds';
 import { ATTEMPTS, LONG_CHANCE, botFor, cutIsGreat, cutScore, longTarget, planShort, type ShortCut } from './plan';
+import { applyEdit, newEdit, type EditedCut } from './edit';
 import { renderShort } from './render';
 import {
-  dayKey, drawKind, dueSlot, loadSchedule, markSlot, rememberTitle, saveSchedule, type ScheduleState, type SlotTime,
+  dayKey, drawKind, dueSlot, loadSchedule, markSlot, rememberTitle, saveSchedule, toggleKind, type ScheduleState, type SlotTime,
 } from './schedule';
-import { nextNumber, saveSession, type SessionItem } from './store';
+import { nextNumber, saveSession, swapEdit, type SessionItem } from './store';
 import { pickTitle } from './titles';
 
-// Recording sessions. A session plays one bowl and saves one short vertical video of a randomly drawn type,
-// titled from that type's list. With auto-record on, sessions start at the scheduled times while the Studio is
+// Recording sessions. A session plays one bowl and saves one short vertical video, of a type drawn from the ones
+// you picked, titled from that type's list. With auto-record on, sessions start at the scheduled times while the Studio is
 // open (the computer must be awake). A running Farm is paused for the session and resumed afterwards.
 
 export type RunStatus = 'idle' | 'running' | 'error';
@@ -99,6 +101,11 @@ export class SessionRunner {
     if (on) this.tick();
   }
 
+  /** Picks or drops a video type for the next sessions. */
+  toggleKind(kind: ShortKind): void {
+    this.setSchedule(toggleKind(this.snap.schedule, kind));
+  }
+
   private tick = (): void => {
     if (!this.snap.schedule.auto || this.running) return;
     const slot = dueSlot(this.snap.schedule, Date.now());
@@ -175,8 +182,53 @@ export class SessionRunner {
     }
   }
 
-  /** Plays bowls until one has a good moment for this type, then cuts and renders it. */
-  private async make(kind: ShortKind, long: boolean, signal: AbortSignal): Promise<{ kind: ShortKind; rec: RoundRecord; cut: ShortCut; res: Awaited<ReturnType<typeof renderShort>> }> {
+  /** Edits a saved session again: the same round and moments, cut a different way. The current video is kept as its last edit. */
+  async redo(item: SessionItem): Promise<void> {
+    if (this.running) return;
+    const abort = (this.abort = new AbortController());
+    this.set({ status: 'running', progress: 0, current: { kind: item.kind, long: !!item.long, number: item.number, slot: null } });
+    this.log(`Session ${item.number}: redoing the edits`);
+    const pausedFarm = this.farm?.get().status === 'running';
+    if (pausedFarm) this.farm!.pause();
+    try {
+      const { rec, cut } = await this.replay(item, abort.signal);
+      const edited = applyEdit(cut, rec, newEdit(item.edit));
+      const { blob, thumb, duration, width, height, fps, mime, ext, codec } = await this.render(rec, edited, abort.signal);
+      await swapEdit(item.id, { blob, version: { thumb, duration, width, height, fps, mime, ext, codec, size: blob.size, edit: editId(edited) } });
+      this.set({ status: 'idle', progress: 0, current: null, lastId: item.id });
+      this.log(`Session ${item.number} has a new ${edited.edit.style} edit (${duration.toFixed(1)} s)`);
+    } catch (e) {
+      const stopped = (e as { name?: string })?.name === 'AbortError';
+      this.set({ status: stopped ? 'idle' : 'error', progress: 0, current: null });
+      this.log(stopped ? `Session ${item.number}: redo stopped, video unchanged` : `Session ${item.number}: ${(e as Error).message ?? e}`);
+    } finally {
+      if (pausedFarm) this.farm!.resume();
+      if (this.abort === abort) this.abort = null;
+    }
+  }
+
+  /** Plays a saved session's round again (same seeds, same bot, so the same game) and finds its moments. */
+  private async replay(item: SessionItem, signal: AbortSignal): Promise<{ rec: RoundRecord; cut: ShortCut }> {
+    const bot = { ...botFor(item.kind, Math.random), personality: item.personality as Personality, skill: item.skill as Skill, seed: item.botSeed };
+    const rec = await simulateRound(this.dict, getLexicon(this.dict), { seed: item.seed, bot }, { signal, pause: breathe, yieldEvery: 12 });
+    // Sessions from before edits must still give the same video. Their long cuts didn't keep the length they aimed for: the closest is it.
+    const targets = !item.long || item.target ? [item.target] : Array.from({ length: 25 }, (_, i) => 34 + i);
+    const length = item.full?.duration ?? item.duration;
+    const cuts = targets.map((target) => planShort(item.kind, rec, { long: item.long, target })).filter((c) => c && (item.edit || item.last || c.summary === item.summary)) as ShortCut[];
+    if (rec.summary.score !== item.score || !cuts.length) throw new Error('recorded with an older version of the game, so it can’t be edited again');
+    return { rec, cut: cuts.reduce((a, b) => (Math.abs(b.duration - length) < Math.abs(a.duration - length) ? b : a)) };
+  }
+
+  private render(rec: RoundRecord, cut: EditedCut, signal: AbortSignal): ReturnType<typeof renderShort> {
+    const s = getStudio();
+    const vertical = { ...s, frame: 'vertical' as const };
+    return renderShort(this.dict, rec, cut, { dpr: dprFor(vertical), frame: 'vertical', fps: s.fps, bitrate: bitrateFor(vertical), container: 'mp4', mix: s.mix }, {
+      canvas: this.canvas, signal, onProgress: (p) => this.set({ progress: p }),
+    });
+  }
+
+  /** Plays bowls until one has a good moment for this type, then cuts, edits and renders it. */
+  private async make(kind: ShortKind, long: boolean, signal: AbortSignal): Promise<{ kind: ShortKind; rec: RoundRecord; cut: EditedCut; target: number; res: Awaited<ReturnType<typeof renderShort>> }> {
     const lex = getLexicon(this.dict);
     let found = await this.find(kind, lex, signal, long);
     if (!found && long) {
@@ -184,33 +236,32 @@ export class SessionRunner {
       this.set({ current: this.snap.current && { ...this.snap.current, long: false } });
       found = await this.find(kind, lex, signal);
     }
+    // Very rare (no bowl offered the moment): keep looking if it's a speedrun-free session, since a speedrun is always possible.
+    const only = !this.snap.schedule.kinds.includes('speedrun');
+    for (let i = 0; !found && only && i < 3; i++) found = await this.find(kind, lex, signal);
+    if (!found && only) throw new Error(`no ${KIND_INFO[kind].name.toLowerCase()} moment turned up. Try again`);
     if (!found) {
-      // Very rare (no bowl offered the moment): a speedrun is always possible.
       this.log(`No ${KIND_INFO[kind].name.toLowerCase()} moment in ${ATTEMPTS[kind]} bowls: making a speedrun instead`);
       kind = 'speedrun';
       this.set({ current: this.snap.current && { ...this.snap.current, kind } });
       found = await this.find(kind, lex, signal);
       if (!found) throw new Error('No usable bowl');
     }
-    const { rec, cut } = found;
-    this.log(`Recording ${cut.long ? 'long ' : ''}${KIND_INFO[kind].name.toLowerCase()} (${cut.duration.toFixed(1)} s): ${cut.summary}`);
-    const s = getStudio();
-    const vertical = { ...s, frame: 'vertical' as const };
-    const res = await renderShort(this.dict, rec, cut, { dpr: dprFor(vertical), frame: 'vertical', fps: s.fps, bitrate: bitrateFor(vertical), container: 'mp4', mix: s.mix }, {
-      canvas: this.canvas, signal, onProgress: (p) => this.set({ progress: p }),
-    });
-    return { kind, rec, cut, res };
+    const { rec, target } = found;
+    const cut = applyEdit(found.cut, rec, newEdit());
+    this.log(`Recording ${cut.long ? 'long ' : ''}${KIND_INFO[kind].name.toLowerCase()} (${cut.duration.toFixed(1)} s, ${cut.edit.style} edit): ${cut.summary}`);
+    return { kind, rec, cut, target, res: await this.render(rec, cut, signal) };
   }
 
-  private async find(kind: ShortKind, lex: ReturnType<typeof getLexicon>, signal: AbortSignal, long = false): Promise<{ rec: RoundRecord; cut: ShortCut } | null> {
-    let best: { rec: RoundRecord; cut: ShortCut } | null = null;
+  private async find(kind: ShortKind, lex: ReturnType<typeof getLexicon>, signal: AbortSignal, long = false): Promise<{ rec: RoundRecord; cut: ShortCut; target: number } | null> {
+    let best: { rec: RoundRecord; cut: ShortCut; target: number } | null = null;
     const target = longTarget(Math.random);
     for (let i = 0; i < ATTEMPTS[kind]; i++) {
       this.set({ phase: `Playing bowl ${i + 1} for a ${long ? 'long ' : ''}${KIND_INFO[kind].name.toLowerCase()} moment`, progress: 0 });
       const spec = { seed: studioSeed(), bot: { ...botFor(kind, Math.random), seed: crypto.getRandomValues(new Uint32Array(1))[0] } };
       const rec = await simulateRound(this.dict, lex, spec, { signal, pause: breathe, yieldEvery: 12 });
       const cut = planShort(kind, rec, { long, target });
-      if (cut && (!best || cutScore(cut) > cutScore(best.cut))) best = { rec, cut };
+      if (cut && (!best || cutScore(cut) > cutScore(best.cut))) best = { rec, cut, target };
       if (best && cutIsGreat(best.cut)) break;
     }
     return best;
@@ -220,7 +271,7 @@ export class SessionRunner {
     const title = pickTitle(m.kind, this.snap.schedule.recentTitles);
     const r = m.res;
     const item: SessionItem = {
-      id: newId(), day, number, startedAt, createdAt: Date.now(), slot, kind: m.kind, long: m.cut.long, title, summary: m.cut.summary,
+      id: newId(), day, number, startedAt, createdAt: Date.now(), slot, kind: m.kind, long: m.cut.long, target: m.cut.long ? m.target : undefined, edit: editId(m.cut), title, summary: m.cut.summary,
       duration: r.duration, width: r.width, height: r.height, fps: r.fps, mime: r.mime, ext: r.ext, size: r.blob.size, codec: r.codec,
       seed: m.rec.spec.seed, botSeed: m.rec.spec.bot.seed, personality: m.rec.spec.bot.personality, skill: m.rec.spec.bot.skill,
       score: m.rec.summary.score, downloaded: false, thumb: r.thumb,
@@ -237,6 +288,8 @@ export class SessionRunner {
     return title;
   }
 }
+
+const editId = ({ edit }: EditedCut) => ({ seed: edit.seed, style: edit.style });
 
 let singleton: SessionRunner | null = null;
 export function sessionRunner(dict: Dictionary, farm: Farm | null): SessionRunner {

@@ -89,7 +89,7 @@ export function longTarget(rand: () => number): number {
 const ZOOM_LEAD = 0.7;
 export const CARD = COUNT_DELAY + COUNT_SECONDS + 2;
 /** A message: the bot's stare before it, and how long the finished sentence stays up. */
-const STARE = 2.4;
+export const STARE = 2.4;
 const HOLD = 3.2;
 
 const F = (s: number) => Math.round(s * FPS);
@@ -165,6 +165,8 @@ const span = (segs: Segment[]) => segs.reduce((s, x) => s + x.endF - x.startF, 0
 
 // ---------- Video 1: interactive challenge ----------
 
+export const challengeSummary = (best: WordMoment) => `Bot's best: ${best.word.toUpperCase()} +${fmt(best.points)}`;
+
 function planChallenge(rec: RoundRecord, long: boolean, target: number): ShortCut | null {
   if (rec.endFrame < 0) return null;
   const { min, max } = lengthRange('challenge', long);
@@ -184,7 +186,7 @@ function planChallenge(rec: RoundRecord, long: boolean, target: number): ShortCu
   return {
     kind: 'challenge', long, segments: [{ startF: start, endF: end }], loopSeconds: 0, continuousMusic: false, extraCues,
     fx: { k: 'challenge', countStartF: start, goF: go, best },
-    duration: (end - start) / FPS, summary: `Bot's best: ${best.word.toUpperCase()} +${fmt(best.points)}`, thumbF: start + F(1.6),
+    duration: (end - start) / FPS, summary: challengeSummary(best), thumbF: start + F(1.6),
   };
 }
 

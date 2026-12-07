@@ -1,4 +1,4 @@
-import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
+import { createHash, randomBytes, randomInt, timingSafeEqual } from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { Plugin, PreviewServer, ViteDevServer } from 'vite';
 
@@ -10,26 +10,29 @@ import type { Plugin, PreviewServer, ViteDevServer } from 'vite';
 // Rules, enforced on the server:
 //   * Only loopback clients (this machine) with a loopback Host header (blocks
 //     LAN devices and DNS-rebinding pages).
-//   * Unlocking requires the developer key: SOUP_STUDIO_KEY from .env.local, or
-//     a random key printed in the terminal at startup. Compared in constant
-//     time, rate limited.
+//   * Unlocking requires the developer code: a new random one is printed in the
+//     terminal at every start. Compared in constant time, rate limited.
 //   * A successful unlock sets an HttpOnly, SameSite=Strict session cookie.
 //     Every request for studio code requires that cookie, so the Ctrl+Shift+K
 //     shortcut alone gets nobody anywhere.
 
 const COOKIE = 'soup_studio';
 const SESSION_MS = 12 * 3600 * 1000;
+// No 0/o, 1/l/i, 2/z or 5/s: the code is read off the terminal and typed.
+const CODE_CHARS = 'abcdefghjkmnpqrtuvwxy346789';
+const newCode = () => Array.from({ length: 8 }, (_, i) => (i === 4 ? '-' : '') + CODE_CHARS[randomInt(CODE_CHARS.length)]).join('');
 const LOOPBACK = new Set(['127.0.0.1', '::1', '::ffff:127.0.0.1']);
 
 export interface StudioAuthOptions {
+  /** A fixed code, for the browser tests only. */
   key?: string;
   /** URL path prefixes that serve studio code (dev: source modules; preview: built chunks). */
   protect: string[];
 }
 
 export function soupStudioAuth(opts: StudioAuthOptions): Plugin {
-  const key = opts.key?.trim() || `soup-${randomBytes(9).toString('base64url')}`;
-  const fromEnv = !!opts.key?.trim();
+  const fixed = opts.key?.trim();
+  const key = fixed || newCode();
   const keyHash = createHash('sha256').update(key).digest();
   const sessions = new Map<string, number>();
   const attempts: number[] = [];
@@ -84,8 +87,8 @@ export function soupStudioAuth(opts: StudioAuthOptions): Plugin {
       } catch {
         return json(res, 400, { error: 'Bad request' });
       }
-      const ok = timingSafeEqual(createHash('sha256').update(given.trim()).digest(), keyHash);
-      if (!ok) return json(res, 401, { error: 'Wrong developer key.' });
+      const ok = timingSafeEqual(createHash('sha256').update(fixed ? given.trim() : given.trim().toLowerCase()).digest(), keyHash);
+      if (!ok) return json(res, 401, { error: 'Wrong code. Use the newest one in the terminal.' });
       const token = randomBytes(32).toString('base64url');
       sessions.set(token, now + SESSION_MS);
       return json(res, 200, { ok: true }, { 'Set-Cookie': `${COOKIE}=${token}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${SESSION_MS / 1000}` });
@@ -108,7 +111,9 @@ export function soupStudioAuth(opts: StudioAuthOptions): Plugin {
 
   const announce = (log: (m: string) => void) => {
     log(`\n  🥣 Soup Studio: press Ctrl+Shift+K (⌘+Shift+K) on http://localhost to open it.`);
-    log(fromEnv ? '     Developer key: the SOUP_STUDIO_KEY you set (.env.local or environment)' : `     Developer key for this session: ${key}  (set SOUP_STUDIO_KEY in .env.local to keep one key)`);
+    log(fixed ? '     Developer code: the SOUP_STUDIO_KEY environment variable' : `
+     Developer code:  [1;33m${key}[0m
+`);
     log('     Studio access is limited to this computer; LAN devices can only play the public game.\n');
   };
 

@@ -28,6 +28,8 @@ export interface FrameOptions {
   callouts: WordMoment[];
   /** Vertical frame: leave the word band empty for an overlay drawn on top (session videos). */
   hideBand?: boolean;
+  /** Zoomed frames (session videos): leave out the word band and the site address, which drawFixed then adds unzoomed. */
+  bare?: boolean;
 }
 
 const PIXEL = '"Press Start 2P", monospace';
@@ -114,7 +116,7 @@ export class Compositor {
     if (o.scanlines) scanlines(g, L.bowl.x + j.x, L.bowl.y + j.y, L.bowl.w, L.bowl.h);
 
     const s = this.replay.session;
-    this.hud.draw(g, s, this.dict, t, o.hideBand);
+    this.hud.draw(g, s, this.dict, t, o.hideBand || o.bare);
     this.hud.drawBowlOverlays(g, t);
     const rec = this.replay.record;
     const cardF = rec.endFrame + Math.round(RESULTS_DELAY_SECONDS * FPS);
@@ -131,9 +133,21 @@ export class Compositor {
       if (d >= 0 && d < 2.8) drawCallout(g, w, d);
     }
     // Once the end card has faded in, it shows the address large instead.
-    if (card < END_CARD_FADE) drawWatermark(g, L);
+    if (card < END_CARD_FADE && !o.bare) drawWatermark(g, L);
     // The pointer is on top of everything, as the system cursor is in a screen capture.
     if (o.cursor) this.drawCursor(g, f);
+  }
+
+  /** What a `bare` frame left out, so the word and the address stay readable while the picture behind them is zoomed. */
+  drawFixed(g: CanvasRenderingContext2D, hideBand = false): void {
+    const B = this.L.band, s = this.replay.session;
+    if (B && !hideBand && this.hud.bandWord(s, this.t)) {
+      // Dark behind the word: the soup's own letters are under it now.
+      g.fillStyle = 'rgba(16, 13, 9, 0.78)';
+      g.fillRect(B.x, B.y, B.w, B.h);
+      this.hud.drawBand(g, B, s, this.dict, this.t);
+    }
+    drawWatermark(g, this.L);
   }
 
   /** The system's standard arrow pointer: white with a black outline and a soft shadow. Pressing doesn't change it. */
