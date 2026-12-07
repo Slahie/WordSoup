@@ -6,6 +6,10 @@
   Strict-Transport-Security: max-age=31536000
   Content-Security-Policy: default-src 'self'; base-uri 'self'; form-action 'self'; object-src 'none'; frame-ancestors 'none'; script-src 'self' https://challenges.cloudflare.com; style-src 'self'; img-src 'self' blob: data:; font-src 'self'; connect-src 'self' https://*.supabase.co wss://*.supabase.co https://challenges.cloudflare.com; frame-src https://challenges.cloudflare.com; media-src 'self' blob:; worker-src 'self' blob:
 
+# Keep the Cloudflare copy of the site out of search results, so only wordsoup.io appears.
+https://wordsoup.pages.dev/*
+  X-Robots-Tag: noindex
+
 /assets/*
   Cache-Control: public, max-age=31536000, immutable
 

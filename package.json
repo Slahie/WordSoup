@@ -19,6 +19,7 @@
     "versuscheck": "node scripts/run-ts.mjs scripts/versus-check.ts",
     "e2e": "playwright test",
     "render:social": "node scripts/render-social.mjs",
+    "render:icons": "node scripts/render-icons.mjs",
     "deploy:local": "node scripts/deploy-local.mjs",
     "dev:edge": "wrangler pages dev dist --ip 127.0.0.1 --port 8788 --compatibility-date 2026-11-29"
   },

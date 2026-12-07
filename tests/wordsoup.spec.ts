@@ -57,6 +57,9 @@ test('Slahie Studios credits, canonical pages and production isolation', async (
   await expect(page.getByText('Slahie Studios', { exact: true })).toBeVisible();
   await expect(page.getByRole('link', { name: 'Privacy Policy', exact: true })).toHaveAttribute('href', '/privacy/');
   await expect(page.locator('a[href="/about/"]')).toHaveCount(0);
+  for (const path of ['how-to-play', 'faq']) await expect(page.locator(`.title-credit a[href="/${path}/"]`)).toBeVisible();
+  const schema = JSON.parse((await page.locator('script[type="application/ld+json"]').textContent())!);
+  expect(schema['@graph'][0]).toMatchObject({ '@type': 'WebSite', name: 'Word Soup', alternateName: ['WordSoup', 'wordsoup.io'] });
   await expect(page.getByRole('dialog')).toHaveCount(0);
   expect(await page.evaluate(() => '__soup' in window)).toBe(false);
   await page.goto('/about/');

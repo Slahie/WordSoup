@@ -195,6 +195,8 @@ export function TitleScreen(p: Props) {
         )}
         <div className="title-credit" data-keep>
           <span>Slahie Studios</span>
+          <a href="/how-to-play/">How to Play</a>
+          <a href="/faq/">FAQ</a>
           <a href="/privacy/">Privacy Policy</a>
         </div>
       </footer>
