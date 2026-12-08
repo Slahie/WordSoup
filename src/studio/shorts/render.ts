@@ -157,7 +157,9 @@ async function buildAudio(rec: RoundRecord, cut: ShortCut, segs: Segment[], mix:
   const fxMix = cut.continuousMusic ? { ...mix, music: 0 } : mix;
   let at = 0;
   for (const s of segs) {
-    const part = await renderAudio(cues, s.startF, s.endF, fxMix, true);
+    // Under jump cuts the song plays on: the effects follow the song that is heard, not the one that was cut away.
+    const heard = cut.continuousMusic ? (segs[0].startF - s.startF) / FPS + at / SAMPLE_RATE : 0;
+    const part = await renderAudio(cues, s.startF, s.endF, fxMix, true, heard);
     const n = Math.round((s.endF - s.startF) * SAMPLES_PER_FRAME);
     mixInto(out, part, at, n, segs.length > 1 ? CUT_FADE : 0);
     at += n;

@@ -122,7 +122,7 @@ export function ResultsScreen(p: Props) {
     return () => window.removeEventListener('online', retry);
   }, [p.ticket, rank, verify]);
 
-  // Score count-up with arcade ticks.
+  // Score count-up, with a soft tick as it climbs.
   useEffect(() => {
     if (!p.fresh || !open) return;
     const dur = settings.reducedMotion ? 400 : 1500;

@@ -6,16 +6,42 @@ import { getSettings, subscribeSettings } from '../store/settings';
 // The same synth can also render into an OfflineAudioContext at explicit
 // timestamps, which is how Soup Studio puts the real game audio in recordings.
 //
-// Everything is in G major. The song is written in it, and the effects (letter
-// selection, served words, heat runs) climb the G major pentatonic scale from
-// G, the same five notes the song's drum fills climb. Keep both in that key if
-// either is changed.
+// Everything is in G major. The song is written in it, and the effects play
+// along with it: see "The effects" below. Keep both in that key if either is
+// changed.
 
 const midi = (m: number) => 440 * Math.pow(2, (m - 69) / 12);
-/** G major pentatonic (G A B D E), as semitones above the G the effects climb from. */
-const PENTA = [0, 2, 4, 7, 9, 12, 14, 16, 19, 21, 24, 26, 28, 31, 33, 36];
-/** The G the effects climb from. */
-const SFX_BASE = 67;
+
+// ---------- The effects ----------
+//
+// The effects are a second player sitting in with the song, not an arcade
+// cabinet next to it: a felt mallet (letters, words) and soft electric keys
+// (big moments), through a small room and the song's own echo time.
+//
+// What keeps them from wearing thin:
+//   - They take their notes from the chord the song is on right now, so the same
+//     word sounds different a bar later, and nothing ever rubs against the keys.
+//   - A letter answers the finger at once. Everything after a word's first note
+//     waits for the song's next sixteenth, so the reward lands in the groove.
+//   - A word's letters make a small melody that wanders upwards, and serving it
+//     resolves that melody in one of three ways, never the same one twice running.
+//   - No two strikes match: velocity, timing, tuning, brightness and length all
+//     move a little, like a hand.
+//   - Rewards are for news. Reaching a new heat gets a flourish; staying hot does
+//     not, and words served in quick succession get shorter answers, not louder ones.
+
+/** G major pentatonic: the notes to fall back on while the song is not playing. */
+const PENTA = [7, 9, 11, 2, 4];
+/** The effects' range: the letters wander between LOW and HIGH, chimes go up to TOP (B5), and nothing goes higher. */
+const LOW = 62, HIGH = 79, TOP = 83;
+/** Levels: all the effects, then letters, words and keys. Lower SFX_TOP_HZ for darker mallets, raise ROOM or ECHO to sit them further back. */
+const SFX_LEVEL = 0.58;
+const SELECT_GAIN = 0.068, WORD_GAIN = 0.11, KEYS_FX_GAIN = 0.05;
+const SFX_TOP_HZ = 2800;
+const ROOM = 0.3, ECHO = 0.14;
+
+const vary = (amount: number) => 1 + (Math.random() * 2 - 1) * amount;
+const pick = <T>(a: readonly T[]): T => a[Math.floor(Math.random() * a.length)];
 
 // ---------- The song ----------
 //
@@ -165,13 +191,13 @@ export interface AudioMix {
 }
 
 /**
- * Recordings put the song first: it plays a little louder than in the game, and the notes that climb the scale
- * (one per letter picked, then the run when a word is served) sit under it. The Studio's sliders apply on top.
+ * Recordings put the song first: it plays a little louder than in the game, and the notes of play
+ * (one per letter picked, then the answer when a word is served) sit a little under it. The Studio's sliders apply on top.
  */
-const RECORDING = { music: 1.4, select: 0.35, word: 0.6 };
+const RECORDING = { music: 1.4, select: 0.6, word: 0.8 };
 
 export class ChipAudio {
-  /** Levels of the scale notes, against the other effects. Only recordings turn them down. */
+  /** Levels of the notes of play, against the other effects. Only recordings turn them down. */
   private selectLevel = 1;
   private wordLevel = 1;
   private ctx: BaseAudioContext | null = null;
@@ -190,6 +216,19 @@ export class ChipAudio {
   /** Fades the music in and out, instead of cutting held notes. */
   private musicGate!: GainNode;
   private sfxBus!: GainNode;
+  /** Where every effect plays into: a warm low-pass, a small room and an echo in time with the song. */
+  private touch!: GainNode;
+  /** Offline: how far the song heard under this clip is ahead of the song the clip itself would play, seconds. */
+  private songShift = 0;
+  /** The notes of the word being spelled, and the last answers given (so the next one is different). */
+  private line: number[] = [];
+  private lastStart = 0;
+  private lastSelect = -9;
+  private lastWord = -9;
+  private lastChime = -9;
+  private lastAnswer = -1;
+  private recent: string[] = [];
+  private heat = 0;
   private ambBus!: GainNode;
   private noiseBuf!: AudioBuffer;
   private musicOn = false;
@@ -258,6 +297,45 @@ export class ChipAudio {
     const data = this.noiseBuf.getChannelData(0);
     for (let i = 0; i < len; i++) data[i] = Math.random() * 2 - 1;
     this.initMusic(ctx);
+    this.initEffects(ctx);
+  }
+
+  private initEffects(ctx: BaseAudioContext): void {
+    this.touch = ctx.createGain();
+    this.touch.gain.value = SFX_LEVEL;
+    const warm = ctx.createBiquadFilter();
+    warm.type = 'lowpass';
+    warm.frequency.value = SFX_TOP_HZ;
+    warm.Q.value = 0.5;
+    this.touch.connect(warm).connect(this.sfxBus);
+    // A small, dark room: noise that dies away and dulls as it goes.
+    const len = Math.round(ctx.sampleRate * 0.9);
+    const ir = ctx.createBuffer(2, len, ctx.sampleRate);
+    for (let ch = 0; ch < 2; ch++) {
+      const d = ir.getChannelData(ch);
+      let y = 0;
+      for (let i = 0; i < len; i++) {
+        const k = i / len;
+        y += (Math.random() * 2 - 1 - y) * (0.35 - 0.27 * k);
+        d[i] = y * Math.pow(1 - k, 3) * Math.min(1, i / 300);
+      }
+    }
+    const room = ctx.createConvolver();
+    room.buffer = ir;
+    const roomLevel = ctx.createGain();
+    roomLevel.gain.value = ROOM;
+    warm.connect(room).connect(roomLevel).connect(this.sfxBus);
+    const echo = ctx.createDelay(1);
+    echo.delayTime.value = EIGHTH * 1.5;
+    const damp = ctx.createBiquadFilter();
+    damp.type = 'lowpass';
+    damp.frequency.value = 1200;
+    const feedback = ctx.createGain();
+    feedback.gain.value = 0.25;
+    const echoLevel = ctx.createGain();
+    echoLevel.gain.value = ECHO;
+    warm.connect(echo).connect(damp).connect(feedback).connect(echo);
+    damp.connect(echoLevel).connect(this.sfxBus);
   }
 
   /** The music's voices and effects: voices → (rhythm | lush | keys | melodic) → a warm low-pass → the music bus. */
@@ -368,8 +446,9 @@ export class ChipAudio {
   }
 
   /** A synth bound to an offline context with a fixed mix. Drive it with at() and advanceTo(). */
-  static offline(ctx: OfflineAudioContext, mix: AudioMix): ChipAudio {
+  static offline(ctx: OfflineAudioContext, mix: AudioMix, songShift = 0): ChipAudio {
     const a = new ChipAudio();
+    a.songShift = songShift;
     a.init(ctx);
     a.master.gain.value = 1;
     a.musicBus.gain.value = mix.music * 0.55 * RECORDING.music;
@@ -424,7 +503,7 @@ export class ChipAudio {
 
   private tone(
     freq: number, t0: number, dur: number,
-    opts: { type?: Wave; wave?: PeriodicWave; gain?: number; slide?: number; bus?: GainNode; filter?: number; drift?: boolean } = {},
+    opts: { type?: Wave; wave?: PeriodicWave; gain?: number; slide?: number; bus?: GainNode; filter?: number; drift?: boolean; attack?: number } = {},
   ): void {
     const ctx = this.ctx;
     if (!ctx || t0 < 0) return; // t0 < 0 only offline: before the rendered window
@@ -436,7 +515,7 @@ export class ChipAudio {
     if (opts.slide) osc.frequency.exponentialRampToValueAtTime(opts.slide, t0 + dur);
     const peak = opts.gain ?? 0.08;
     g.gain.setValueAtTime(0.0001, t0);
-    g.gain.exponentialRampToValueAtTime(peak, t0 + 0.006);
+    g.gain.exponentialRampToValueAtTime(peak, t0 + (opts.attack ?? 0.006));
     g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
     let node: AudioNode = osc;
     if (opts.filter) {
@@ -601,94 +680,232 @@ export class ChipAudio {
 
   // ---------- Effects ----------
 
+  /** The song's step (eighth notes since it began) at time t. */
+  private stepAt(t: number): number {
+    return Math.max(0, this.step - Math.ceil((this.nextNote - t - this.songShift) / EIGHTH - 1e-6));
+  }
+
+  /** The notes between `low` and `high` that sit well with the song at time t: its chord, and whatever of the scale doesn't rub against it. */
+  private notes(t: number, low = LOW, high = HIGH): number[] {
+    let pcs = PENTA;
+    if (this.musicOn) {
+      const step = this.stepAt(t + 0.05); // a note just before a change belongs to the chord it rings into
+      const { chords } = formAt(Math.floor(step / BAR));
+      const chord = chords.reduce((a, b) => (b.at <= step % BAR ? b : a));
+      const own = chord.v.map((n) => n % 12);
+      pcs = [...own, ...PENTA.filter((p) => !own.some((o) => [1, 11].includes((o - p + 12) % 12)))];
+    }
+    const out: number[] = [];
+    for (let n = low; n <= high; n++) if (pcs.includes(n % 12)) out.push(n);
+    return out;
+  }
+
+  /** The first sixteenth of the song (or whole `steps` of them) at least `wait` seconds after t. */
+  private onGrid(t: number, wait = 0.06, steps = 1): number {
+    if (!this.musicOn) return t + wait;
+    const s = (EIGHTH / 2) * steps, from = this.nextNote - this.songShift;
+    return from + Math.ceil((t + wait - from) / s) * s;
+  }
+
+  /** One strike of a felt mallet. `bright` 0 (muffled) to 1. Never quite the same twice. */
+  private mallet(note: number, t0: number, gain: number, dur = 0.42, bright = 0.5, bend = 0): void {
+    const t = t0 + (t0 > this.now ? Math.random() * 0.012 : 0);
+    const f = midi(note) * Math.pow(2, ((Math.random() * 2 - 1) * 5) / 1200);
+    const g = gain * vary(0.16), b = Math.max(0, bright * vary(0.35)), d = dur * vary(0.2);
+    this.tone(f, t, d, { type: 'sine', gain: g, bus: this.touch, drift: true, attack: 0.004 + Math.random() * 0.005, slide: bend ? f * Math.pow(2, bend / 12) : undefined });
+    // The octave carries it on a phone speaker; the fourth harmonic is the wood, gone almost at once.
+    this.tone(f * 2, t, d * 0.45, { type: 'sine', gain: g * (0.14 + 0.2 * b), bus: this.touch, drift: true });
+    this.tone(f * 4 * vary(0.01), t, 0.045 + Math.random() * 0.03, { type: 'sine', gain: g * (0.02 + 0.13 * b), bus: this.touch, attack: 0.003 });
+    this.noise(t, 0.016, g * (0.1 + 0.12 * b), 900 + Math.random() * 900, 'bandpass', this.touch);
+  }
+
+  /** Soft electric keys: notes that swell in and ring under the song, rolled like a hand would. */
+  private bloom(notes: readonly number[], t: number, gain: number, dur: number): void {
+    notes.forEach((n, i) => {
+      const at = t + i * (0.014 + Math.random() * 0.016), f = midi(n), g = (gain * vary(0.12)) / Math.sqrt(notes.length);
+      this.tone(f, at, dur * vary(0.15), { type: 'sine', gain: g, bus: this.touch, drift: true, attack: 0.035 });
+      this.tone(f * 2, at, dur * 0.4, { type: 'sine', gain: g * 0.16, bus: this.touch, drift: true, attack: 0.02 });
+    });
+  }
+
+  /** A glassy touch for rare words: two soft notes at most, and only one if there was one a moment ago. */
+  private chime(t: number, gain = 0.03): void {
+    const pool = this.notes(t, 74, TOP);
+    const again = t - this.lastChime < 5;
+    this.lastChime = t;
+    const a = pick(pool), b = pick(pool.filter((n) => Math.abs(n - a) > 2));
+    (again || b === undefined ? [a] : [a, b]).forEach((n, i) => {
+      const at = t + (i * EIGHTH) / 2 + Math.random() * 0.01;
+      for (const cents of [-4, 4]) this.tone(midi(n) * Math.pow(2, cents / 1200), at, 0.9 * vary(0.2), { type: 'sine', gain: (gain * vary(0.15)) / 2, bus: this.touch, drift: true, attack: 0.018 });
+    });
+  }
+
+  /** `n` notes of the chord spread over the range, low to high: never the same spread as the last few. */
+  private spread(t: number, n: number, low: number, high: number): number[] {
+    const pool = this.notes(t, low, high);
+    let out: number[] = [];
+    for (let tries = 0; tries < 6; tries++) {
+      out = [];
+      for (const x of [...pool].sort(() => Math.random() - 0.5)) if (out.length < n && out.every((o) => Math.abs(o - x) > 2)) out.push(x);
+      out.sort((a, b) => a - b);
+      if (!this.recent.includes(out.join())) break;
+    }
+    this.recent = [...this.recent.slice(-5), out.join()];
+    return out;
+  }
+
+  /** A letter picked: the next note of a little melody that wanders upwards as the word grows. */
   select(index: number): void {
-    const t = this.now;
-    this.tone(midi(SFX_BASE + PENTA[Math.min(index, PENTA.length - 1)]), t, 0.07, { gain: 0.06 * this.selectLevel });
+    const t = this.now, pool = this.notes(t);
+    let note: number;
+    if (index === 0 || !this.line.length) {
+      const starts = pool.slice(0, 4).filter((n) => n !== this.lastStart);
+      note = this.lastStart = pick(starts);
+      this.line = [];
+    } else {
+      const last = this.line[this.line.length - 1], before = this.line[this.line.length - 2];
+      const up = pool.filter((n) => n > last), down = pool.filter((n) => n < last && n !== before).reverse();
+      const r = Math.random();
+      note = (r < 0.22 && this.line.length > 1 ? down[0] : r > 0.85 ? up[1] : up[0]) ?? down[1 + Math.floor(Math.random() * 3)] ?? down[0] ?? last;
+    }
+    this.line.push(note);
+    // A hand leans on some notes and brushes past others, the more so the faster it goes.
+    const quick = t - this.lastSelect < 0.11;
+    this.lastSelect = t;
+    this.mallet(note, t, SELECT_GAIN * this.selectLevel * (quick ? 0.65 : 1) * (this.line.length % 2 ? 1 : 0.82), 0.3, 0.35);
   }
 
+  /** A letter taken back: the note before it, muffled. */
   deselect(): void {
-    const t = this.now;
-    this.tone(midi(74), t, 0.07, { gain: 0.05 * this.selectLevel, slide: midi(67) });
+    this.line.pop();
+    this.mallet(this.line[this.line.length - 1] ?? pick(this.notes(this.now).slice(0, 3)), this.now, SELECT_GAIN * 0.6 * this.selectLevel, 0.14, 0.1);
   }
 
-  word(length: number): void {
-    const t = this.now;
-    const n = Math.min(Math.max(length, 3), 9);
-    for (let i = 0; i < n; i++) {
-      const last = i === n - 1;
-      this.tone(midi(SFX_BASE + PENTA[i + 1]), t + i * 0.045, last ? 0.22 : 0.08, { gain: 0.07 * this.wordLevel });
-      if (last) this.tone(midi(SFX_BASE - 12 + PENTA[i + 1]), t + i * 0.045, 0.26, { type: 'triangle', gain: 0.12 * this.wordLevel });
+  /** A word served: its melody comes to rest at once, then the answer arrives in time with the song. `plain` leaves the answer out. */
+  word(length: number, plain = false): void {
+    const t = this.now, level = WORD_GAIN * this.wordLevel;
+    const last = this.line[this.line.length - 1] ?? 71;
+    this.line = [];
+    // Home: the nearest chord note below where the letters got to, with a warm one under it.
+    const home = this.notes(t, 60, 76).filter((n) => n !== last).reduce((a, b) => (Math.abs(b - last + 2) < Math.abs(a - last + 2) ? b : a));
+    this.mallet(home, t, level, 0.5, 0.45);
+    this.bloom([pick(this.notes(t, home - 12, home - 5))], t, KEYS_FX_GAIN * this.wordLevel, 0.55);
+    const rushed = t - this.lastWord < 2.2;
+    this.lastWord = t;
+    const n = (length >= 10 ? 4 : length >= 7 ? 3 : length >= 5 ? 2 : 1) - (rushed ? 1 : 0);
+    if (plain || n < 1) return;
+    const at = this.onGrid(t, 0.07);
+    const answer = (this.lastAnswer = pick([0, 1, 2].filter((a) => a !== this.lastAnswer)));
+    if (answer === 0) {
+      // A phrase on the sixteenths, up, down or turning.
+      const up = this.spread(at, n, 67, 81);
+      const shape = pick([up, [...up].reverse(), [...up.slice(1), up[0]]]);
+      shape.forEach((m, i) => this.mallet(m, at + (i * EIGHTH) / 2, level * (0.62 - i * 0.07), 0.45, 0.4));
+    } else if (answer === 1) {
+      // One rolled chord.
+      const gap = 0.018 + Math.random() * 0.02;
+      this.spread(at, n + 1, 62, 79).forEach((m, i) => this.mallet(m, at + i * gap, (level * 0.8) / Math.sqrt(n + 1), 0.6, 0.3));
+    } else {
+      // The keys, with a single mallet on the off-beat.
+      this.bloom(this.spread(at, n + 1, 55, 74), at, KEYS_FX_GAIN * 1.5 * this.wordLevel, 0.9);
+      this.mallet(pick(this.notes(at, 71, 81)), at + EIGHTH, level * 0.4, 0.4, 0.3);
     }
   }
 
+  /** A wrong word: two soft knocks on wood, sinking. */
   reject(): void {
-    const t = this.now;
-    this.tone(midi(55), t, 0.11, { gain: 0.06 });
-    this.tone(midi(50), t + 0.1, 0.2, { gain: 0.06, slide: midi(43) });
+    const t = this.now, low = this.notes(t, 50, 60);
+    this.line = [];
+    const a = pick(low.slice(2)), b = low.filter((n) => n < a - 1).pop() ?? low[0];
+    this.mallet(a, t, 0.12, 0.16, 0.25, -0.6);
+    this.mallet(b, t + 0.11 * vary(0.15), 0.12, 0.24, 0.1, -1.2);
   }
 
   short(): void {
-    this.tone(midi(57), this.now, 0.08, { gain: 0.04, type: 'triangle' });
+    this.line = [];
+    this.mallet(pick(this.notes(this.now, 55, 62)), this.now, 0.07, 0.12, 0.1);
   }
 
-  combo(level: number): void {
-    const t = this.now + 0.18;
-    // G, Em, D and G again an octave up: each level's run starts higher than the last.
-    const runs: Record<number, number[]> = { 2: [74, 79, 83], 3: [76, 79, 83, 88], 4: [78, 81, 86, 90], 5: [79, 83, 86, 91, 95] };
-    (runs[Math.min(level, 5)] ?? []).forEach((m, i) => this.tone(midi(m), t + i * 0.06, 0.1, { gain: 0.05, type: 'square' }));
+  /** The streak's heat after a word. Only a new high gets a flourish: the hotter it is, the fuller the chord. Returns whether there was one. */
+  combo(level: number): boolean {
+    const news = level > this.heat && level > 1;
+    this.heat = level;
+    if (!news) return false;
+    const at = this.onGrid(this.now, 0.08), n = Math.min(level, 5);
+    this.bloom(this.spread(at, Math.min(4, n), 55, 76), at, (KEYS_FX_GAIN + n * 0.008) * this.wordLevel, 0.7 + n * 0.15);
+    this.spread(at, n >= 4 ? 3 : 2, 67, TOP).forEach((m, i) => this.mallet(m, at + (i * EIGHTH) / 2, WORD_GAIN * this.wordLevel * 0.55, 0.5, 0.4));
+    return true;
+  }
+
+  /** The streak is over: the next one starts its climb again. */
+  cool(): void {
+    this.heat = 0;
   }
 
   rare(): void {
-    const t = this.now + 0.12;
-    [95, 93, 91, 88, 95].forEach((m, i) => this.tone(midi(m), t + i * 0.05, 0.12, { type: 'triangle', gain: 0.1 }));
+    this.chime(this.onGrid(this.now, 0.2));
   }
 
+  /** The soup heats up: the keys lean in, and two notes rise on the eighths. */
   phase(index: number): void {
-    const t = this.now;
-    for (let i = 0; i < (index + 1) * 2; i++) this.tone(midi(i % 2 ? 79 : 74), t + i * 0.09, 0.08, { gain: 0.045 });
+    const at = this.onGrid(this.now, 0.02, 2);
+    this.bloom(this.spread(at, 3, 50, 69), at, 0.07 + index * 0.01, 1.4);
+    this.spread(at, 2, 67, 81).forEach((m, i) => this.mallet(m, at + i * EIGHTH, 0.07, 0.5, 0.4));
   }
 
   countdown(go: boolean): void {
-    this.tone(midi(go ? 91 : 79), this.now, go ? 0.3 : 0.1, { gain: 0.06 });
+    const t = this.now;
+    if (!go) return this.mallet(pick(this.notes(t, 64, 71)), t, 0.1, 0.35, 0.4);
+    this.mallet(pick(this.notes(t, 72, 78)), t, 0.11, 0.6, 0.5);
+    this.bloom(this.spread(t, 4, 52, 71), t, 0.09, 1.1);
   }
 
+  /** Time's up: a slow fall down the chord, and the keys to rest on. */
   timeUp(): void {
     const t = this.now;
-    [86, 83, 79, 74, 67].forEach((m, i) => this.tone(midi(m), t + i * 0.08, 0.12, { gain: 0.06 }));
-    this.tone(midi(55), t + 0.4, 0.5, { type: 'triangle', gain: 0.14 });
+    this.line = [];
+    this.heat = 0;
+    this.mallet(this.notes(t, 74, 81).pop()!, t, 0.1, 0.5, 0.4);
+    const at = this.onGrid(t, 0.07);
+    this.spread(at, 3, 60, 76).reverse().forEach((m, i) => this.mallet(m, at + (i * EIGHTH) / 2, 0.09 - i * 0.01, 0.6, 0.3));
+    this.bloom(this.spread(at, 3, 48, 64), at + EIGHTH * 1.5, 0.1, 1.6);
   }
 
+  /** The score counting up: fingertips on wood, barely pitched. */
   tick(): void {
-    this.tone(midi(91), this.now, 0.025, { gain: 0.025 });
+    const t = this.now;
+    this.noise(t, 0.018, 0.028 * vary(0.35), 700 + Math.random() * 900, 'bandpass', this.touch);
+    if (Math.random() < 0.6) this.tone(midi(pick(this.notes(t, 67, 79))), t, 0.06, { type: 'sine', gain: 0.016 * vary(0.3), bus: this.touch });
   }
 
+  /** The result: a wide rolled chord that opens up and rings. */
   reveal(): void {
-    const t = this.now;
-    this.tone(200, t, 0.5, { gain: 0.04, slide: 1200 });
-    for (const m of [74, 79, 83, 86]) this.tone(midi(m), t + 0.5, 0.6, { gain: 0.04 });
-    this.tone(midi(55), t + 0.5, 0.7, { type: 'triangle', gain: 0.14 });
+    const t = this.now, at = this.onGrid(t, 0.02);
+    this.bloom(this.spread(at, 4, 50, 71), at, 0.11, 1.9);
+    this.spread(at, 4, 62, 81).forEach((m, i) => this.mallet(m, at + i * 0.045 * vary(0.2), 0.065, 0.8, 0.35));
+    this.chime(at + EIGHTH * 2, 0.024);
   }
 
   click(): void {
-    this.tone(midi(83), this.now, 0.04, { gain: 0.035 });
+    this.mallet(pick(this.notes(this.now, 67, 76)), this.now, 0.06, 0.12, 0.3);
   }
 
-  /** One crouton landing in the jar: a short toasty crunch that climbs the scale with each one. */
+  /** One crouton landing in the jar: a dry little crunch, and a note that drifts up as the jar fills. */
   crunch(index: number): void {
-    const t = this.now;
-    const note = SFX_BASE + 12 + PENTA[index % PENTA.length] + 12 * Math.floor(index / PENTA.length);
-    this.tone(midi(Math.min(note, 103)), t, 0.05, { gain: 0.05, type: 'square', slide: midi(Math.min(note, 103) - 5) });
-    this.tone(midi(Math.min(note, 103) + 12), t + 0.02, 0.04, { gain: 0.025, type: 'triangle' });
+    const t = this.now, pool = this.notes(t, 64, TOP), span = pool.length - 2;
+    // Up the range and back down again, so a full jar never turns shrill.
+    const k = index % (span * 2), step = k < span ? k : span * 2 - k;
+    this.noise(t, 0.03 * vary(0.3), 0.07 * vary(0.3), 1300 + Math.random() * 1200, 'bandpass', this.touch);
+    this.noise(t + 0.02 + Math.random() * 0.02, 0.02, 0.04 * vary(0.4), 900 + Math.random() * 900, 'bandpass', this.touch);
+    this.mallet(pool[Math.min(pool.length - 1, step + Math.floor(Math.random() * 2))], t, 0.055, 0.16, 0.3);
   }
 
-  /** A kitchen upgrade levels up: a quick climb to a held chord, then a sparkle. */
+  /** An upgrade, or Double Points: a chord climbing on the sixteenths into the keys. */
   levelUp(): void {
-    const t = this.now;
-    [67, 71, 74, 79].forEach((m, i) => this.tone(midi(m), t + i * 0.06, 0.09, { gain: 0.06, type: 'square' }));
-    const end = t + 0.24;
-    for (const m of [79, 83, 86]) this.tone(midi(m), end, 0.5, { gain: 0.045 });
-    this.tone(midi(55), end, 0.55, { type: 'triangle', gain: 0.13 });
-    [98, 103, 107].forEach((m, i) => this.tone(midi(m), end + 0.2 + i * 0.05, 0.08, { type: 'triangle', gain: 0.05 }));
+    const at = this.onGrid(this.now, 0.1);
+    this.spread(at, 4, 62, 79).forEach((m, i) => this.mallet(m, at + (i * EIGHTH) / 2, 0.085, 0.55, 0.45));
+    this.bloom(this.spread(at, 4, 50, 71), at + EIGHTH * 1.5, 0.11, 1.8);
+    this.chime(at + EIGHTH * 2.5, 0.03);
   }
 
   // ---------- Music & ambience ----------
@@ -939,14 +1156,18 @@ export function soundForEvent(a: ChipAudio, e: SessionEvent): void {
       a.deselect();
       break;
     case 'word':
-      a.word(e.found.word.length);
+      // A new heat brings its own answer, so the word keeps to its first note.
+      a.word(e.found.word.length, a.combo(e.comboLevel));
       if (e.score.goldLetters || e.found.tier >= 2) a.rare();
-      if (e.comboUp) a.combo(e.comboLevel);
       break;
     case 'double':
       a.levelUp();
       break;
+    case 'combo-expired':
+      a.cool();
+      break;
     case 'reject':
+      if (e.comboLost) a.cool();
       if (e.reason === 'short') a.short();
       else a.reject();
       break;

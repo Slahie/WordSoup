@@ -14,11 +14,12 @@ const WINDOW = 1; // seconds
 const LEAD = 0.25; // schedule this far past the next suspend point
 const FADE_OUT = 0.35; // seconds
 
-/** `raw` skips the loudness lift and end fade, for callers that join several renders first (normalizeAudio after). */
-export async function renderAudio(cues: AudioCue[], startF: number, endF: number, mix: AudioMix, raw = false): Promise<AudioBuffer> {
+/** `raw` skips the loudness lift and end fade, for callers that join several renders first (normalizeAudio after). `songShift`: the song heard
+ * under this clip is that many seconds ahead of the one the clip would play itself, so the effects follow the right chords. */
+export async function renderAudio(cues: AudioCue[], startF: number, endF: number, mix: AudioMix, raw = false, songShift = 0): Promise<AudioBuffer> {
   const dur = (endF - startF) / FPS;
   const ctx = new OfflineAudioContext(2, Math.max(1, Math.ceil(dur * SAMPLE_RATE)), SAMPLE_RATE);
-  const synth = ChipAudio.offline(ctx, mix);
+  const synth = ChipAudio.offline(ctx, mix, songShift);
   let i = 0;
   const end = dur + 0.2;
   /** Schedule every cue (and the music and bubbling) before time `limit`. */
