@@ -281,6 +281,38 @@ export const TITLES: Record<ShortKind, readonly string[]> = {
     the ticket was pretty clear
     would you like to speak to the chef
   `),
+  run: list(`
+    full run no cuts
+    bowl any percent
+    new personal worst
+    the timer does not lie
+    there is definitely time save in there
+    i choked the ending
+    somebody is going to beat this
+    speedrunning dinner
+    optimal soup routing
+    one more attempt
+    this run was alive
+    the last few letters cost me everything
+    how fast can you empty a bowl
+    no cuts just soup
+    my hands were shaking at the end
+    attempt number i stopped counting
+    the route is getting cleaner
+    beat this time
+    seventy letters on the clock
+    world record pace until it wasn't
+    i lost two seconds on one word
+    fastest soup in the west
+    this is a real category
+    reset reset reset okay this one
+    clean run finally
+    what's your time
+    eating against the clock
+    surely this can go lower
+    the soup speedrun community is me
+    timer starts when you touch the spoon
+  `),
 };
 
 /** Suitable for any gameplay format. */

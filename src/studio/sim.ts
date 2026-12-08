@@ -46,7 +46,7 @@ export interface WordMoment {
 
 export interface AudioCue {
   f: number;
-  e: SessionEvent | { type: 'ui'; name: 'ambient' | 'ready' | 'cook' | 'tick' | 'reveal' | 'stop' };
+  e: SessionEvent | { type: 'ui'; name: 'ambient' | 'ready' | 'cook' | 'tick' | 'reveal' | 'stop' | 'cleared' };
 }
 
 /** An order ticket the customers' bot worked on. */
@@ -101,7 +101,7 @@ class RecordingInput implements InputLike {
 }
 
 export function newSession(dict: Dictionary, spec: RoundSpec): GameSession {
-  return new GameSession({ mode: 'studio', seed: spec.seed, dict, refill: spec.bot.job !== 'clear', orders: spec.bot.job === 'customer' });
+  return new GameSession({ mode: 'studio', seed: spec.seed, dict, refill: spec.bot.job !== 'clear' && spec.bot.job !== 'run', orders: spec.bot.job === 'customer', speedrun: spec.bot.job === 'run' });
 }
 
 /** The frame each round of a record starts on. */
@@ -154,7 +154,8 @@ export async function simulateRound(
   let order = '';
 
   const off = session.on((e) => {
-    cues.push({ f: frame, e: audioEvent(e) });
+    // An emptied speedrun bowl gets the game's fanfare instead of the time's up sound.
+    cues.push({ f: frame, e: session.speedrun && e.type === 'end' && !session.world.bodies.length ? { type: 'ui', name: 'cleared' } : audioEvent(e) });
     if (e.type === 'begin') beginFrame = frame;
     else if (e.type === 'word') {
       served.push(frame);
@@ -201,7 +202,7 @@ export async function simulateRound(
     bot.dispose();
   }
   // Results card: music and bubbling stop, the score counts up with arcade ticks, then the reveal chime.
-  if (endFrame >= 0) {
+  if (endFrame >= 0 && !session.speedrun) {
     const card = endFrame + Math.round(RESULTS_DELAY_SECONDS * FPS);
     cues.push({ f: card, e: { type: 'ui', name: 'stop' } });
     for (let k = 0; k * 0.07 < 1.5; k++) cues.push({ f: card + Math.round(k * 0.07 * FPS), e: { type: 'ui', name: 'tick' } });

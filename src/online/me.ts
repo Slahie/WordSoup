@@ -19,7 +19,7 @@ function set(next: PlayerProfile | null) {
 /** Supabase keeps the session under this key (client.ts `storageKey`). */
 const AUTH_KEY = 'wordsoup:auth';
 
-function noStoredSession(): boolean {
+export function noStoredSession(): boolean {
   try {
     return localStorage.getItem(AUTH_KEY) === null && !new URLSearchParams(location.search).has('code');
   } catch { return false; }

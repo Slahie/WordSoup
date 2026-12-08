@@ -250,7 +250,7 @@ export class SessionRunner {
     }
     const { rec, target } = found;
     const cut = applyEdit(found.cut, rec, newEdit());
-    this.log(`Recording ${cut.long ? 'long ' : ''}${KIND_INFO[kind].name.toLowerCase()} (${cut.duration.toFixed(1)} s, ${cut.edit.style} edit): ${cut.summary}`);
+    this.log(`Recording ${cut.long ? 'long ' : ''}${KIND_INFO[kind].name.toLowerCase()} (${cut.duration.toFixed(1)} s, ${kind === 'run' ? 'uncut' : `${cut.edit.style} edit`}): ${cut.summary}`);
     return { kind, rec, cut, target, res: await this.render(rec, cut, signal) };
   }
 

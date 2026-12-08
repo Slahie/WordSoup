@@ -2,9 +2,9 @@
 // vertical (9:16) video of one of these types, chosen at random, ready to post on TikTok, Reels, Shorts and
 // Facebook. The numbers follow the posting plan (there is no video 4).
 
-export type ShortKind = 'challenge' | 'ridiculous' | 'message' | 'speedrun' | 'versus' | 'clear' | 'customer';
+export type ShortKind = 'challenge' | 'ridiculous' | 'message' | 'speedrun' | 'versus' | 'clear' | 'customer' | 'run';
 
-export const SHORT_KINDS: readonly ShortKind[] = ['challenge', 'ridiculous', 'message', 'speedrun', 'versus', 'clear', 'customer'];
+export const SHORT_KINDS: readonly ShortKind[] = ['challenge', 'ridiculous', 'message', 'speedrun', 'versus', 'clear', 'customer', 'run'];
 
 export interface KindInfo {
   /** The number in the posting plan. */
@@ -46,6 +46,10 @@ export const KIND_INFO: Record<ShortKind, KindInfo> = {
   customer: {
     video: 8, name: 'Angry Customer', slug: 'angry-customer', min: 12, max: 20,
     blurb: 'A customer loses patience while the bot serves the wrong words. It makes it with a split second left, or not at all.',
+  },
+  run: {
+    video: 9, name: 'Full speedrun', slug: 'full-speedrun', min: 24, max: 42,
+    blurb: 'A whole run of the Speedrun mode, just as the game looks: the timer, every letter, and no cuts or zooms.',
   },
 };
 

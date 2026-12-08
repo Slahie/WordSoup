@@ -14,7 +14,7 @@ import { getSettings, updateSettings, useSettings } from '../store/settings';
 import type { Viewport } from './hooks';
 import {
   CLEARED_BANNER, COOK_BANNER, DOUBLE_BANNER, HINT_TEXT, READY_BANNER, READY_SECONDS, RESCUE_BANNER, RESULTS_DELAY_SECONDS, TIMES_UP_BANNER, feedbackFor, fmtTime, phaseBanner,
-  potentialParts, wordBanner, wordPopup, type BannerModel,
+  potentialParts, runFeedback, runPopup, wordBanner, wordPopup, type BannerModel,
 } from './hudModel';
 import { Icon } from './Icon';
 import type { SceneLayout } from './Kitchen';
@@ -165,6 +165,17 @@ function timerSpot(vp: Viewport, bowl: number, top: number, preview: number) {
   return { size, style: { left: 10, top: Math.max(64, top - size * 1.15 - 8) } };
 }
 
+/** Where a speedrun in an ordinary upright window puts the bowl, the HUD and the timer. Shared with Soup Studio's speedrun videos. */
+export function runFit(vp: Viewport) {
+  let fit = gameBowlFit(vp);
+  const slack = () => Math.max(0, vp.h - fit.css * (1 + HUD_GAP_RATIO) - GAME_BOTTOM_BLOCK);
+  if (timerRoom(vp, fit.css) < TIMER_ROOM && slack() < TIMER_HEADER) fit = gameBowlFit({ ...vp, h: vp.h - TIMER_HEADER });
+  const top = bowlTop(slack());
+  return { ...fit, top, panelW: hudWidth(vp, fit.css), timer: timerSpot(vp, fit.css, top, 0) };
+}
+/** Spare height goes mostly above the bowl (over the wall), so play sits low on the counter. */
+const bowlTop = (slack: number) => 10 + Math.round(slack * 0.9);
+
 function drawTouchPreview(canvas: HTMLCanvasElement, engine: SoupEngine) {
   const point = engine.touchPoint;
   if (canvas.hidden !== (point === null)) canvas.hidden = point === null;
@@ -218,12 +229,9 @@ export function GameScreen(p: Props) {
   // Fill the screen with the broth and a strip of rim, with room for the touch preview and HUD.
   const touchWidth = Math.max(1, Math.min(p.vp.w - 8, (p.vp.h - TOUCH_HEADER - bottomBlock) / (1 + HUD_GAP_RATIO)));
   let { device, css } = portraitTouch ? { device: touchWidth * p.vp.dpr / view.size, css: touchWidth } : gameBowlFit(p.vp);
-  if (speedrun && !portraitTouch && !landscape && timerRoom(p.vp, css) < TIMER_ROOM && p.vp.h - css * (1 + HUD_GAP_RATIO) - bottomBlock < TIMER_HEADER) {
-    ({ device, css } = gameBowlFit({ ...p.vp, h: p.vp.h - TIMER_HEADER }));
-  }
-  // Spare height goes mostly above the bowl (over the wall), so play sits low on the counter.
+  if (speedrun && !portraitTouch && !landscape) ({ device, css } = runFit(p.vp));
   const slack = landscape ? 0 : Math.max(0, p.vp.h - css * (1 + HUD_GAP_RATIO) - bottomBlock);
-  const top = Math.max(portraitTouch ? TOUCH_HEADER : 10, 10 + Math.round(slack * 0.9));
+  const top = Math.max(portraitTouch ? TOUCH_HEADER : 10, bowlTop(slack));
   // The preview fills the space above the bowl, between the corner buttons.
   const previewCss = Math.round(Math.min(TOUCH_PREVIEW_MAX, top - 8, p.vp.w - 136));
   const timer = timerSpot(p.vp, css, top, portraitTouch ? previewCss : 0);
@@ -264,10 +272,7 @@ export function GameScreen(p: Props) {
     const onEvent = (e: SessionEvent) => {
       if (race && e.type === 'end' && !session.world.bodies.length) audio.levelUp();
       else soundForEvent(audio, e);
-      // Points and heat don't matter in a speedrun: it counts letters.
-      const fb = !race ? feedbackFor(e)
-        : e.type === 'word' ? { text: e.found.word.toUpperCase(), kind: 'good' as const }
-        : e.type === 'reject' ? feedbackFor({ ...e, comboLost: false }) : null;
+      const fb = race ? runFeedback(e) : feedbackFor(e);
       if (fb) say(fb.text, fb.kind);
       switch (e.type) {
         case 'word': {
@@ -276,7 +281,7 @@ export function GameScreen(p: Props) {
           const cx = e.removed.reduce((s, b) => s + b.rx, 0) / e.removed.length;
           const cy = e.removed.reduce((s, b) => s + b.ry, 0) / e.removed.length;
           const pos = eng.toCanvasCss(cx, cy);
-          const popup = race ? { text: `-${e.removed.length}`, kind: 'good' as const } : wordPopup(e.found, e.score);
+          const popup = race ? runPopup(e.removed.length) : wordPopup(e.found, e.score);
           setPopups((list) => [...list.slice(-5), { id: uid++, x: pos.x, y: pos.y, ...popup }]);
           if (race) break;
           const total = croutonsSoFar(session.score);

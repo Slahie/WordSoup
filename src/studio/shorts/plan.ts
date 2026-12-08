@@ -1,5 +1,6 @@
 import { Rng } from '../../game/rng';
 import { LETTER_COUNT, comboMultiplier } from '../../game/rules';
+import { fmtRun } from '../../game/speedrun';
 import type { BotConfig, Personality, Skill } from '../bot/profile';
 import { FPS, READY_FRAMES, roundStarts, type AudioCue, type RoundRecord, type WordMoment } from '../sim';
 import { KIND_INFO, type ShortKind } from './kinds';
@@ -54,7 +55,8 @@ export type ShortFx =
   | { k: 'speedrun' }
   | { k: 'versus'; turns: Turn[]; best: WordMoment; tallyF: number }
   | { k: 'clear'; left: number; last: WordMoment }
-  | { k: 'customer'; customers: Customer[] };
+  | { k: 'customer'; customers: Customer[] }
+  | { k: 'run'; time: number };
 
 export interface ShortCut {
   kind: ShortKind;
@@ -139,11 +141,13 @@ export function botFor(kind: ShortKind, rand: () => number, long = false): Omit<
       return { personality: long ? 'score' : 'speed', skill: long ? 'expert' : 'inhuman', job: 'clear' };
     case 'customer':
       return { personality: 'score', skill: 'expert', job: 'customer' };
+    case 'run':
+      return { personality: 'score', skill: pick<Skill>(long ? ['skilled', 'expert'] : ['master', 'inhuman']), job: 'run' };
   }
 }
 
 /** Rounds to simulate before giving up on finding a usable moment of this type. */
-export const ATTEMPTS: Record<ShortKind, number> = { challenge: 4, ridiculous: 8, message: 8, speedrun: 4, versus: 3, clear: 8, customer: 6 };
+export const ATTEMPTS: Record<ShortKind, number> = { challenge: 4, ridiculous: 8, message: 8, speedrun: 4, versus: 3, clear: 8, customer: 6, run: 10 };
 
 export function planShort(kind: ShortKind, rec: RoundRecord, o: PlanOptions = {}): ShortCut | null {
   const long = !!o.long;
@@ -164,6 +168,8 @@ export function planShort(kind: ShortKind, rec: RoundRecord, o: PlanOptions = {}
       return planClear(rec, long, target);
     case 'customer':
       return planCustomer(rec, long, target);
+    case 'run':
+      return planRun(rec, long);
   }
 }
 
@@ -471,6 +477,24 @@ function planClear(rec: RoundRecord, long: boolean, target: number): ShortCut | 
     kind: 'clear', long, segments, loopSeconds: LOOP_SECONDS, continuousMusic: segments.length > 1, extraCues, fx: { k: 'clear', left, last },
     duration: length(segments), summary: left ? `${ws.length} words, then stuck with one last letter` : `All ${LETTER_COUNT} letters used in ${ws.length} words`,
     thumbF: last.beginFrame,
+  };
+}
+
+// ---------- Video 9: full speedrun ----------
+
+/** The final time holds for this long. */
+const FINAL_TIME = 2.6;
+
+/** The whole run, from READY to the final time, in one piece. Clean runs only: none that needed fresh letters. */
+function planRun(rec: RoundRecord, long: boolean): ShortCut | null {
+  const { min, max } = lengthRange('run', long);
+  const time = rec.summary.time;
+  if (!time || rec.cues.some((c) => c.e.type === 'rescue')) return null;
+  const end = rec.endFrame + F(FINAL_TIME), duration = end / FPS;
+  if (duration < min || duration > max) return null;
+  return {
+    kind: 'run', long, segments: [{ startF: 0, endF: end }], loopSeconds: 0, continuousMusic: false, extraCues: [], fx: { k: 'run', time },
+    duration, summary: `Bowl cleared in ${fmtRun(time)} with ${rec.words.length} words`, thumbF: rec.endFrame + F(0.6),
   };
 }
 

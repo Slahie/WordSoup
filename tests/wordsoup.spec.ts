@@ -344,7 +344,7 @@ test('a session video can be trimmed, saved, downloaded and put back', async ({ 
   await expect(card.getByRole('button', { name: 'Use full video' })).toHaveCount(0);
   // Any of the video types can be picked; the last one stays on.
   const modes = page.getByRole('group', { name: 'Video types to make' });
-  for (const name of ['Interactive challenge', 'Ridiculous words', 'Hidden messages', 'Noob vs Pro vs Inhuman', 'Clear the Bowl', 'Angry Customer']) await modes.getByRole('button', { name }).click();
+  for (const name of ['Interactive challenge', 'Ridiculous words', 'Hidden messages', 'Noob vs Pro vs Inhuman', 'Clear the Bowl', 'Angry Customer', 'Full speedrun']) await modes.getByRole('button', { name }).click();
   await expect(modes.getByRole('button', { name: 'Satisfying speedrun' })).toBeDisabled();
   await expect(modes.locator('[aria-pressed=true]')).toHaveCount(1);
   // This stand-in has no real round behind it, so it can't be edited again and its video is left alone.
@@ -497,8 +497,7 @@ test('speedrun: LiveSplit timer, instant restarts, and a verified time on its ow
     const board = [[1, 'brothy', 41230], [2, 'kale_yeah', 48770], [3, 'ladle_lord', 58300], [4, 'me', time || 64520]]
       .map(([rank, username, value]) => ({ rank, pos: rank, username, value, me: username === 'me' }));
     if (url.pathname.endsWith('/around')) {
-      expect(url.searchParams.get('period')).toBe('speed');
-      return route.fulfill({ json: { place: 4, players: 9, value: time, rows: board } });
+      return route.fulfill({ contentType: 'application/json', body: JSON.stringify(url.searchParams.get('period')!.startsWith('speed') ? { place: 4, players: 9, value: time || 64520, rows: board } : null) });
     }
     return route.fulfill({ json: { rows: board, more: false } });
   });
@@ -542,11 +541,21 @@ test('speedrun: LiveSplit timer, instant restarts, and a verified time on its ow
   await page.clock.resume();
   await page.getByRole('button', { name: 'Leaderboard' }).click();
   const boards = page.getByRole('dialog', { name: 'Leaderboard' });
+  await expect(boards.getByText('Finish a ranked game to get on this board.')).toBeVisible();
+  await page.screenshot({ path: 'test-results/ranked-board.png' });
   await boards.getByRole('button', { name: 'Speedrun' }).click();
+  await expect(boards.getByRole('button', { pressed: true })).toHaveText([/Speedrun/, 'Today']);
+  await expect(boards.locator('.board-place')).toContainText('#4');
   await expect(boards.getByRole('row', { name: /brothy/ })).toContainText('41.23');
-  await boards.getByRole('button', { name: 'Best ever' }).click();
-  await expect(boards.getByRole('row', { name: /you/ })).toContainText('1:04.52');
+  await boards.getByRole('button', { name: 'All time' }).click();
+  await expect(boards.getByRole('row', { name: /me You/ })).toContainText('1:04.52');
   await page.screenshot({ path: 'test-results/speedrun-board.png' });
+  await page.setViewportSize({ width: 360, height: 740 });
+  await page.screenshot({ path: 'test-results/speedrun-board-phone.png' });
+  expect(await boards.evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(0);
+  // Switching mode keeps the period.
+  await boards.getByRole('button', { name: 'Ranked' }).click();
+  await expect(boards.getByRole('button', { pressed: true })).toHaveText([/Ranked/, 'All time']);
   expect(time).toBe(0); // no unfinished run was sent
 });
 

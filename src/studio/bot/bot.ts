@@ -218,6 +218,8 @@ export class Bot {
   private decide(): WordPlan | null {
     this.finale.active = false;
     if (this.cfg.job === 'clear') return this.clear();
+    // Should the letters not split into words, any quick word will do: the next one splits what is left again.
+    if (this.cfg.job === 'run') return this.clear() ?? this.plan('speed');
     if (this.cfg.job === 'customer') {
       if (this.session.order) return this.customer(this.session.order);
       // Between customers: a breather, quick words for double points, then hands free for the next one.
@@ -258,9 +260,10 @@ export class Bot {
     // A slip can serve a word that wasn't planned: split what is left again.
     if (!this.split || (this.split.size !== size && left().join('').length + this.split.leave !== size)) {
       const letters = s.world.bodies.map((b) => b.ch), seed = this.cfg.seed + size;
-      const first = new Rng(this.cfg.seed ^ 0xc1ea).next() < LONELY_CHANCE ? 1 : 0;
+      const run = this.cfg.job === 'run';
+      const first = !run && new Rng(this.cfg.seed ^ 0xc1ea).next() < LONELY_CHANCE ? 1 : 0;
       let made: { words: string[]; leave: number } | null = null;
-      for (const leave of first ? ([1, 0] as const) : ([0, 1] as const)) {
+      for (const leave of run ? ([0] as const) : first ? ([1, 0] as const) : ([0, 1] as const)) {
         const words: string[] | null = made ? null : splitLetters(this.lex, letters, leave, seed, found);
         if (words) made = { words, leave };
       }

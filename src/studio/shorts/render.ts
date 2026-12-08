@@ -21,7 +21,7 @@ const SAMPLES_PER_FRAME = SAMPLE_RATE / FPS;
 const CUT_FADE = Math.round(0.004 * SAMPLE_RATE);
 
 export async function renderShort(dict: Dictionary, rec: RoundRecord, cut: EditedCut, set: RenderSettings, ctl: RenderControl = {}): Promise<RenderResult> {
-  const L = await measureGameLayout(set.dpr, 'vertical');
+  const L = await measureGameLayout(set.dpr, 'vertical', cut.kind === 'run');
   const width = Math.round(L.view.w * set.dpr), height = Math.round(L.view.h * set.dpr);
   const plan = await choosePlan(width, height, set.fps, set.bitrate, set.container);
   if (!plan) throw new Error('Recording sessions need WebCodecs video encoding (current Chrome or Edge)');

@@ -78,6 +78,13 @@ export function feedbackFor(e: SessionEvent): { text: string; kind: FeedbackKind
   }
 }
 
+/** A speedrun counts letters: points and heat don't matter there, so its HUD leaves them out. */
+export const runPopup = (letters: number): PopupModel => ({ text: `-${letters}`, kind: 'good' });
+export function runFeedback(e: SessionEvent): { text: string; kind: FeedbackKind } | null {
+  if (e.type === 'word') return { text: e.found.word.toUpperCase(), kind: 'good' };
+  return e.type === 'reject' ? feedbackFor({ ...e, comboLost: false }) : null;
+}
+
 /** "+175 · RARE · HEAT ×2.0" under the word being spelled. */
 export function potentialParts(selecting: boolean, potential: number, status: WordStatus, tier: number, nextCombo: number, goldLetters = 0): string[] | null {
   if (!selecting || potential <= 0) return null;

@@ -6,6 +6,7 @@ import { makeCanvas } from '../../render/palette';
 import { SoupRenderer } from '../../render/renderer';
 import { RESULTS_DELAY_SECONDS } from '../../ui/hudModel';
 import { drawPastaWord, pastaWordWidth } from '../../ui/PastaWord';
+import { TIMER_WIDTH } from '../../ui/SplitTimer';
 import { DT, FPS, READY_FRAMES, type Replay, type WordMoment } from '../sim';
 import { C, HudState, drawPanel, rawText } from './hud';
 import { VERTICAL_MARK_BELOW, worldToCss, type Box, type GameLayout } from './layout';
@@ -68,7 +69,7 @@ export class Compositor {
     if (this.canvas.height !== this.height) this.canvas.height = this.height;
     this.ctx = this.canvas.getContext('2d', { alpha: false })!;
     this.kitchen = kitchenFor(L);
-    this.hud = new HudState(L);
+    this.hud = new HudState(L, replay.session);
     const s = replay.session;
     const offFx = bindSessionEffects(s, this.renderer, () => false);
     const offHud = s.on((e) => this.hud.event(e, this.t));
@@ -179,13 +180,14 @@ export class Compositor {
 
 const kitchenCache = new Map<string, HTMLCanvasElement>();
 function kitchenFor(L: GameLayout): HTMLCanvasElement {
-  const key = `${L.frame}:${L.dpr}`;
+  const key = `${L.frame}:${L.dpr}:${!!L.run}`;
   const hit = kitchenCache.get(key);
   if (hit) return hit;
   const canvas = makeCanvas(1, 1);
   renderKitchen(canvas, {
     width: L.view.w, height: L.view.h, dpr: L.dpr, scale: L.device, bowl: L.bowlCircle,
-    keepOut: L.band ? [L.hud, L.band] : [L.cornerLeft, L.cornerRight, L.hud, L.below],
+    // Nothing hangs on the wall behind a speedrun's timer and the address beside it.
+    keepOut: L.band ? [L.hud, L.band] : [L.cornerLeft, L.cornerRight, L.hud, L.below, ...(L.run ? [{ x: 0, y: L.run.y - L.run.size * 1.15, w: L.view.w, h: L.run.size * 1.15 }] : [])],
   });
   kitchenCache.set(key, canvas);
   return canvas;
@@ -194,9 +196,13 @@ function kitchenFor(L: GameLayout): HTMLCanvasElement {
 /**
  * The site address in small white text, on every frame until the end card (which shows it large), centred horizontally. Vertical:
  * in the gap between the HUD and the word band (layout.ts leaves room for it), where eyes go every time a word is
- * served and well clear of the platform's top and bottom overlays. Landscape: at the bottom of the frame.
+ * served and well clear of the platform's top and bottom overlays. Landscape: at the bottom of the frame. Speedrun: beside the timer.
  */
 function drawWatermark(g: CanvasRenderingContext2D, L: GameLayout): void {
+  if (L.run) {
+    const from = L.run.x + L.run.size * TIMER_WIDTH;
+    return rawText(g, WATERMARK, Math.round((from + L.view.w) / 2), Math.round(L.run.y - L.run.size * 0.4), `14px ${PIXEL}`, 'center', '#ffffff', [[1, 1], [-1, 1], [1, -1], [-1, -1], [0, 2]], 0);
+  }
   const size = L.band ? 10 : 16;
   const outline: [number, number][] = [[1, 1], [-1, 1], [1, -1], [-1, -1], [0, 2]];
   const baseline = L.band ? L.band.y - VERTICAL_MARK_BELOW : L.view.h - 16;

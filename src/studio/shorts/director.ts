@@ -58,7 +58,7 @@ export class Director {
 
   /** Compositor options for source frame f. */
   options(f: number): FrameOptions {
-    return { cursor: true, scanlines: false, hook: null, callouts: [], hideBand: this.hideBand(f), bare: this.camera(f).z > UNZOOMED, noCard: this.cut.fx.k === 'versus', hideHud: !!HOOKS[this.cut.fx.k] };
+    return { cursor: true, scanlines: false, hook: null, callouts: [], hideBand: this.hideBand(f), bare: this.camera(f).z > UNZOOMED, noCard: this.cut.fx.k === 'versus' || this.cut.fx.k === 'run', hideHud: !!HOOKS[this.cut.fx.k] };
   }
 
   private hideBand(f: number): boolean {
@@ -156,6 +156,7 @@ export class Director {
         return l ? this.sentence(g, comp, f, l) : undefined;
       }
       case 'speedrun':
+      case 'run':
         return;
       case 'versus': {
         versusBoard(g, this.L, f, fx, comp.replay.session);

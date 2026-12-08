@@ -179,6 +179,8 @@ interface Pivot {
 }
 
 function shoot(cut: ShortCut, segs: Segment[], rec: RoundRecord, id: EditId): { shots: Shot[]; hits: Hit[] } {
+  // A full speedrun is left alone: one still shot of the game, like any run posted for real.
+  if (cut.kind === 'run') return { shots: [{ at: 0, follow: false, glide: 0 }], hits: [] };
   const rng = new Rng(id.seed);
   const { style } = id;
   const fx = cut.fx;

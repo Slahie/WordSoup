@@ -96,9 +96,9 @@ export interface BotConfig {
   messagePace?: number;
   /**
    * What a session video asks of the bot instead of ordinary play. 'quiet': no hidden messages. 'clear': use up every
-   * letter (the bowl never refills). 'customer': serve the order tickets, after a few wrong dishes.
+   * letter (the bowl never refills). 'customer': serve the order tickets, after a few wrong dishes. 'run': the real Speedrun mode.
    */
-  job?: 'quiet' | 'clear' | 'customer';
+  job?: 'quiet' | 'clear' | 'customer' | 'run';
 }
 
 export function effectiveProfile(cfg: BotConfig): SkillProfile {
@@ -114,7 +114,7 @@ export function effectiveProfile(cfg: BotConfig): SkillProfile {
     out.maxLen = Math.min(15, p.maxLen + 1);
   }
   // Quick hands, so a whole bowl fits in a short video without cutting between words.
-  if (cfg.job === 'clear') Object.assign(out, { dragSpeed: out.dragSpeed * 1.25, legBase: out.legBase * 0.7, approachA: p.approachA * 0.8, approachB: p.approachB * 0.8 });
+  if (cfg.job === 'clear' || cfg.job === 'run') Object.assign(out, { dragSpeed: out.dragSpeed * 1.25, legBase: out.legBase * 0.7, approachA: p.approachA * 0.8, approachB: p.approachB * 0.8 });
   return out;
 }
 

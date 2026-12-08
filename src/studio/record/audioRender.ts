@@ -67,6 +67,9 @@ function play(a: ChipAudio, cue: AudioCue): void {
     case 'reveal':
       a.reveal();
       break;
+    case 'cleared':
+      a.levelUp();
+      break;
     case 'stop':
       a.stopAmbient(); // the song plays on under the end card
       break;

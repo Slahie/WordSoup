@@ -1079,21 +1079,7 @@ button {
 /* ---------- Lifetime points ---------- */
 
 .board-note { color: var(--muted); font-size: 0.9rem; margin: 0.25rem 0 0.5rem; }
-.online-dialog tr.board-me td { background: #ffcf4524; }
-.online-dialog .you { color: var(--gold); font-weight: normal; }
-.medal {
-  display: inline-grid;
-  place-items: center;
-  width: 1.6em;
-  height: 1.6em;
-  font-family: var(--pixel);
-  font-size: 10px;
-  color: var(--ink);
-}
-.medal.m1 { background: var(--gold); }
-.medal.m2 { background: #d6d0c4; }
-.medal.m3 { background: #c47a3c; }
-.board-mine, .account-points { margin-top: 1rem; }
+.account-points { margin-top: 1rem; }
 .points-panel { text-align: center; }
 .save-score { text-align: center; }
 .save-score p { margin: 8px 0 14px; }
@@ -1241,8 +1227,6 @@ button {
   border: 2px solid var(--line);
   font: inherit;
 }
-.board-tabs { flex-wrap: nowrap; overflow-x: auto; padding: 6px 4px 10px; margin: 0 -4px; scrollbar-width: thin; }
-.board-tabs .btn { flex: none; font-size: 9px; }
 .online-metrics div { background: #ffffff06; box-shadow: inset 0 0 0 2px #3b3124; border: none; padding: 0.55rem 0.65rem; }
 .online-metrics dt { font-size: 0.85rem; color: var(--muted); }
 .online-metrics dd { font-family: var(--pixel); font-size: 11px; margin-top: 4px; }
@@ -1353,8 +1337,6 @@ button {
 .title.landscape .modes { grid-template-columns: repeat(3, 1fr); gap: 6px 8px; }
 .title.landscape .modes .btn { font-size: 7px; gap: 4px; padding: 9px 4px 8px; }
 @media (min-width: 800px) { .title.landscape .modes .btn { font-size: 8px; } }
-.board-tabs { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; overflow: visible; margin: 0; padding: 4px 0 8px; }
-.board-tabs .btn { width: calc(100% - 8px); padding-inline: 4px; }
 .modal .panel:focus { outline: none; }
 @media (orientation: landscape) and (max-height: 500px) {
   .modal .panel > div:not(.tabs) { columns: 2; column-gap: 28px; }
@@ -1590,7 +1572,70 @@ button {
 .totals div { padding: 10px 6px; background: #ffffff0a; }
 .totals dt { font-size: 14px; color: var(--muted); }
 .totals dd { margin: 6px 0 0; font-family: var(--pixel); font-size: 14px; color: var(--pasta); }
-.board-periods { padding-top: 0; }
+
+/* ---------- Leaderboard ---------- */
+/* Two choices, each shown once: the mode as big tabs, then today or all time. What's picked is filled in, the rest is dim. */
+.online-head:has(.board-modes) { flex-wrap: wrap; border-bottom: 0; margin-bottom: 0; }
+.board-modes, .board-periods { display: grid; grid-template-columns: 1fr 1fr; flex: 0 0 100%; }
+.board-modes { gap: 8px; margin-top: 4px; border-bottom: 4px solid var(--gold); }
+.board-modes button, .board-periods button {
+  border: 0; border-radius: 0; background: #241d15; color: var(--muted); font-family: var(--pixel); text-transform: uppercase; cursor: pointer;
+}
+.board-modes button { min-height: 46px; font-size: clamp(10px, 3vw, 13px); }
+.board-modes svg { margin-right: 6px; vertical-align: middle; }
+.board-periods { margin-top: 2px; padding: 4px; background: var(--ink); }
+.board-periods button { min-height: 38px; background: none; font-size: clamp(9px, 2.6vw, 11px); }
+.board-modes button:hover, .board-periods button:hover { color: var(--text); background: #3b3124; }
+.online-dialog .board-modes [aria-pressed=true], .online-dialog .board-periods [aria-pressed=true] { outline: none; color: var(--ink); }
+.board-modes [aria-pressed=true], .board-modes [aria-pressed=true]:hover { background: var(--gold); }
+.board-periods [aria-pressed=true], .board-periods [aria-pressed=true]:hover { background: var(--pasta); }
+.online-dialog .board-modes button:focus-visible, .online-dialog .board-periods button:focus-visible { outline: 3px dashed var(--text); outline-offset: 2px; }
+.online-dialog .board-about h3 { margin: 0; font-size: clamp(10px, 3vw, 13px); }
+.board-about p { margin: 6px 0 0; color: var(--muted); }
+.board-place { display: flex; align-items: center; gap: 12px; min-height: 58px; margin: 14px 0; padding: 8px 14px; background: #ffffff0a; color: var(--muted); }
+.board-place:empty { background: none; }
+.board-place.on { background: #ffcf4524; box-shadow: inset 4px 0 0 var(--gold); color: var(--text); }
+.board-place > b { color: var(--gold); font-family: var(--pixel); font-size: 18px; font-weight: normal; }
+.board-place > strong { margin-left: auto; font-family: var(--pixel); font-size: 14px; font-weight: normal; }
+.board-place > .btn { font-size: 8px; padding: 8px; }
+.board-place > .btn, .board-place small { white-space: nowrap; }
+.board-place > span, .board-place small { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+/* Holds its height while a board loads, so the dialog doesn't jump between tabs. */
+.board-list { min-height: 19rem; }
+.board-list .loader, .board-none { min-height: 19rem; }
+.board-none { display: grid; place-content: center; justify-items: center; margin: 0; color: var(--muted); text-align: center; }
+.online-dialog .board-list table { margin: 0; table-layout: fixed; }
+.board-list th:first-child { width: 4.2rem; }
+.board-list th:last-child { width: 8.5rem; }
+.online-dialog .board-list td { height: 44px; padding: 4px 8px; font-size: 1.1rem; }
+.online-dialog .board-list th { padding: 4px 8px 8px; }
+.online-dialog .board-list td:nth-child(2) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.online-dialog .board-list :is(th, td):first-child { text-align: center; }
+.online-dialog .board-list :is(th, td):last-child { text-align: right; }
+.online-dialog .board-list td:last-child { font-family: var(--pixel); font-size: 12px; }
+.board-list td:last-child:not(.run-time) { color: var(--pasta); }
+.online-dialog .board-list .board-top td { height: 52px; font-size: 1.25rem; }
+.online-dialog .board-list .board-top td:last-child { font-size: 14px; }
+.online-dialog .board-list .board-me td { background: #ffcf452e; }
+.board-list .board-me td:first-child { box-shadow: inset 4px 0 0 var(--gold); }
+.you { margin-left: 8px; padding: 3px 5px 2px; background: var(--gold); color: var(--ink); font-family: var(--pixel); font-size: 8px; font-weight: normal; text-transform: uppercase; vertical-align: middle; }
+.medal { display: inline-grid; place-items: center; min-width: 30px; height: 30px; color: var(--muted); font-family: var(--pixel); font-size: 11px; }
+.medal:is(.m1, .m2, .m3) { color: var(--ink); font-size: 13px; }
+.medal.m1 { background: var(--gold); }
+.medal.m2 { background: #d6d0c4; }
+.medal.m3 { background: #c47a3c; }
+.board-pages { display: flex; align-items: center; justify-content: space-between; margin-top: 14px; color: var(--muted); }
+.board-help { margin: 14px 0 0; text-align: center; }
+@media (max-width: 480px) {
+  .board-list th:first-child { width: 3.2rem; }
+  .board-list th:last-child { width: 7.4rem; }
+  .board-place > strong { font-size: 11px; }
+  .online-dialog .board-list td:last-child, .online-dialog .board-list .board-top td:last-child { font-size: 11px; }
+  .board-place { gap: 8px; padding-inline: 10px; }
+  .board-place > b { font-size: 14px; }
+}
+/* Short screens: the tabs scroll away to leave room for the list. */
+@media (max-height: 560px) { .online-head:has(.board-modes) { position: static; } }
 
 /* ---------- Loading ---------- */
 .spinner { display: inline-block; vertical-align: middle; flex: none; fill: var(--gold); shape-rendering: crispEdges; animation: spin 0.8s steps(8) infinite; }

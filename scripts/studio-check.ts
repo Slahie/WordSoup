@@ -241,9 +241,16 @@ check(clipsOk && clipCount > 0, 'clip windows: 10–45 s, contain their moments,
         }
         if (!fx.customers.length || (long && fx.customers.length < 2)) ok = false;
       }
+      if (fx.k === 'run') {
+        // The real Speedrun mode, whole and in one piece: every letter served, then the final time on screen.
+        const used = rec.words.reduce((s, w) => s + w.word.length, 0);
+        if (used !== 70 || fx.time !== rec.summary.time || segs.length !== 1 || segs[0].startF !== 0 || segs[0].endF < rec.endFrame + 2 * FPS || rec.cues.some((c) => c.e.type === 'spawn' || c.e.type === 'end')) ok = false;
+        const e = applyEdit(cut, rec, { seed: 1, style: EDIT_STYLES[0] });
+        if (e.edit.shots.length !== 1 || e.edit.hits.length || e.segments !== cut.segments) ok = false;
+      }
       if (fx.k === 'speedrun' && (cut.loopSeconds <= 0 || !cut.continuousMusic)) ok = false;
       // Every way of editing it: the right length, the featured moments whole, and cuts that can be followed.
-      for (const style of EDIT_STYLES) for (const seed of [1, 2, 3]) {
+      if (fx.k !== 'run') for (const style of EDIT_STYLES) for (const seed of [1, 2, 3]) {
         const e = applyEdit(cut, rec, { seed, style });
         const { shots, hits } = e.edit;
         const es = e.segments;

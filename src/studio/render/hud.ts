@@ -5,10 +5,11 @@ import { makeCanvas } from '../../render/palette';
 import { drawPastaWord, pastaWordWidth } from '../../ui/PastaWord';
 import type { GameSession, SessionEvent } from '../../game/session';
 import {
-  COOK_BANNER, HINT_TEXT, READY_BANNER, TIMES_UP_BANNER, feedbackFor, fmtTime, phaseBanner, potentialParts, wordBanner, wordPopup,
+  CLEARED_BANNER, COOK_BANNER, HINT_TEXT, READY_BANNER, RESCUE_BANNER, TIMES_UP_BANNER, feedbackFor, fmtTime, phaseBanner, potentialParts, runFeedback, runPopup, wordBanner, wordPopup,
   type BannerModel, type FeedbackKind, type PopupModel,
 } from '../../ui/hudModel';
 import { ICONS } from '../../ui/Icon';
+import { drawSplitTimer } from '../../ui/SplitTimer';
 import type { Box, GameLayout, TextSlot } from './layout';
 import { worldToCss } from './layout';
 
@@ -87,7 +88,7 @@ export class HudState {
   private warnAt: number | null = null;
   private hotAt: number | null = null;
 
-  constructor(private L: GameLayout) {
+  constructor(private L: GameLayout, private s: GameSession) {
     this.setBanner(READY_BANNER, 0);
   }
 
@@ -101,7 +102,8 @@ export class HudState {
   }
 
   event(e: SessionEvent, t: number): void {
-    const fb = feedbackFor(e);
+    const race = this.s.speedrun;
+    const fb = race ? runFeedback(e) : feedbackFor(e);
     if (fb) this.feedback = { ...fb, born: t };
     switch (e.type) {
       case 'word': {
@@ -110,17 +112,20 @@ export class HudState {
         const cx = e.removed.reduce((s, b) => s + b.rx, 0) / e.removed.length;
         const cy = e.removed.reduce((s, b) => s + b.ry, 0) / e.removed.length;
         const p = worldToCss(this.L, cx, cy);
-        this.popups = [...this.popups.slice(-5), { ...wordPopup(e.found, e.score), born: t, x: p.x - this.L.bowl.x, y: p.y - this.L.bowl.y }];
-        const b = wordBanner(e.comboUp, e.comboLevel);
+        this.popups = [...this.popups.slice(-5), { ...(race ? runPopup(e.removed.length) : wordPopup(e.found, e.score)), born: t, x: p.x - this.L.bowl.x, y: p.y - this.L.bowl.y }];
+        const b = race ? null : wordBanner(e.comboUp, e.comboLevel);
         if (b) this.setBanner(b, t);
         break;
       }
       case 'phase':
         this.setBanner(phaseBanner(e.index), t);
         break;
+      case 'rescue':
+        this.setBanner(RESCUE_BANNER, t);
+        break;
       case 'end':
         this.stage = 'over';
-        this.setBanner(TIMES_UP_BANNER, t);
+        this.setBanner(race && !this.s.world.bodies.length ? CLEARED_BANNER : TIMES_UP_BANNER, t);
         break;
     }
   }
@@ -161,6 +166,12 @@ export class HudState {
     if (L.buttons) {
       drawButton(ctx, L.btnLeft, 'pause');
       drawButton(ctx, L.btnRight, 'sound');
+    }
+
+    if (L.run) {
+      this.drawRunBar(ctx, L.run, s);
+      this.drawBelow(ctx, s, dict, t);
+      return;
     }
 
     // ---- HUD bar ----
@@ -228,12 +239,32 @@ export class HudState {
       if (!hideBand) this.drawBand(ctx, L.band, s, dict, t);
       return;
     }
+    this.drawBelow(ctx, s, dict, t);
+  }
+
+  /** Speedrun mode: the label at the top, the timer, and words, letters left and best time (the bot has none). */
+  private drawRunBar(ctx: CanvasRenderingContext2D, run: NonNullable<GameLayout['run']>, s: GameSession): void {
+    const L = this.L;
+    text(ctx, 'Speedrun', run.status, 'center', C.pasta, []);
+    drawSplitTimer(ctx, Math.round(s.elapsed * 1000), run.x, run.y, run.size);
+    drawPanel(ctx, L.hud, C.line);
+    text(ctx, 'WORDS', L.scoreLabel, 'left', C.muted, SH2);
+    text(ctx, String(s.found.length), L.scoreVal, 'left', C.text, SH2);
+    text(ctx, 'LETTERS LEFT', L.timeLabel, 'center', C.muted, SH2);
+    text(ctx, String(s.world.bodies.length), L.timeVal, 'center', C.text, SH2);
+    text(ctx, 'BEST', L.heatLabel, 'right', C.muted, SH2);
+    text(ctx, '–', L.heatMult, 'right', C.text, SH2);
+  }
+
+  /** The line under the HUD: the word being dragged, else the last result. */
+  private drawBelow(ctx: CanvasRenderingContext2D, s: GameSession, dict: Dictionary, t: number): void {
+    const L = this.L;
     const word = s.selecting ? s.currentWord : '';
     if (word) {
       const status = s.wordStatus();
       text(ctx, word, L.word, 'center', status === 'valid' ? C.good : status === 'duplicate' ? C.muted : C.text, SH2);
       const parts = potentialParts(true, s.potentialBase(), status, status === 'valid' ? dict.tier(word) : -1, s.nextComboLevel());
-      if (parts) runs(ctx, [[parts[0], C.pasta], ...parts.slice(1).map((p) => [` · ${p}`, C.muted] as [string, string])], L.potential, SH2);
+      if (parts && !s.speedrun) runs(ctx, [[parts[0], C.pasta], ...parts.slice(1).map((p) => [` · ${p}`, C.muted] as [string, string])], L.potential, SH2);
     } else if (this.feedback) {
       const k = Math.min(3, Math.floor(((t - this.feedback.born) / 0.25) * 3));
       ctx.globalAlpha = k >= 3 ? 1 : k / 3;

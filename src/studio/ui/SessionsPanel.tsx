@@ -288,9 +288,9 @@ function SessionCard({ item, runner, fresh, busy, onTrim }: { item: SessionItem;
           <button className="btn studio-small" onClick={act('Downloading…', () => downloadSessionVideo(item))}>
             Video only
           </button>
-          <button className="btn studio-small" disabled={busy} onClick={() => void runner.redo(item)} title="Cut the same round a different way. This version is kept, so you can go back.">
+          {item.kind !== 'run' && <button className="btn studio-small" disabled={busy} onClick={() => void runner.redo(item)} title="Cut the same round a different way. This version is kept, so you can go back.">
             Redo edits
-          </button>
+          </button>}
           {item.last && (
             <button className="btn studio-small" disabled={busy} onClick={act('Switching…', () => swapEdit(item.id))} title="Switch to the version from before Redo edits. Press again to switch back.">
               Last edit

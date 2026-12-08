@@ -160,7 +160,8 @@ farm runs at full speed (about 4× real time on a typical machine). The videos a
 - **Session videos** (Sessions tab): short vertical videos of the types you pick, edited like gaming content
   (`src/studio/shorts/edit.ts`). The camera follows the mouse, cuts to the full screen as big words land and on
   the song's beat, and waits are jump-cut. **Redo edits** replays the same round and cuts it another way; **Last
-  edit** switches back.
+  edit** switches back. **Full speedrun** is the exception: a whole run of the Speedrun mode, uncut and unzoomed, laid
+  out like the game in a 540×960 window with its timer.
 - **Facecam composition**: from the Facecam tab, for any saved gameplay video.
 
 ### Integrity

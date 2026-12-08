@@ -1,6 +1,6 @@
 import { HUD_GAP_RATIO, bowlScale, fitGameBowl } from '../../game/engine';
 import { BOWL_CX, BOWL_CY, BUFFER_SIZE, RIM_OUTER_RADIUS } from '../../game/rules';
-import { GAME_BOTTOM_BLOCK } from '../../ui/GameScreen';
+import { GAME_BOTTOM_BLOCK, runFit } from '../../ui/GameScreen';
 
 // The landscape recording frame is the real desktop game screen at a 1920×1080
 // CSS viewport. Rather than hard-coding where the HUD sits, we build a hidden
@@ -13,6 +13,9 @@ import { GAME_BOTTOM_BLOCK } from '../../ui/GameScreen';
 // screen for a phone: the HUD under the platform's top overlay, a band where
 // each word is shown large, the bowl as wide as the frame, and a clear band at
 // the bottom for the platform's caption.
+//
+// A full speedrun is recorded as the game itself looks in a 540×960 window: the same screen, timer included, only
+// moved up a little so the platform's caption covers less of it.
 
 export const VIEW_W = 1920;
 export const VIEW_H = 1080;
@@ -55,6 +58,8 @@ export interface GameLayout {
   /** The frame in CSS px (the output is this times dpr). */
   view: { w: number; h: number };
   dpr: number;
+  /** Speedrun mode: the timer (its bottom left corner and font size), and the label at the top. */
+  run: { x: number; y: number; size: number; status: TextSlot } | null;
   /** Corner buttons (pause, sound) are drawn: landscape only, as on the desktop screen. */
   buttons: boolean;
   /** HUD enlargement (icon pixel size scales with it). */
@@ -91,6 +96,8 @@ export interface GameLayout {
   pixelDescent: number;
 }
 
+/** For parts a layout doesn't have. */
+const NONE: Box = { x: -100, y: -100, w: 0, h: 0 };
 const ICON_PAUSE = '<svg width="15" height="21"></svg>';
 const ICON_SOUND = '<svg width="24" height="21"></svg>';
 const ICON_FLAME = '<svg width="14" height="18" style="display:inline-block;vertical-align:middle"></svg>';
@@ -103,41 +110,48 @@ export async function ensureFonts(): Promise<void> {
     document.fonts.load('20px "Press Start 2P"'),
     document.fonts.load('13px "Pixelify Sans"'),
     document.fonts.load('600 13px "Pixelify Sans"'),
+    document.fonts.load('bold 64px "Soup Timer"', '0123456789.:'),
     document.fonts.load('13px "Soup Glyphs"', '25Z'),
     document.fonts.load('600 13px "Soup Glyphs"', '25Z'),
   ]);
 }
 
 /** Measures the game screen (1920×1080 CSS px, or the 540×960 vertical view). dpr scales it to the output resolution. */
-export async function measureGameLayout(dpr: number, frame: FrameKind = 'landscape'): Promise<GameLayout> {
-  const key = `${frame}:${dpr}`;
+export async function measureGameLayout(dpr: number, frame: FrameKind = 'landscape', run = false): Promise<GameLayout> {
+  const key = `${frame}:${dpr}:${run}`;
   if (cache?.key === key) return cache.layout;
   await ensureFonts();
   const vertical = frame === 'vertical';
   const VIEW_W = vertical ? VERTICAL_W : LANDSCAPE_W, VIEW_H = vertical ? VERTICAL_H : LANDSCAPE_H;
-  const { device, css } = vertical
+  const game = run ? runFit({ w: VIEW_W, h: VIEW_H, dpr, coarsePointer: false }) : null;
+  const timerTop = game?.timer.style.top ?? 0;
+  const lift = game ? Math.max(0, timerTop - VERTICAL_TOP) : 0;
+  const { device, css } = game ?? (vertical
     ? { device: Math.round((VERTICAL_BOWL_CSS * dpr) / BUFFER_SIZE), css: VERTICAL_BOWL_CSS }
-    : fitGameBowl(VIEW_W, VIEW_H, dpr, GAME_BOTTOM_BLOCK);
+    : fitGameBowl(VIEW_W, VIEW_H, dpr, GAME_BOTTOM_BLOCK));
   // The vertical HUD is measured at its narrowest and then enlarged to the frame width.
-  const panelW = vertical ? 420 : Math.min(Math.max(css * 0.9, 420), VIEW_W - 16, 600);
+  const panelW = game ? game.panelW : vertical ? 420 : Math.min(Math.max(css * 0.9, 420), VIEW_W - 16, 600);
 
   const host = document.createElement('div');
   host.setAttribute('aria-hidden', 'true');
   host.style.cssText = `position:fixed;left:-${VIEW_W * 3}px;top:0;width:${VIEW_W}px;height:${VIEW_H}px;visibility:hidden;pointer-events:none;contain:strict;`;
   // Three identical copies of the screen, differing only in the line under the HUD.
   const screen = (belowInner: string, main: boolean) => `
-    <div class="screen game"${main ? '' : ' style="visibility:hidden"'}>
+    <div class="screen game" style="${main ? '' : 'visibility:hidden;'}${game ? `justify-content:flex-start;padding-top:${game.top - lift}px` : ''}">
       <div class="corner left"${main ? ' data-m="cornerLeft"' : ''}><button class="btn btn-icon"${main ? ' data-m="btnLeft"' : ''}>${ICON_PAUSE}</button></div>
       <div class="corner right"${main ? ' data-m="cornerRight"' : ''}><button class="btn btn-icon"${main ? ' data-m="btnRight"' : ''}>${ICON_SOUND}</button></div>
+      ${run ? `<div class="bowl-status"><span${main ? ' data-m="status"' : ''}>Speedrun${PROBE}</span></div>` : ''}
       <div class="bowl-wrap"${main ? ' data-m="bowl"' : ''} style="width:${css}px;height:${css}px"><canvas class="pixel" style="width:${css}px;height:${css}px"></canvas></div>
-      <div class="panel hudbar heat0"${main ? ' data-m="hud"' : ''} style="width:${panelW}px;margin-top:${Math.round(css * HUD_GAP_RATIO)}px">
-        <div class="cell"><div class="label"${main ? ' data-m="scoreLabel"' : ''}>Score${PROBE}</div><div class="val"${main ? ' data-m="scoreVal"' : ''}>0${PROBE}</div></div>
-        <div class="cell time"><div class="label"${main ? ' data-m="timeLabel"' : ''}>Time${PROBE}</div><div class="val"${main ? ' data-m="timeVal"' : ''}>1:30${PROBE}</div></div>
-        <div class="cell heatbox">
+      <div class="panel hudbar ${run ? 'run' : 'heat0'}"${main ? ' data-m="hud"' : ''} style="width:${panelW}px;margin-top:${Math.round(css * HUD_GAP_RATIO)}px">
+        <div class="cell"><div class="label"${main ? ' data-m="scoreLabel"' : ''}>${run ? 'Words' : 'Score'}${PROBE}</div><div class="val"${main ? ' data-m="scoreVal"' : ''}>0${PROBE}</div></div>
+        <div class="cell time"><div class="label"${main ? ' data-m="timeLabel"' : ''}>${run ? 'Letters left' : 'Time'}${PROBE}</div><div class="val"${main ? ' data-m="timeVal"' : ''}>1:30${PROBE}</div></div>
+        <div class="cell heatbox">${run ? `
+          <div class="label"${main ? ' data-m="heatLabel"' : ''}>Best${PROBE}</div>
+          <div class="val"${main ? ' data-m="heatMult"' : ''}>–${PROBE}</div>` : `
           <div class="label"><span${main ? ' data-m="flame"' : ''}>${ICON_FLAME}</span><span${main ? ' data-m="heatLabel"' : ''}> Heat${PROBE}</span></div>
           <div class="heat-mult l0"${main ? ' data-m="heatMult"' : ''}>×1.0${PROBE}</div>
           <div class="heat">${[1, 2, 3, 4, 5].map((i) => `<i${main ? ` data-m="pip${i}"` : ''}></i>`).join('')}</div>
-          <div class="drain"${main ? ' data-m="drain"' : ''}><b></b></div>
+          <div class="drain"${main ? ' data-m="drain"' : ''}><b></b></div>`}
         </div>
       </div>
       <div class="below" style="width:${panelW}px">${belowInner}</div>
@@ -169,21 +183,22 @@ export async function measureGameLayout(dpr: number, frame: FrameKind = 'landsca
     probeCtx.font = '100px "Press Start 2P"';
     const m = probeCtx.measureText('Hg');
     const layout: GameLayout = {
-      frame, view: { w: VIEW_W, h: VIEW_H }, buttons: true, ui: 1, band: null, caption: null,
+      frame, view: { w: VIEW_W, h: VIEW_H },
+      run: game && { x: game.timer.style.left, y: timerTop - lift + game.timer.size * 1.15, size: game.timer.size, status: slot('status') }, buttons: true, ui: 1, band: null, caption: null,
       dpr, device, css, bowl,
       bowlCircle: { cx: bowl.x + (bowl.w * BOWL_CX) / BUFFER_SIZE, cy: bowl.y + (bowl.h * BOWL_CY) / BUFFER_SIZE, r: (bowl.w * RIM_OUTER_RADIUS) / BUFFER_SIZE },
       cornerLeft: box('cornerLeft'), cornerRight: box('cornerRight'), btnLeft: box('btnLeft'), btnRight: box('btnRight'),
       hud: box('hud'),
       scoreLabel: slot('scoreLabel'), scoreVal: slot('scoreVal'), timeLabel: slot('timeLabel'), timeVal: slot('timeVal'),
-      heatLabel: slot('heatLabel'), flame: rel((el('flame').firstElementChild as Element).getBoundingClientRect()), heatMult: slot('heatMult'),
-      pips: [1, 2, 3, 4, 5].map((i) => box(`pip${i}`)),
-      drain: box('drain'),
+      heatLabel: slot('heatLabel'), flame: run ? NONE : rel((el('flame').firstElementChild as Element).getBoundingClientRect()), heatMult: slot('heatMult'),
+      pips: run ? [] : [1, 2, 3, 4, 5].map((i) => box(`pip${i}`)),
+      drain: run ? NONE : box('drain'),
       below: rel((el('word').parentElement as HTMLElement).getBoundingClientRect()),
       word: slot('word'), potential: slot('potential'), feedback: slot('feedback'), hint: slot('hint'),
       pixelAscent: (m.fontBoundingBoxAscent ?? 100) / 100,
       pixelDescent: (m.fontBoundingBoxDescent ?? 0) / 100,
     };
-    const out = vertical ? arrangeVertical(layout) : layout;
+    const out = vertical && !run ? arrangeVertical(layout) : layout;
     cache = { key, layout: out };
     return out;
   } finally {
@@ -217,13 +232,12 @@ function arrangeVertical(m: GameLayout): GameLayout {
   const { device, css } = bowlScale(Math.min(VERTICAL_BOWL_CSS, (rimH * BUFFER_SIZE) / (2 * RIM_OUTER_RADIUS)), m.dpr);
   const art = css / BUFFER_SIZE;
   const bowl: Box = { x: (W - css) / 2, y: rimTop - (BOWL_CY - RIM_OUTER_RADIUS) * art, w: css, h: css };
-  const off: Box = { x: -100, y: -100, w: 0, h: 0 };
   return {
     ...m,
     buttons: false, ui: k, band, caption: { x: 0, y: H - VERTICAL_CAPTION, w: W, h: VERTICAL_CAPTION },
     device, css, bowl,
     bowlCircle: { cx: bowl.x + (bowl.w * BOWL_CX) / BUFFER_SIZE, cy: bowl.y + (bowl.h * BOWL_CY) / BUFFER_SIZE, r: (bowl.w * RIM_OUTER_RADIUS) / BUFFER_SIZE },
-    cornerLeft: off, cornerRight: off, btnLeft: off, btnRight: off,
+    cornerLeft: NONE, cornerRight: NONE, btnLeft: NONE, btnRight: NONE,
     hud,
     scoreLabel: slot(m.scoreLabel), scoreVal: slot(m.scoreVal), timeLabel: slot(m.timeLabel), timeVal: slot(m.timeVal),
     heatLabel: slot(m.heatLabel), flame: box(m.flame), heatMult: slot(m.heatMult),
