@@ -48,7 +48,7 @@ export const KIND_INFO: Record<ShortKind, KindInfo> = {
     blurb: 'A customer loses patience while the bot serves the wrong words. It makes it with a split second left, or not at all.',
   },
   run: {
-    video: 9, name: 'Full speedrun', slug: 'full-speedrun', min: 24, max: 42,
+    video: 9, name: 'Full speedrun', slug: 'full-speedrun', min: 24, max: 45,
     blurb: 'A whole run of the Speedrun mode, just as the game looks: the timer, every letter, and no cuts or zooms.',
   },
 };

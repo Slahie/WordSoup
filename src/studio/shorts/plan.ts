@@ -482,8 +482,8 @@ function planClear(rec: RoundRecord, long: boolean, target: number): ShortCut | 
 
 // ---------- Video 9: full speedrun ----------
 
-/** The final time holds for this long. */
-const FINAL_TIME = 2.6;
+/** The final time holds for this long: the music's finale needs it. */
+const FINAL_TIME = 5;
 
 /** The whole run, from READY to the final time, in one piece. Clean runs only: none that needed fresh letters. */
 function planRun(rec: RoundRecord, long: boolean): ShortCut | null {
