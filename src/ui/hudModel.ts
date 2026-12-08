@@ -27,6 +27,8 @@ export const fmtTime = (s: number) => `${Math.floor(s / 60)}:${String(s % 60).pa
 export const READY_BANNER: BannerModel = { text: 'READY…', big: true, stay: true };
 export const COOK_BANNER: BannerModel = { text: 'COOK!', big: true };
 export const TIMES_UP_BANNER: BannerModel = { text: "TIME'S UP!", big: true, stay: true };
+export const CLEARED_BANNER: BannerModel = { text: 'BOWL CLEARED!', stay: true };
+export const RESCUE_BANNER: BannerModel = { text: 'FRESH LETTERS!', sub: 'So you can finish', top: true };
 /** The READY banner stays this long before the clock starts. */
 export const READY_SECONDS = 1.3;
 /** Time between TIME'S UP and the results screen. */

@@ -1,7 +1,7 @@
 import { easternDateKey, previousDateKey as previousDay } from '../src/game/daily';
 import { Dictionary } from '../src/game/dictionary';
 import { InvalidReplay, RANKED_VERSION as VERSION, replayRanked, validateReplay } from '../src/game/ranked';
-import { RULES_VERSION } from '../src/game/rules';
+import { SPEEDRUN_RANKED_SECONDS } from '../src/game/speedrun';
 import { cleanUpgrades } from '../src/game/upgrades';
 
 export interface ApiConfig {
@@ -29,19 +29,20 @@ const hex = (value: ArrayBuffer) => Array.from(new Uint8Array(value), (b) => b.t
 /** 'internal' comes from a browser an administrator has used; it keeps that account out of the stats. */
 const sources = new Set(['direct', 'search', 'social', 'referral', 'internal']);
 const errorCodes = new Set(['dictionary', 'replay_send', 'ranked_start', 'game_runtime']);
-/** How a ranked bowl can stop counting before it ends (mirrors ws_left). */
-const leaveReasons = new Set(['quit', 'paused', 'hidden', 'closed']);
+/** How players leave a ranked bowl before it ends (mirrors ws_left). */
+const leaveReasons = new Set(['quit', 'hidden', 'closed']);
+/** Solo bowls for points, 1v1 bowls, and races to an empty bowl. All of them are unlimited. */
+const kinds = ['ranked', 'versus', 'speedrun'];
 const buyErrors: Record<string, [number, string]> = {
   poor: [409, 'You need more croutons for that upgrade.'],
   unknown: [400, 'Choose an upgrade.'],
 };
-/** Point-earning extra bowls per player per day, for each kind. */
-export const BONUS_CAP = 10;
 const readRoutes = ['profile', 'admin', 'around'];
-const writeRoutes = ['start', 'finish', 'bonus', 'bonusfinish', 'username', 'moderate', 'error', 'share-run', 'buy', 'left'];
+const writeRoutes = ['play', 'finish', 'username', 'moderate', 'error', 'share-run', 'buy', 'left'];
 /** Every route this API serves. The Pages Function forwards these and nothing else, so a new route needs no second list. */
 export const ROUTES: ReadonlySet<string> = new Set(['leaderboard', 'watch', ...readRoutes, ...writeRoutes]);
-const periods = ['daily', 'weekly', 'all', 'skill', 'points'];
+/** The day's and the lifetime point totals, then the fastest speedruns of the day and of all time. */
+export const PERIODS = ['daily', 'points', 'speed', 'speed-all'];
 
 class HttpError extends Error {
   constructor(readonly status: number, readonly code: string, message: string) {
@@ -207,7 +208,7 @@ export function makeApi(config: ApiConfig, requestUpstream = fetch) {
       if (route === 'leaderboard' && request.method === 'GET') {
         const period = parsed.searchParams.get('period') ?? 'daily';
         const page = Number(parsed.searchParams.get('page') ?? 0);
-        if (!periods.includes(period) || !Number.isSafeInteger(page) || page < 0 || page > 24) {
+        if (!PERIODS.includes(period) || !Number.isSafeInteger(page) || page < 0 || page > 24) {
           throw new HttpError(400, 'params', 'Invalid leaderboard page.');
         }
         const board = await rpc<object>('leaderboard', { p_period: period, p_day: day, p_offset: page * 20, p_limit: 20 });
@@ -219,9 +220,10 @@ export function makeApi(config: ApiConfig, requestUpstream = fetch) {
       if (!isRead && !isWrite) throw new HttpError(404, 'missing', 'Route unavailable.');
 
       const ipBucket = hex(await sign(`ip:${day}:${ip}`)).slice(0, 32);
-      await limit(`ip:${route}:${ipBucket}`, 60, route === 'start' ? 30 : 90);
+      await limit(`ip:${route}:${ipBucket}`, 60, 90);
       const user = await identity(request);
-      await limit(`user:${route}:${user.id}`, 60, route === 'finish' || route === 'bonusfinish' ? 8 : 20);
+      // Speedrunners restart a lot.
+      await limit(`user:${route}:${user.id}`, 60, route === 'finish' ? 8 : route === 'play' ? 40 : 20);
       const player = { p_player: user.id, p_registered: !user.is_anonymous, p_day: day };
 
       if (route === 'profile') {
@@ -234,8 +236,8 @@ export function makeApi(config: ApiConfig, requestUpstream = fetch) {
         return response({ ...profile, kitchen });
       }
       if (route === 'around') {
-        const period = parsed.searchParams.get('period');
-        if (period !== 'daily' && period !== 'points') throw new HttpError(400, 'params', 'Invalid leaderboard.');
+        const period = parsed.searchParams.get('period') ?? '';
+        if (!PERIODS.includes(period)) throw new HttpError(400, 'params', 'Invalid leaderboard.');
         return response(await rpc('around', { p_player: user.id, p_day: day, p_period: period }));
       }
       if (route === 'admin') {
@@ -245,20 +247,10 @@ export function makeApi(config: ApiConfig, requestUpstream = fetch) {
       }
       const body = await readBody(request);
       if (route === 'share-run') return await shareRun(body, user.id);
-      if (route === 'start') {
-        if (body.version !== VERSION) throw new HttpError(409, 'version', 'Reload Word Soup before playing ranked.');
-        const seed = new DataView(await sign(`daily:${day}:${RULES_VERSION}`)).getUint32(0);
-        const source = typeof body.source === 'string' && sources.has(body.source) ? body.source : 'direct';
-        // The client resends the same key when a start response was lost; it gets the same unplayed ticket back.
-        const key = typeof body.key === 'string' && /^[A-Za-z0-9-]{16,64}$/.test(body.key) ? body.key : null;
-        const ticket = await rpc('start', { ...player, p_seed: seed, p_rules: VERSION, p_source: source, p_key: key });
-        if (!ticket) throw new HttpError(409, 'attempt', 'Today’s ranked bowl has already been started.');
-        return response(ticket);
-      }
-      if (route === 'bonus') {
+      if (route === 'play') {
         if (body.version !== VERSION) throw new HttpError(409, 'version', 'Reload Word Soup to keep earning points.');
-        const kind = body.kind === 'versus' ? 'versus' : body.kind === 'practice' ? 'practice' : null;
-        if (!kind) throw new HttpError(400, 'params', 'Choose a bowl type.');
+        const kind = String(body.kind);
+        if (!kinds.includes(kind)) throw new HttpError(400, 'params', 'Choose a bowl type.');
         let seed: number;
         let sig: string | undefined;
         if (kind === 'versus' && body.seed !== undefined) {
@@ -274,13 +266,11 @@ export function makeApi(config: ApiConfig, requestUpstream = fetch) {
           if (kind === 'versus') sig = await versusSig(day, seed);
         }
         const source = typeof body.source === 'string' && sources.has(body.source) ? body.source : 'direct';
-        const run = await rpc<{ status: string; id?: string; remaining: number; upgrades?: unknown } | null>('bonus_start', {
-          ...player, p_kind: kind, p_seed: seed, p_rules: VERSION, p_source: source, p_cap: BONUS_CAP,
+        // A 1v1 bowl this player already played has no id: it can be played, but not counted twice.
+        const run = await rpc<{ id: string | null; upgrades?: unknown }>('bowl_start', {
+          ...player, p_kind: kind, p_seed: seed, p_rules: VERSION, p_source: source,
         });
-        if (!run) throw new HttpError(400, 'params', 'Choose a bowl type.');
-        // Past the daily allowance the bowl is still served, it just doesn't earn points.
-        return response({ id: run.status === 'ok' ? run.id : null, seed, sig, kind, remaining: run.remaining, cap: BONUS_CAP,
-          upgrades: cleanUpgrades(run.upgrades) });
+        return response({ id: run.id, seed, sig, kind, upgrades: cleanUpgrades(run.upgrades) });
       }
       if (route === 'username') {
         const name = typeof body.name === 'string' ? body.name.trim().toLowerCase() : '';
@@ -328,38 +318,40 @@ export function makeApi(config: ApiConfig, requestUpstream = fetch) {
       }
 
       if (typeof body.id !== 'string' || !uuid.test(body.id) || body.version !== VERSION || body.automated !== undefined) {
-        throw new HttpError(400, 'ticket', 'Invalid ranked submission.');
+        throw new HttpError(400, 'ticket', 'Invalid submission.');
       }
-      // 'finish' verifies the daily ranked run; 'bonusfinish' verifies an extra bowl the same way.
-      const table = route === 'bonusfinish' ? 'bonus_' : '';
-      const run = await rpc<{ status: string; claim: string; seed: number; result: unknown; upgrades?: unknown }>(`${table}claim`, {
+      const run = await rpc<{ status: string; claim: string; kind: string; seed: number; age: number; result: unknown; upgrades?: unknown }>('bowl_claim', {
         p_player: user.id, p_run: body.id, p_rules: VERSION,
       });
       if (run.status === 'finished') return response(run.result);
       if (run.status === 'busy') throw new HttpError(409, 'busy', 'This result is already being checked.');
-      if (run.status === 'early') throw new HttpError(409, 'early', 'The ranked clock is still running.');
-      if (run.status !== 'claimed') throw new HttpError(409, 'closed', 'This ranked ticket can no longer be used.');
+      if (run.status === 'early') throw new HttpError(409, 'early', 'The clock is still running.');
+      if (run.status === 'expired') throw new HttpError(409, 'closed', 'This bowl was left open too long to count.');
+      if (run.status !== 'claimed') throw new HttpError(409, 'closed', 'This bowl can no longer be counted.');
+      const speedrun = run.kind === 'speedrun';
       const hash = hex(await crypto.subtle.digest('SHA-256', encode(JSON.stringify(body.events ?? null))));
       let summary;
       try {
-        // Extra bowls are replayed with order words and the kitchen upgrades stored when they were issued; the Daily has neither.
-        const upgrades = cleanUpgrades(run.upgrades);
-        const events = validateReplay(body.events);
-        summary = replayRanked(run.seed, await loadDictionary(), events, upgrades, route === 'bonusfinish');
+        // Replayed with the kitchen upgrades stored when the bowl was issued. Speedruns have no upgrades or orders.
+        const events = validateReplay(body.events, speedrun ? SPEEDRUN_RANKED_SECONDS : undefined);
+        summary = replayRanked(run.seed, await loadDictionary(), events, cleanUpgrades(run.upgrades), !speedrun, speedrun);
+        if (summary.time && summary.time > run.age) throw new InvalidReplay('The run is longer than the time since it started.');
       } catch (error) {
         if (!(error instanceof InvalidReplay)) throw error;
-        await rpc(`${table}reject`, { p_run: body.id, p_claim: run.claim, p_hash: hash, p_flag: error.message });
+        await rpc('bonus_reject', { p_run: body.id, p_claim: run.claim, p_hash: hash, p_flag: error.message });
         throw new HttpError(422, 'replay', 'This drag replay could not be verified.');
       }
 
       const compact = {
         score: summary.score, wordCount: summary.words.length, longest: summary.longest,
-        rarest: summary.rarest, maxCombo: summary.maxCombo, orders: summary.orders?.length,
+        rarest: summary.rarest, maxCombo: summary.maxCombo, orders: summary.orders?.length, time: summary.time,
       };
       const rapid = summary.words.filter((word, i, words) => i > 0 && word.t - words[i - 1].t < 0.2).length;
-      const result = await rpc(`${table}finish`, {
+      // A slowed-down clock shows up as a run that took far longer than its timer says (or a result sent late).
+      const lag = summary.time ? Math.round((run.age - summary.time) / 1000) : 0;
+      const result = await rpc('bowl_finish', {
         p_player: user.id, p_run: body.id, p_claim: run.claim, p_summary: compact, p_hash: hash,
-        p_flag: rapid >= 3 ? 'Several words served less than 200 ms apart' : null,
+        p_flag: rapid >= 3 ? 'Several words served less than 200 ms apart' : lag > 60 ? `Sent ${lag} s after the timer says it ended` : null,
       });
       if (!result) throw new HttpError(409, 'busy', 'Please check the result again.');
       return response(result);

@@ -6,26 +6,29 @@ import {
 } from '../online/client';
 import { captchaToken } from '../online/captcha';
 import { clearAuthError, shouldRetryGoogleSignIn, startGoogleSignIn, type AuthReturn } from '../online/auth-flow';
-import { bowlNumber, formatBowlNumber } from '../game/daily';
 import { chefRank } from '../game/chef';
+import { fmtRun } from '../game/speedrun';
 import { rememberMe, useMe } from '../online/me';
 import { ChefProgress } from './PointsPanel';
 import { Icon } from './Icon';
 import { Loader } from './Loader';
 
-const periods: [Period, string, string][] = [
-  ['daily', 'Daily', 'Your first ranked run of today’s bowl.'],
-  ['weekly', 'Weekly', 'Best ranked run this week.'],
-  ['all', 'Best ever', 'Best ranked run of all time.'],
-  ['points', 'Lifetime', 'Every verified bowl adds points: ranked, casual and 1v1. Daily streaks multiply them.'],
-  ['skill', 'Skill', 'Average daily placing over your last 10 ranked bowls.'],
+const boards: { name: string; periods: [Period, string, string][] }[] = [
+  { name: 'Ranked', periods: [
+    ['daily', 'Today', 'Every ranked and 1v1 game you finish today adds up.'],
+    ['points', 'Lifetime', 'All the points you’ve ever earned.'],
+  ] },
+  { name: 'Speedrun', periods: [
+    ['speed', 'Today', 'The fastest empty bowls today.'],
+    ['speed-all', 'Best ever', 'The fastest empty bowls ever recorded.'],
+  ] },
 ];
 const message = (error: unknown) => error instanceof Error ? error.message : 'Online play is temporarily unavailable.';
 const format = (value: number) => value.toLocaleString();
 const displayName = (name: string) => name.startsWith('guest_') ? `Guest ${name.slice(-7).toUpperCase()}` : name;
 
-export default function OnlineDialog({ screen, bowl, authReturn, focusName = false, onClose }: {
-  screen: 'leaderboard' | 'account'; bowl: number; authReturn: AuthReturn | null; focusName?: boolean; onClose: () => void;
+export default function OnlineDialog({ screen, period, authReturn, focusName = false, onClose }: {
+  screen: 'leaderboard' | 'account'; period: Period; authReturn: AuthReturn | null; focusName?: boolean; onClose: () => void;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
   useEffect(() => {
@@ -40,14 +43,14 @@ export default function OnlineDialog({ screen, bowl, authReturn, focusName = fal
         <button type="button" className="btn close-btn" onClick={onClose}>Close</button>
       </header>
       {!onlineEnabled ? <p>Online play is unavailable. You can still play on this device.</p>
-        : screen === 'leaderboard' ? <Leaderboard bowl={bowl} /> : <Account authReturn={authReturn} focusName={focusName} />}
+        : screen === 'leaderboard' ? <Leaderboard first={period} /> : <Account authReturn={authReturn} focusName={focusName} />}
     </dialog>
   );
 }
 
-function Leaderboard({ bowl }: { bowl: number }) {
+function Leaderboard({ first }: { first: Period }) {
   const me = useMe();
-  const [period, setPeriod] = useState<Period>('daily');
+  const [period, setPeriod] = useState<Period>(first);
   const [page, setPage] = useState(0);
   const [board, setBoard] = useState<Board | null>(null);
   const [failure, setFailure] = useState('');
@@ -61,24 +64,28 @@ function Leaderboard({ bowl }: { bowl: number }) {
     return () => { active = false; };
   }, [period, page, retry]);
 
+  const mode = boards.find((b) => b.periods.some(([id]) => id === period))!;
+  const times = mode.name === 'Speedrun';
+  const open = (id: Period) => { setPeriod(id); setPage(0); };
+
   return <>
-    <div className="online-actions board-tabs" aria-label="Leaderboard period">
-      {periods.map(([id, label]) => <button key={id} className="btn" aria-pressed={period === id}
-        onClick={() => { setPeriod(id); setPage(0); }}>{label}</button>)}
+    <div className="online-actions board-tabs" role="group" aria-label="Game mode">
+      {boards.map((b) => <button key={b.name} className="btn" aria-pressed={b === mode} onClick={() => open(b.periods[0][0])}>{b.name}</button>)}
     </div>
-    {period === 'daily' && <h3 className="board-bowl">Daily Bowl {formatBowlNumber(bowl)}</h3>}
-    <p className="board-note">{periods.find(([id]) => id === period)![2]}</p>
+    <div className="online-actions board-tabs board-periods" role="group" aria-label="Leaderboard period">
+      {mode.periods.map(([id, label]) => <button key={id} className="btn" aria-pressed={period === id} onClick={() => open(id)}>{label}</button>)}
+    </div>
+    <p className="board-note">{mode.periods.find(([id]) => id === period)![2]}</p>
     {failure ? <div role="status"><p>{failure}</p><button className="btn" onClick={() => setRetry(retry + 1)}>Try again</button></div>
       : !board ? <Loader label="Loading scores…" />
-      : board.rows.length === 0 ? <p>No verified results for this period yet.</p>
+      : board.rows.length === 0 ? <p>{times ? 'No runs yet. Set the first time!' : 'No scores yet. Be the first!'}</p>
       : <table>
         <thead><tr><th scope="col">Place</th><th scope="col">Player</th>
-          <th scope="col">{period === 'skill' ? 'Rating' : period === 'points' ? 'Points' : 'Score'}</th></tr></thead>
+          <th scope="col">{times ? 'Time' : 'Points'}</th></tr></thead>
         <tbody>{board.rows.map((row) => <tr key={row.username} className={me?.username === row.username ? 'board-me' : undefined}>
           <td>{row.rank <= 3 ? <span className={`medal m${row.rank}`}>{row.rank}</span> : row.rank}</td>
-          <td>{displayName(row.username)}{me?.username === row.username && <b className="you"> (you)</b>}
-            {row.division && <small>{row.division}</small>}</td>
-          <td>{format(row.value)}</td>
+          <td>{displayName(row.username)}{me?.username === row.username && <b className="you"> (you)</b>}</td>
+          <td className={times ? 'run-time' : undefined}>{times ? fmtRun(row.value) : format(row.value)}</td>
         </tr>)}</tbody>
       </table>}
     {board && (page > 0 || board.more) && <div className="online-actions">
@@ -215,16 +222,13 @@ function Account({ authReturn, focusName }: { authReturn: AuthReturn | null; foc
       </section>
       <ChefProgress points={points} />
       {(profile.multiplier ?? 1) > 1 && <p className="board-note">Your streak multiplies points ×{(profile.multiplier ?? 1).toFixed(1)}.</p>}
-      {profile.bonusToday && <p className="board-note">
-        Bowls earning points today: casual {profile.bonusToday.practice}/10 · 1v1 {profile.bonusToday.versus}/10
-      </p>}
       <dl className="online-metrics">
-        <div><dt>Verified bowls</dt><dd>{format(profile.games)}</dd></div>
+        <div><dt>Points today</dt><dd>{format(profile.today ?? 0)}</dd></div>
+        <div><dt>Best game</dt><dd>{format(profile.best)}</dd></div>
+        <div><dt>Best speedrun</dt><dd>{profile.bestTime ? fmtRun(profile.bestTime) : '–'}</dd></div>
+        <div><dt>Games played</dt><dd>{format(profile.games)}</dd></div>
         <div><dt>Words served</dt><dd>{format(profile.words)}</dd></div>
-        <div><dt>Personal best</dt><dd>{format(profile.best)}</dd></div>
-        <div><dt>Skill division</dt><dd>{profile.division ? `${profile.division} · ${profile.rating}` : 'Provisional'}</dd></div>
       </dl>
-      {profile.rating !== null && profile.rating < 95 && <p className="board-note">{nextDivision(profile.rating)}</p>}
       <form className="online-form name-form" onSubmit={(event) => {
         event.preventDefault();
         void run(async () => {
@@ -242,11 +246,10 @@ function Account({ authReturn, focusName }: { authReturn: AuthReturn | null; foc
         <small>3–20 letters, numbers or underscores. Shown on leaderboards.</small>
       </form>
       {profile.history.length > 0 && <>
-        <h3>Match history</h3>
-        <table><thead><tr><th scope="col">Bowl</th><th scope="col">Score</th><th scope="col">Words</th><th scope="col">Points</th></tr></thead>
-          <tbody>{profile.history.slice(0, 20).map((run) => <tr key={run.day}>
-            <td>{formatBowlNumber(bowlNumber(run.day))} <small>{run.day}</small></td><td>{format(run.score)}</td>
-            <td>{run.summary.wordCount}</td><td>{run.points != null ? `+${format(run.points)}` : '—'}</td>
+        <h3>Your days</h3>
+        <table><thead><tr><th scope="col">Day</th><th scope="col">Games</th><th scope="col">Points</th></tr></thead>
+          <tbody>{profile.history.slice(0, 20).map((row) => <tr key={row.day}>
+            <td>{row.day}</td><td>{format(row.games)}</td><td>{format(row.points)}</td>
           </tr>)}</tbody>
         </table>
         <div className="online-actions">
@@ -301,14 +304,6 @@ function Account({ authReturn, focusName }: { authReturn: AuthReturn | null; foc
   </>;
 }
 
-function nextDivision(rating: number): string {
-  const tier = ([[40, 'Silver'], [60, 'Gold'], [80, 'Platinum'], [95, 'Diamond']] as const)
-    .find(([threshold]) => rating < threshold);
-  if (!tier) return '';
-  const remaining = Math.ceil((tier[0] - rating) * 100) / 100;
-  return `${remaining.toLocaleString()} rating points to ${tier[1]}.`;
-}
-
 const leaveLabels = {
   quit: 'Quit', paused: 'Paused', hidden: 'Switched away', closed: 'Closed the page', check: 'Score check failed', unknown: 'Unknown',
 };
@@ -346,6 +341,7 @@ function Admin({ session, close }: { session: Session; close: () => void }) {
         ['Daily active', format(report.dau)], ['Monthly active', format(report.mau)], ['New today', format(report.newPlayers)],
         ['Returning today', format(report.returning)], ['Total bowls', report.totalBowls == null ? '—' : format(report.totalBowls)],
         ['Ranked started today', format(report.started)], ['Ranked verified today', format(report.completed)],
+        ['Speedruns started today', format(report.speedStarted ?? 0)], ['Speedruns verified today', format(report.speedCompleted ?? 0)],
         ['Average ranked duration', report.averageDuration == null ? '—' : `${report.averageDuration} s`],
         ['30-day account conversion', report.conversion == null ? '—' : `${report.conversion}%`],
       ].map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>
@@ -359,7 +355,7 @@ function Admin({ session, close }: { session: Session; close: () => void }) {
       {report.flags.length === 0 && <p>No flagged results.</p>}
       {report.flags.map((flag) => <section className="moderation-row" key={flag.id}>
         <h4>{displayName(flag.username)} · {flag.day}</h4>
-        <p>{flag.flag} · {flag.status}{flag.score != null && ` · ${format(flag.score)} points`}</p>
+        <p>{flag.flag} · {flag.status}{flag.time ? ` · ${fmtRun(flag.time)}` : flag.score != null && ` · ${format(flag.score)} points`}</p>
         <div className="online-actions">
           <button className="btn" disabled={Boolean(busy)} onClick={() => void action(flag.id, 'clear_flag')}>Clear flag</button>
           <button className="btn" disabled={Boolean(busy)} onClick={() => void action(flag.id, 'reset_name')}>Reset username</button>

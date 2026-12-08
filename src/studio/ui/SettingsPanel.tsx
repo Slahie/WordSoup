@@ -18,7 +18,7 @@ export function SettingsPanel({ disabled }: { disabled: boolean }) {
     <div className="studio-settings">
       <div className="panel">
         <Section title="In the footage">
-          <p className="studio-dim">Recordings look like a screen recording of a normal casual game: no labels, no zoom. The live view still marks bot play.</p>
+          <p className="studio-dim">Recordings look like a screen recording of a normal game: no labels, no zoom. The live view still marks bot play.</p>
           <Toggle label="Show cursor" hint="The standard mouse pointer, as a screen recording shows it" value={s.cursor} disabled={disabled} onChange={(v) => setStudio({ cursor: v })} />
           <Toggle label="CRT scanlines" hint="Like the game's scanlines setting. Off by default: fine lines can shimmer after platforms downscale the video" value={s.scanlines} disabled={disabled} onChange={(v) => setStudio({ scanlines: v })} />
         </Section>

@@ -63,10 +63,12 @@ export class SoupEngine {
 
   private frame = (now: number) => {
     this.raf = requestAnimationFrame(this.frame);
-    const dt = this.last ? Math.min(0.1, (now - this.last) / 1000) : 0;
+    const real = this.last ? (now - this.last) / 1000 : 0;
+    const dt = Math.min(0.1, real);
     this.last = now;
     if (this.ranked && this.session.status === 'playing') {
-      this.ranked.advance(dt);
+      // A speedrun is timed in real time: lag or a hidden tab never stops its clock.
+      this.ranked.advance(this.session.speedrun ? real : dt);
     } else {
       this.input.tick(now); // resting on the previous letter for a moment commits the undo
       this.session.update(dt);

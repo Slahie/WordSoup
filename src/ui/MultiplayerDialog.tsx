@@ -140,7 +140,7 @@ export default function MultiplayerDialog({ onClose, onStart, seedProvider }: {
 
       {!onlineEnabled ? <p>Multiplayer needs an internet connection.</p> : <>
         {stage.name === 'menu' && <>
-          <p>Race a friend or a stranger on the same bowl for 90 seconds. The higher score wins. Matches are casual.</p>
+          <p>Race a friend or a stranger on the same bowl for 90 seconds. The higher score wins, and your points count.</p>
           {me && <p className="versus-me">Playing as <b>{me.name}</b></p>}
           <div className="versus-actions">
             <button className="btn btn-primary" onClick={() => { void random(); }}>Find a random match</button>

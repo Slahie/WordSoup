@@ -2,11 +2,11 @@ import { useEffect, useLayoutEffect, useRef } from 'react';
 import { audio } from '../audio/audio';
 import type { RunSummary } from '../game/session';
 import type { VersusResult } from '../online/match';
-import type { BonusTicket } from '../online/client';
+import type { BowlTicket } from '../online/client';
 import { OrdersFulfilled } from './OrderTicket';
 import type { ReplayEvent } from '../game/ranked';
 import { Loader, Spinner, useReveal } from './Loader';
-import { PointsPanel, useBonusClaim } from './PointsPanel';
+import { PointsPanel, useBowlClaim } from './PointsPanel';
 import type { SceneLayout } from './Kitchen';
 import { rectOf } from './TitleScreen';
 import { RunShare } from './RunShare';
@@ -28,7 +28,7 @@ interface Props {
   rematchSent: boolean;
   events?: ReplayEvent[];
   video?: RunVideo;
-  ticket: Promise<BonusTicket | null>;
+  ticket: Promise<BowlTicket | null>;
   scale: number;
   onRematch: () => void;
   onMenu: () => void;
@@ -40,7 +40,7 @@ export function VersusResults(p: Props) {
   const s = p.summary;
   const them = p.opponent;
   const theirFinal = them.final;
-  const points = useBonusClaim(p.ticket, p.events);
+  const points = useBowlClaim(p.ticket, p.events);
   const open = useReveal(points.settled, true);
 
   // An opponent who leaves before finishing forfeits; otherwise compare final scores.
@@ -75,9 +75,7 @@ export function VersusResults(p: Props) {
   return (
     <div className="screen results">
       <div className="col reveal" ref={colRef}>
-        <h1>1V1 MATCH{p.round > 1 ? ` · ROUND ${p.round}` : ''}<br />
-          <span style={{ color: 'var(--broth-hi)', fontSize: 9 }}>CASUAL</span>
-        </h1>
+        <h1>1V1 MATCH{p.round > 1 ? ` · ROUND ${p.round}` : ''}</h1>
 
         <div className={`panel versus-outcome ${outcome}`} aria-live="polite">
           <div className="big">{outcome === 'waiting' && <Spinner size={21} />} {headline}</div>

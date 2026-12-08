@@ -1,5 +1,5 @@
-// Kitchen upgrades, bought with croutons. There is no top level. They apply to every bowl after the day's
-// first (the Daily Bowl, which stays the same for everyone). The server stores each bowl's levels when it
+// Kitchen upgrades, bought with croutons. There is no top level. They apply to ranked bowls,
+// not to 1v1 (where both players play the same bowl) or speedruns. The server stores each bowl's levels when it
 // issues the bowl and replays the bowl with exactly those levels, so this file is shared by game and verifier.
 // Prices and the crouton formula are enforced in SQL (202612060003_endless_upgrades.sql): keep them in step.
 

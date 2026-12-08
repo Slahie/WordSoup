@@ -4,6 +4,7 @@ import { GOLD_AT_ONCE, createBowl, goldLetterIndexes, type BowlSetup } from './l
 import { World, type Body } from './physics';
 import { DOUBLE_SECONDS, canSpell, orderList, pickOrder } from './orders';
 import { stream } from './rng';
+import { RESCUE_LETTERS, RESCUE_SECONDS, SPEEDRUN_SECONDS, canMakeWord, rescueLetters } from './speedrun';
 import { NO_UPGRADES, comboWindow, flowScale, saltPoints, topHeat, type Upgrades } from './upgrades';
 import {
   GAME_SECONDS, LETTER_RADIUS, MIN_WORD_LENGTH, PHYSICS,
@@ -11,8 +12,8 @@ import {
   motionAt, phaseIndexAt, scoreWord, type WordScore,
 } from './rules';
 
-/** 'studio' = automated Soup Studio play: timed like practice, never recorded as player progress. */
-export type SessionMode = 'daily' | 'practice' | 'attract' | 'studio';
+/** 'studio' = automated Soup Studio play: timed like 'play', never recorded as player progress. */
+export type SessionMode = 'play' | 'attract' | 'studio';
 export type SessionStatus = 'ready' | 'playing' | 'over';
 export type WordStatus = 'none' | 'short' | 'invalid' | 'duplicate' | 'valid';
 
@@ -28,10 +29,12 @@ export interface SessionOptions {
   mode: SessionMode;
   seed: number;
   dict: Dictionary | null;
-  /** Kitchen upgrades for this bowl. The Daily Bowl, 1v1 and attract bowls never have any. */
+  /** Kitchen upgrades for this bowl. Ranked bowls only: 1v1, speedruns and attract bowls never have any. */
   upgrades?: Upgrades;
-  /** Ask for order words that start Double Points. Every bowl people play except the Daily. */
+  /** Ask for order words that start Double Points. Ranked and 1v1 bowls. */
   orders?: boolean;
+  /** Race the clock to an empty bowl: the soup stays at a simmer and served letters aren't replaced. */
+  speedrun?: boolean;
   /** False: served letters are never replaced, so the bowl can be emptied. Soup Studio only. */
   refill?: boolean;
 }
@@ -47,6 +50,7 @@ export type SessionEvent =
   | { type: 'double' }
   | { type: 'phase'; index: number }
   | { type: 'spawn'; body: Body }
+  | { type: 'rescue' }
   | { type: 'end' };
 
 /** Input log for server-side replay of ranked runs: step indices pin every event to the fixed timestep. */
@@ -69,6 +73,8 @@ export interface RunSummary {
   /** Order words served, on bowls that have orders. */
   orders?: string[];
   startingLettersUsed: number;
+  /** A speedrun's time in milliseconds, once the bowl is empty. */
+  time?: number;
   /** Played by the Soup Studio bot. Never counts as player progress or a ranked result. */
   automated?: true;
 }
@@ -81,8 +87,9 @@ export class GameSession {
   readonly setup: BowlSetup;
   readonly timed: boolean;
   readonly upgrades: Upgrades;
-  /** Length of a bowl in seconds. */
-  readonly duration = GAME_SECONDS;
+  readonly speedrun: boolean;
+  /** Length of a bowl in seconds (the time limit, in a speedrun). */
+  readonly duration: number;
   /** Seconds a hot streak waits for the next word. */
   readonly comboWindow: number;
   private readonly flowScale: number;
@@ -118,6 +125,9 @@ export class GameSession {
   private replIndex = 0;
   private goldWaiting: number; // golden letters still to surface
   private pendingSpawns: number[] = []; // sim times at which a replacement is due
+  private rescue: string[] = []; // letters on their way to a stuck speedrun
+  private lastServed = 0; // when the last word was served, or the last rescue came
+  private rescueRng;
   private spawnRng;
   private startingIds = new Set<number>();
   private listeners = new Set<(e: SessionEvent) => void>();
@@ -126,12 +136,15 @@ export class GameSession {
     this.mode = opts.mode;
     this.dict = opts.dict;
     this.timed = opts.mode !== 'attract';
+    this.speedrun = opts.speedrun ?? false;
+    this.duration = this.speedrun ? SPEEDRUN_SECONDS : GAME_SECONDS;
     this.upgrades = opts.upgrades ?? NO_UPGRADES;
     this.comboWindow = comboWindow(this.upgrades);
     this.flowScale = flowScale(this.upgrades);
     this.setup = createBowl(opts.seed, opts.dict && opts.mode !== 'attract' ? opts.dict.starterWords : null);
     this.world = new World(stream(opts.seed, 'flow').next() * 2 ** 31);
     this.spawnRng = stream(opts.seed, 'spawn');
+    this.rescueRng = stream(opts.seed, 'rescue');
     for (const l of this.setup.letters) {
       const b = this.world.addBody(l.ch, l.x, l.y, l.vx, l.vy, l.a, LETTER_RADIUS, l.shape);
       b.born = -10; // already surfaced
@@ -140,7 +153,7 @@ export class GameSession {
     const gold = goldLetterIndexes(opts.seed, this.setup.letters, this.upgrades.golden);
     for (const i of gold) this.world.bodies[i].gold = true;
     this.goldWaiting = this.upgrades.golden - gold.length;
-    this.refill = opts.refill ?? true;
+    this.refill = opts.refill ?? !this.speedrun;
     this.orderWords = opts.orders && opts.dict ? orderList(opts.seed, opts.dict) : [];
     if (opts.mode === 'attract') this.status = 'playing';
   }
@@ -196,7 +209,9 @@ export class GameSession {
       }
       this.doubleTimer = Math.max(0, this.doubleTimer - realDt);
       this.nextOrder();
-      const ph = phaseIndexAt(this.elapsed);
+      if (this.speedrun && !this.selecting && !this.pendingSpawns.length && this.world.bodies.length <= RESCUE_LETTERS &&
+          this.elapsed - this.lastServed >= RESCUE_SECONDS) this.sendRescue();
+      const ph = this.speedrun ? 0 : phaseIndexAt(this.elapsed);
       if (ph !== this.phase) {
         this.phase = ph;
         this.emit({ type: 'phase', index: ph });
@@ -206,7 +221,7 @@ export class GameSession {
         return;
       }
     }
-    this.world.flow.motion = this.timed ? motionAt(this.elapsed) * this.flowScale : 1;
+    this.world.flow.motion = this.timed && !this.speedrun ? motionAt(this.elapsed) * this.flowScale : 1;
 
     // World clock: exactly 10% while selecting, eased back to 100% on release.
     if (this.selecting) {
@@ -237,12 +252,19 @@ export class GameSession {
     if (!this.order) this.orderAt = this.elapsed + 1;
   }
 
+  private sendRescue(): void {
+    this.rescue = rescueLetters(this.dict!, this.world.bodies.map((b) => b.ch), this.foundSet, this.rescueRng);
+    this.pendingSpawns = this.rescue.map((_, i) => this.world.time + 0.6 + i * 0.16);
+    this.lastServed = this.elapsed;
+    this.emit({ type: 'rescue' });
+  }
+
   private afterStep(): void {
     while (this.pendingSpawns.length && this.pendingSpawns[0] <= this.world.time) {
       const spot = this.world.findOpenSpot(this.spawnRng, LETTER_RADIUS);
       if (!spot) break; // try again next step; never spawn inside another letter
       this.pendingSpawns.shift();
-      const ch = this.setup.replacements[this.replIndex++ % this.setup.replacements.length];
+      const ch = this.rescue.shift() ?? this.setup.replacements[this.replIndex++ % this.setup.replacements.length];
       const flow = new Float64Array(3);
       this.world.sampleFlow(spot.x, spot.y, flow);
       const d = dhypot(spot.x, spot.y) || 1;
@@ -375,6 +397,15 @@ export class GameSession {
     if (this.refill) removed.forEach((_, i) => this.pendingSpawns.push(base + i * 0.16));
     this.endSelection();
     this.emit({ type: 'word', found, score, removed, comboLevel: level, comboUp });
+    if (this.speedrun) {
+      this.lastServed = this.elapsed;
+      this.rescue = [];
+      this.pendingSpawns = [];
+      const left = this.world.bodies.map((b) => b.ch);
+      if (!left.length) this.end();
+      else if (!canMakeWord(this.dict!, left, this.foundSet)) this.sendRescue();
+      return;
+    }
     if (lower === this.order) {
       this.fulfilled.push(lower);
       this.order = '';
@@ -419,6 +450,7 @@ export class GameSession {
       maxCombo: comboMultiplier(this.maxComboLevel),
       ...(this.orderWords.length ? { orders: [...this.fulfilled] } : {}),
       startingLettersUsed: this.setup.letters.length - this.startingIds.size,
+      ...(this.speedrun && this.status === 'over' && !this.world.bodies.length ? { time: Math.round(this.elapsed * 1000) } : {}),
       ...(this.mode === 'studio' ? { automated: true as const } : {}),
     };
   }

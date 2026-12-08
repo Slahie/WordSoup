@@ -1,15 +1,14 @@
 ﻿# WORD SOUP
 
-**The Daily Bowl** — 90 Seconds. How many words can you get?
+90 Seconds. How many words can you get?
 
 A browser game by **Slahie Studios**.
 
 A retro 8-bit browser word game. Press a pasta letter and drag across others to spell a word;
-the moment you start, the whole soup drops to 10% speed until you let go. Everyone gets the same
-bowl each day (reset at midnight Eastern), and the soup heats from SIMMER to BOIL to a ROLLING
+the moment you start, the whole soup drops to 10% speed until you let go. The soup heats from SIMMER to BOIL to a ROLLING
 BOIL as the clock runs down.
 
-Play locally without an account, or use the optional online backend for ranked Daily Bowls,
+Play locally without an account, or use the optional online backend for leaderboards,
 guest profiles and account linking. See [DEPLOYMENT.md](DEPLOYMENT.md) for the local backend,
 private staging and owner-approved release. [PROGRESS.md](PROGRESS.md) records verification
 and the remaining launch work.
@@ -39,9 +38,12 @@ npm run studio     # private Soup Studio build, served on http://localhost:4174 
   A wrong or repeated word resets it. The hotter you are, the harder the bowl boils on screen
   (glowing rim, embers, bubbles, tint, a jolt on each level-up). Purely visual: the letters
   move the same for everyone.
-- **Orders:** in casual and 1v1 games a ticket asks for a word; serving it doubles points for 20 seconds. The results list the orders fulfilled.
-- The first online Daily Bowl of the day reserves the ranked attempt. Finished runs are
-  verified from their drag paths. Replays and local runs stay casual.
+- **Orders:** in ranked and 1v1 games a ticket asks for a word; serving it doubles points for 20 seconds. The results list the orders fulfilled.
+- **Ranked:** every finished game is a fresh server-issued bowl, verified from its drag path, and adds to the
+  player's points for the day and for life. Quitting earns nothing; pausing is fine.
+- **Speedrun:** empty a 70-letter bowl with no refills, against a LiveSplit-style timer that can't be paused. Unlimited
+  tries, R restarts. When the leftovers spell nothing, a few extra letters drop in. No points, just the time
+  (`src/game/speedrun.ts`). The board takes runs under five minutes, which keeps verification inside its CPU budget.
 
 ## Architecture
 
@@ -58,7 +60,7 @@ src/game/      simulation & rules — no DOM, runs headless in Node
   letters.ts     seeded bowl: 70 letters, ~40% vowels, ≤2 of Q/Z/X/J, starter word letters
                  guaranteed, fixed replacement queue shared by every player of the seed
   engine.ts      rAF loop + pointer input (capture, coalesced events, swept path detection)
-  daily.ts       Eastern-time day key, bowl number, daily seed
+  daily.ts       Eastern-time day key and countdown
 src/render/    pixel art, drawn to a low-res buffer and scaled with nearest-neighbour
   glyphs.ts      the pasta bitmap alphabet
   sprites.ts     rotation by supersampled majority vote, then lighting applied after rotation
@@ -92,7 +94,7 @@ means bumping the version.
 
 ## Verification
 
-`npm run simcheck` plays a full 90 s Daily Bowl headlessly and checks the acceptance criteria:
+`npm run simcheck` plays full 90 s bowls headlessly and checks the acceptance criteria:
 
 | Check | Result |
 |---|---|
@@ -144,7 +146,7 @@ farm runs at full speed (about 4× real time on a typical machine). The videos a
 | `src/studio/bot/` | Dictionary index (26-letter count signatures, bitmasks), word planner (branch and bound over the whole dictionary, beam search over letter instances with collision-free drag paths), cursor motion (minimum-jerk reaches, Catmull-Rom drags with a speed dip at each letter), and seven personalities × five skill levels. The bot sees only what a player sees: never the starter word or the upcoming replacement letters. |
 | `src/studio/sim.ts` | Plays a round headless at full speed (about 1 s), logging every input call. The game is deterministic, so the log replays to an identical round, which is verified on every render. |
 | `src/studio/highlights.ts`, `scoring.ts` | Rates each moment on length, rarity, points, heat, last-second timing and entertainment (food or funny words, rapid bursts), with configurable weights. Picks 10–45 s clip windows with context before and the full scoring animation after. Words already featured in saved clips score lower, to avoid repetitive footage. |
-| `src/studio/render/` | Builds each frame from the real renderers (`renderKitchen`, `SoupRenderer` with the real session effects) plus the HUD, positioned by measuring a hidden copy of the game screen's own markup and CSS. The HUD text comes from `src/ui/hudModel.ts`, shared with the React HUD. Also adds the standard mouse pointer and an end card with the real results, titled like a practice game's ("PRACTICE BOWL #n · NOT RANKED"). No zoom and no labels: footage looks like a screen recording of normal play. Developer UI never touches this canvas. |
+| `src/studio/render/` | Builds each frame from the real renderers (`renderKitchen`, `SoupRenderer` with the real session effects) plus the HUD, positioned by measuring a hidden copy of the game screen's own markup and CSS. The HUD text comes from `src/ui/hudModel.ts`, shared with the React HUD. Also adds the standard mouse pointer and an end card with the real results, titled "WORD SOUP". No zoom and no labels: footage looks like a screen recording of normal play. Developer UI never touches this canvas. |
 | `src/studio/record/` | WebCodecs encoding through Mediabunny on a virtual 60 fps clock, so output stays perfectly smooth even when the tab is throttled. MP4 (H.264/AAC), falling back to WebM (VP9/Opus), then 30 fps, then real-time MediaRecorder. The soundtrack is the game's own synth rendered offline at exact frame times, scheduled one second at a time (a full round renders in well under a second). `monitor.ts` plays it through the speakers in sync with live view. |
 | `src/studio/farm.ts` | Continuous farming: session length, storage budget, clip cap (evicts the lowest-quality non-favourites; never favourites), wake lock, failure backoff. |
 | `src/studio/gallery/` | IndexedDB gallery (survives restarts) with filtering and sorting, per-video and bulk export (folder or ZIP, each video with a caption .txt), and WebM → MP4 conversion. |
@@ -164,10 +166,8 @@ farm runs at full speed (about 4× real time on a typical machine). The videos a
 ### Integrity
 
 - Bot sessions run in their own `'studio'` mode, and their summaries carry `automated: true`.
-  `src/store/progress.ts` refuses them, so they never touch daily records, streaks or the personal best.
+  `src/store/progress.ts` refuses them, so they never become a personal best.
   Any future leaderboard API must reject `automated` runs as well.
-- Bot bowls use random seeds that are checked against every Daily Bowl seed, so footage can never
-  spoil a daily puzzle.
 - Nothing is uploaded anywhere. The footage itself carries no bot label (the live view shows an
   "AUTOMATED GAMEPLAY" tag on top of the stage, never in the recording). The video files' metadata
   comment, each export's caption .txt and every suggested caption still say the gameplay is automated,
@@ -183,7 +183,7 @@ farm runs at full speed (about 4× real time on a typical machine). The videos a
 - the cursor never jumps;
 - personalities really differ (word length, word count, rarity, a final-seconds clutch play);
 - clip windows are valid and captions are truthful;
-- player progress refuses bot runs, and bot seeds are never Daily Bowl seeds;
+- player progress refuses bot runs;
 - ZIP export produces a valid archive.
 
 `npm run studioquality` prints the highlight-quality distribution per personality, for tuning the
@@ -191,13 +191,8 @@ minimum-quality threshold.
 
 ## Competitive play
 
-The server issues a shared ranked seed and a one-use daily attempt. A fixed-clock replay
-checks the player's pointer path against the moving tiles and uses the game rules to derive the score.
-The database exposes daily, weekly best, all-time best and skill leaderboards through the API.
-Skill compares results with players in the same bowls and uses recent eligible results.
+The server issues every bowl's seed. A fixed-clock replay checks the player's pointer path against the moving tiles
+and uses the game rules to derive the score or time. There are four boards: points today, lifetime points,
+fastest speedruns today and fastest ever. Two 90-second bowls started within 85 seconds of each other can't both count.
 Create an account by linking an email address or Google identity to a guest profile.
 Offline records stay available locally.
-
-## Open design questions
-
-- **Launch date.** `LAUNCH_DATE` in `src/game/daily.ts` makes 2026-11-29 Bowl #001.

@@ -1,4 +1,3 @@
-import { dailySeed, easternDateKey, previousDateKey } from '../game/daily';
 import type { Dictionary } from '../game/dictionary';
 import { comboMultiplier } from '../game/rules';
 import { Lexicon } from './bot/lexicon';
@@ -53,19 +52,7 @@ export function getLexicon(dict: Dictionary): Lexicon {
   return lexicon.lex;
 }
 
-/** A bowl seed that can never be a Daily Bowl (footage must not spoil a daily puzzle). */
-export function studioSeed(): number {
-  const daily = new Set<number>();
-  let key = easternDateKey(new Date(Date.now() + 400 * 86400000));
-  for (let i = 0; i < 800; i++) {
-    daily.add(dailySeed(key));
-    key = previousDateKey(key);
-  }
-  for (;;) {
-    const s = crypto.getRandomValues(new Uint32Array(1))[0];
-    if (!daily.has(s)) return s;
-  }
-}
+export const studioSeed = (): number => crypto.getRandomValues(new Uint32Array(1))[0];
 
 const ROTATION: Personality[] = ['viral', 'viral', 'longest', 'viral', 'rarest', 'score', 'viral', 'multiplier', 'clutch', 'viral', 'speed', 'normal'];
 

@@ -23,7 +23,7 @@ function measure(params: Params, seeds = 4) {
   let nbrs = 0, voidR = 0, samples = 0;
   const speed = [0, 0, 0], speedN = [0, 0, 0];
   for (let k = 0; k < seeds; k++) {
-    const s = new GameSession({ mode: 'practice', seed: 1000 + k * 7919, dict: null });
+    const s = new GameSession({ mode: 'play', seed: 1000 + k * 7919, dict: null });
     s.start();
     let frame = 0;
     while (s.status === 'playing') {

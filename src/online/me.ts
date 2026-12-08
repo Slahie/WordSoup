@@ -1,5 +1,5 @@
 import { useEffect, useSyncExternalStore } from 'react';
-import { currentSession, getProfile, onlineEnabled, type KitchenState, type PlayerProfile } from './client';
+import { currentSession, getProfile, onlineEnabled, type BowlResult, type KitchenState, type PlayerProfile } from './client';
 
 /**
  * The signed-in player's profile, shared by the home screen, leaderboard and results.
@@ -46,11 +46,11 @@ export function rememberMe(profile: PlayerProfile) {
   set(profile);
 }
 
-/** Apply a fresh lifetime total (and crouton balance) straight from a verified result. */
-export function noteLifetime(points: number, croutons?: number) {
+/** Apply the totals a verified bowl brought the player to. */
+export function noteResult(r: BowlResult) {
   if (!value) { void refreshMe(true); return; }
-  const kitchen = croutons != null && value.kitchen ? { ...value.kitchen, croutons } : value.kitchen;
-  set({ ...value, points, kitchen });
+  const kitchen = value.kitchen && { ...value.kitchen, croutons: r.balance };
+  set({ ...value, points: r.lifetime, today: r.today, kitchen, ...(r.time ? { bestTime: r.best } : { best: r.best }) });
 }
 
 /** Apply the kitchen as a purchase left it. */

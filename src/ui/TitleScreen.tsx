@@ -1,11 +1,10 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { audio } from '../audio/audio';
-import { formatBowlNumber, formatCountdown, secondsUntilNextBowl } from '../game/daily';
+import { formatCountdown, secondsUntilNextBowl } from '../game/daily';
 import { BOWL_FOOTPRINT, SoupEngine, bowlScale } from '../game/engine';
 import { BOWL_CX, BOWL_CY, BUFFER_SIZE, RIM_OUTER_RADIUS } from '../game/rules';
 import { GameSession } from '../game/session';
 import type { Rect } from '../render/kitchen';
-import type { DailyRecord } from '../store/progress';
 import { getSettings, updateSettings, useSettings } from '../store/settings';
 import type { Viewport } from './hooks';
 import { useNow } from './hooks';
@@ -18,17 +17,14 @@ import { useMe } from '../online/me';
 
 interface Props {
   vp: Viewport;
-  bowl: number;
   dictState: 'loading' | 'ready' | 'error';
-  record: DailyRecord | null;
   onStart: () => void;
-  starting: boolean;
   /** Opens the kitchen upgrade shop (online only). */
   onKitchen?: () => void;
   onOnline: (screen: 'leaderboard' | 'account') => void;
   pending: boolean;
   restoring: boolean;
-  onRetryRanked: () => void;
+  onRetryResult: () => void;
   onMultiplayer?: () => void;
   onMenu: (tab: 'settings' | 'help') => void;
   onRetry: () => void;
@@ -100,8 +96,6 @@ export function TitleScreen(p: Props) {
     });
   });
 
-  const played = !!p.record;
-
   return (
     <div className={`screen title ${landscape ? 'landscape' : ''}`} ref={rootRef}>
       <div className="corner left" data-keep>
@@ -115,9 +109,6 @@ export function TitleScreen(p: Props) {
         >
           <Icon name={settings.muted ? 'mute' : 'sound'} />
         </button>
-        <span className="bowl-tag" title={`Daily Bowl ${formatBowlNumber(p.bowl)}`} aria-label={`Daily Bowl ${formatBowlNumber(p.bowl)}`} data-keep>
-          {formatBowlNumber(p.bowl)}
-        </span>
       </div>
       <div className="corner right" data-keep>
         <button className="btn btn-icon" aria-label="How to play" onClick={() => p.onMenu('help')}>
@@ -158,18 +149,18 @@ export function TitleScreen(p: Props) {
               Retry loading
             </button>
           ) : (
-            <button className="btn btn-primary play-main" onClick={p.onStart} disabled={p.dictState !== 'ready' || p.starting}>
-              {p.starting ? <><Spinner size={21} /> Opening bowl…</> : p.dictState === 'loading' ? (
+            <button className="btn btn-primary play-main" onClick={p.onStart} disabled={p.dictState !== 'ready'}>
+              {p.dictState === 'loading' ? (
                 <><Spinner size={21} /> Heating the stove…</>
               ) : (
                 <>
-                  <Icon name="play" size={3} /> {played ? 'Play' : 'Start cooking'}
+                  <Icon name="play" size={3} /> Play
                 </>
               )}
             </button>
           )}
           {p.onMultiplayer && (
-            <button className="btn btn-big" onClick={p.onMultiplayer} disabled={p.dictState !== 'ready' || p.starting}>
+            <button className="btn btn-big" onClick={p.onMultiplayer} disabled={p.dictState !== 'ready'}>
               Multiplayer
             </button>
           )}
@@ -183,16 +174,14 @@ export function TitleScreen(p: Props) {
           )}
           <button className="btn" onClick={() => p.onOnline('leaderboard')}><Icon name="trophy" size={2} /> Leaderboard</button>
           <button className="btn" onClick={() => p.onOnline('account')}><Icon name="user" size={2} /> Account</button>
-          {p.pending && <button className="btn" disabled={p.restoring || p.starting} onClick={p.onRetryRanked}>Retry ranked result</button>}
+          {p.pending && <button className="btn" disabled={p.restoring} onClick={p.onRetryResult}>Retry last game</button>}
         </div>
 
-        {(p.dictState === 'error' || played) && (
-          <div className="note" data-keep>
-            {p.dictState === 'error'
-              ? "Couldn't load the dictionary. Check your connection."
-              : `NEXT DAILY BOWL IN ${formatCountdown(secondsUntilNextBowl())}`}
-          </div>
-        )}
+        <div className="note" data-keep>
+          {p.dictState === 'error'
+            ? "Couldn't load the dictionary. Check your connection."
+            : `DAILY LEADERBOARD RESETS IN ${formatCountdown(secondsUntilNextBowl())}`}
+        </div>
         <div className="title-credit" data-keep>
           <span>Slahie Studios</span>
           <a href="/how-to-play/">How to Play</a>

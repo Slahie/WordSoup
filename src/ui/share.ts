@@ -1,22 +1,18 @@
-import { formatBowlNumber } from '../game/daily';
 import { Rng } from '../game/rng';
 import { BOWL_CX, BOWL_CY, CONTAIN_RADIUS } from '../game/rules';
 import type { RunSummary } from '../game/session';
+import { fmtRun } from '../game/speedrun';
 import { bowlArt } from '../render/bowlArt';
 import { PAL, makeCanvas } from '../render/palette';
 import { SPRITE_HALF, letterSprite, shadowSprite } from '../render/sprites';
 import { drawPastaWord } from './PastaWord';
 
 export interface ShareInfo {
-  bowl: number;
+  speedrun: boolean;
   summary: RunSummary;
   streak: number;
-  /** A practice or 1v1 bowl: a random bowl, so it has no daily bowl number. */
-  practice: boolean;
-  /** A daily bowl that will not be ranked (offline, interrupted, or failed verification). */
-  unranked: boolean;
-  percentile: number | null; // only from real ranked data; null hides the line
-  rank: { place: number; players: number } | null; // verified daily placement; null hides the line
+  newBest: boolean;
+  rank: { place: number; players: number } | null; // place on today's board; null hides the line
 }
 
 const placeText = (r: { place: number; players: number }) =>
@@ -29,18 +25,15 @@ const site = () => 'wordsoup.io';
 /** Text result. */
 export function shareText(i: ShareInfo): string {
   const s = i.summary;
-  const title = i.practice ? 'WORD SOUP CASUAL BOWL' : `WORD SOUP ${formatBowlNumber(i.bowl)}${i.unranked ? ' (CASUAL)' : ''}`;
-  const lines = [title, ''];
-  if (i.rank) {
-    const top = i.percentile !== null ? ` · TOP ${Math.max(1, Math.round(100 - i.percentile))}%` : '';
-    lines.push(`🏆 RANK ${placeText(i.rank)}${top}`);
-  }
-  lines.push(`⭐ ${s.score.toLocaleString('en-US')} POINTS`);
+  const lines = [i.speedrun ? 'WORD SOUP SPEEDRUN' : 'WORD SOUP', ''];
+  if (i.rank) lines.push(`🏆 ${placeText(i.rank)} TODAY`);
+  if (i.speedrun) lines.push(s.time ? `⏱️ BOWL CLEARED IN ${fmtRun(s.time)}` : '⏱️ OUT OF TIME');
+  else lines.push(`⭐ ${s.score.toLocaleString('en-US')} POINTS`);
   lines.push(`🔤 ${s.words.length} WORD${s.words.length === 1 ? '' : 'S'}`);
-  lines.push(`🔥 ${s.maxCombo.toFixed(1)}× COMBO`);
+  if (!i.speedrun) lines.push(`🔥 ${s.maxCombo.toFixed(1)}× COMBO`);
   if (s.orders?.length) lines.push(`🧾 ${ordersText(s.orders.length)}`);
   if (i.streak > 1) lines.push(`📅 ${i.streak}-DAY STREAK`);
-  lines.push('', 'Can you beat my bowl?', site());
+  lines.push('', i.speedrun ? 'Can you beat my time?' : 'Can you beat my bowl?', site());
   return lines.join('\n');
 }
 
@@ -68,7 +61,7 @@ export async function makeShareCard(i: ShareInfo): Promise<Blob> {
   const art = makeCanvas(AW, AH);
   const a = art.getContext('2d')!;
   a.imageSmoothingEnabled = false;
-  const rng = new Rng(i.bowl * 7919 + 13);
+  const rng = new Rng(i.summary.score * 7919 + 13);
 
   // Counter planks.
   a.fillStyle = PAL.bg;
@@ -138,19 +131,17 @@ export async function makeShareCard(i: ShareInfo): Promise<Blob> {
   const s = i.summary;
   const L = 222 * S + 22;
   ctx.textBaseline = 'top';
-  text(i.practice ? 'CASUAL BOWL' : `DAILY BOWL ${formatBowlNumber(i.bowl)}`, L, 50 * S + 6, 16, PAL.pasta);
-  if (!i.practice && i.unranked) text('CASUAL', L, 50 * S + 32, 12, PAL.brothHi);
-  text(s.score.toLocaleString('en-US'), L, 66 * S + 10, 48, PAL.gold);
-  text('POINTS', L, 86 * S + 6, 12, PAL.rim[2]);
+  text(i.speedrun ? 'SPEEDRUN' : 'RANKED', L, 50 * S + 6, 16, PAL.pasta);
+  text(i.speedrun ? (s.time ? fmtRun(s.time) : 'DNF') : s.score.toLocaleString('en-US'), L, 66 * S + 10, 48, i.speedrun ? '#29cc54' : PAL.gold);
+  text(i.newBest ? 'PERSONAL BEST' : i.speedrun ? 'TO CLEAR THE BOWL' : 'POINTS', L, 86 * S + 6, 12, PAL.rim[2]);
   let y = 100 * S;
   const row = (t: string, color: string = PAL.text) => {
     text(t, L, y, 16, color);
     y += 34;
   };
-  if (i.rank) row(`RANK ${placeText(i.rank)}`, PAL.gold);
-  if (i.percentile !== null) row(`TOP ${Math.max(1, Math.round(100 - i.percentile))}%`, PAL.gold);
+  if (i.rank) row(`TODAY ${placeText(i.rank)}`, PAL.gold);
   row(`${s.words.length} WORDS`);
-  row(`${s.maxCombo.toFixed(1)}x COMBO`, PAL.brothHi);
+  if (!i.speedrun) row(`${s.maxCombo.toFixed(1)}x COMBO`, PAL.brothHi);
   if (s.orders?.length) row(ordersText(s.orders.length), PAL.gold);
   if (i.streak > 1) row(`${i.streak}-DAY STREAK`, PAL.good);
   ctx.textAlign = 'center';
@@ -160,7 +151,7 @@ export async function makeShareCard(i: ShareInfo): Promise<Blob> {
 }
 
 export async function shareImage(blob: Blob, info: ShareInfo): Promise<'shared' | 'downloaded'> {
-  const file = new File([blob], `word-soup-${String(info.bowl).padStart(3, '0')}.png`, { type: 'image/png' });
+  const file = new File([blob], info.speedrun ? 'word-soup-speedrun.png' : 'word-soup.png', { type: 'image/png' });
   const nav = navigator as Navigator & { canShare?: (d: ShareData) => boolean };
   if (nav.canShare?.({ files: [file] })) {
     try {

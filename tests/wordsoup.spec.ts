@@ -1,7 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import { readFileSync, readdirSync } from 'node:fs';
 import { Dictionary } from '../src/game/dictionary';
-import { dailySeed, easternDateKey } from '../src/game/daily';
 import { RankedInput, replayRanked, validateReplay } from '../src/game/ranked';
 import { BOWL_CX, BOWL_CY, BUFFER_SIZE } from '../src/game/rules';
 import { GameSession } from '../src/game/session';
@@ -14,8 +13,23 @@ const testJwt = `${base64({ alg: 'HS256' })}.${base64({ sub: player, exp: 410244
 const account = { id: player, aud: 'authenticated', role: 'authenticated', is_anonymous: true, app_metadata: {}, user_metadata: {}, created_at: '2026-12-01T12:00:00Z' };
 const dictionary = Dictionary.parse(readFileSync(new URL('../public/data/words-v1.txt', import.meta.url), 'utf8'));
 
-function firstWordPath(seed: number, touch = false) {
-  const session = new GameSession({ mode: 'daily', seed, dict: dictionary });
+const noUpgrades = { golden: 0, simmer: 0, stove: 0, salt: 0, pepper: 0 };
+/** What the server answers for a counted bowl. */
+const counted = (id: string, kind: string, score: number, more: object = {}) => ({
+  id, kind, score, points: score, multiplier: 1, streak: 1, today: score, todayGames: 1, lifetime: score, croutons: 0, balance: 0,
+  best: score, newBest: true, ...more,
+});
+
+/** Play, then a mode. Works while the page's clock is paused. */
+async function pick(page: Page, mode: 'Ranked' | 'Speedrun') {
+  const play = page.getByRole('button', { name: 'Play', exact: true });
+  await expect(play).toBeEnabled();
+  await play.evaluate((button: HTMLButtonElement) => button.click());
+  await page.locator('.mode-card').filter({ has: page.getByText(mode, { exact: true }) }).evaluate((button: HTMLButtonElement) => button.click());
+}
+
+function firstWordPath(seed: number, touch = false, speedrun = false) {
+  const session = new GameSession({ mode: 'play', seed, dict: dictionary, speedrun });
   const input = new RankedInput(session);
   session.start();
   const tiles = session.world.bodies;
@@ -33,8 +47,8 @@ function firstWordPath(seed: number, touch = false) {
   return points;
 }
 
-async function dragFirstWord(page: Page, seed: number) {
-  const points = firstWordPath(seed);
+async function dragFirstWord(page: Page, seed: number, speedrun = false) {
+  const points = firstWordPath(seed, false, speedrun);
   const canvas = page.getByRole('img', { name: 'Soup bowl', exact: false }).or(page.locator('canvas[aria-label^="Soup bowl"]'));
   const bounds = (await canvas.boundingBox())!;
   const screen = (point: { x: number; y: number }) => [
@@ -76,13 +90,16 @@ test('Slahie Studios credits, canonical pages and production isolation', async (
   expect(adRequests).toEqual([]);
 });
 
-test('mobile layout and unreachable API allow an unranked game without signing in', async ({ page }) => {
-  await page.addInitScript(() => localStorage.setItem('wordsoup:first-bowl', '1'));
+test('mobile layout and unreachable API allow an offline game without signing in', async ({ page }) => {
   await page.setViewportSize({ width: 320, height: 640 });
   const cdp = await page.context().newCDPSession(page);
   await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 1 });
-  const now = new Date('2026-12-01T19:00:00Z');
-  await page.clock.install({ time: now });
+  await page.clock.install({ time: new Date('2026-12-01T19:00:00Z') });
+  // Offline bowls are random: fix the seed so the test knows its letters.
+  await page.addInitScript((value) => {
+    const real = crypto.getRandomValues.bind(crypto);
+    crypto.getRandomValues = ((array: Uint32Array) => array instanceof Uint32Array && array.length === 1 ? array.fill(value) : real(array)) as typeof crypto.getRandomValues;
+  }, 4321);
   let signUps = 0;
   await page.route('https://auth.wordsoup.test/**', (route) => {
     if (route.request().url().includes('/signup')) signUps++;
@@ -90,16 +107,19 @@ test('mobile layout and unreachable API allow an unranked game without signing i
   });
   await page.route('**/api/**', (route) => route.fulfill({ status: 503, json: { code: 'unavailable', error: 'Offline' } }));
   await page.goto('/');
-  const start = page.getByRole('button', { name: 'Start cooking' });
+  const start = page.getByRole('button', { name: 'Play', exact: true });
   await expect(start).toBeInViewport({ ratio: 1 });
   await expect(page.getByText('Slahie Studios', { exact: true })).toBeInViewport({ ratio: 1 });
   await expect(page.getByRole('link', { name: 'Game guides' })).toHaveCount(0);
   await expect(page.getByText(/Local result/)).toHaveCount(0);
   await expect(page.getByText(/THE DAILY BOWL/)).toHaveCount(0);
-  await expect(page.locator('.bowl-tag')).toHaveText(/^#\d{3}$/);
   await page.screenshot({ path: 'test-results/title-320.png' });
   await start.click();
-  await expect(page.getByText('Casual bowl', { exact: true })).toBeVisible();
+  for (const card of await page.locator('.mode-card').all()) await expect(card).toBeInViewport({ ratio: 1 });
+  await page.screenshot({ path: 'test-results/modes-320.png' });
+  await page.getByRole('button', { name: /Ranked/ }).click();
+  await expect(page.locator('.bowl-status')).toHaveText('Ranked');
+  await expect(page.getByText('Can’t connect. This game won’t count.')).toBeVisible();
   await expect(page.getByRole('timer')).toBeVisible();
   expect(signUps).toBe(0);
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
@@ -111,7 +131,7 @@ test('mobile layout and unreachable API allow an unranked game without signing i
   const bounds = (await bowl.boundingBox())!;
   expect(bounds.width).toBeCloseTo(312, 0);
   await page.clock.runFor(1400);
-  const touchPoints = firstWordPath(dailySeed(easternDateKey(now)), true)
+  const touchPoints = firstWordPath(4321, true)
     .map(({ x, y }) => ({ x: bounds.x + bounds.width * (0.5 + x / 156), y: bounds.y + bounds.height * (0.5 + y / 156) }));
   await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [touchPoints[0]] });
   await expect(preview).toBeVisible();
@@ -176,7 +196,7 @@ test('email verification accepts a code and disabled Google sign-in is explained
     return route.abort();
   });
   await page.route('**/api/profile**', (route) => route.fulfill({ json: {
-    username: 'soup_taster', registered: true, games: 0, words: 0, best: 0, division: null, rating: null, admin: false, history: [],
+    username: 'soup_taster', registered: true, games: 0, words: 0, best: 0, admin: false, history: [],
   } }));
   await page.goto('/');
   await page.getByRole('button', { name: 'Account', exact: true }).click();
@@ -233,7 +253,7 @@ test('a Google identity linked to an existing player signs in automatically', as
     const signedIn = route.request().headers().authorization === `Bearer ${registeredToken}`;
     return route.fulfill({ json: {
       username: signedIn ? 'existing_chef' : 'guest_test', registered: signedIn, games: 0, words: 0, best: 0,
-      division: null, rating: null, admin: false, history: [],
+      admin: false, history: [],
     } });
   });
   await page.goto('/');
@@ -333,8 +353,7 @@ test('a session video can be trimmed, saved, downloaded and put back', async ({ 
   await expect(card.locator('.studio-badge')).toHaveText('3.0s');
 });
 
-test('guest ranked result retries after a connection failure and shows the server score', async ({ page }) => {
-  await page.addInitScript(() => localStorage.setItem('wordsoup:first-bowl', '1'));
+test('guest result retries after a connection failure and shows the server score', async ({ page }) => {
   let guests = 0, submissions = 0;
   let online = true;
   let recordedScore = 0;
@@ -352,7 +371,7 @@ test('guest ranked result retries after a connection failure and shows the serve
   });
   await page.route('**/api/**', async (route) => {
     const url = new URL(route.request().url());
-    if (url.pathname.endsWith('/start')) return route.fulfill({ json: { id: ticket, seed, day: '2026-12-01', rules: 2002 } });
+    if (url.pathname.endsWith('/play')) return route.fulfill({ json: { id: ticket, seed, kind: 'ranked', upgrades: noUpgrades } });
     if (url.pathname.endsWith('/finish')) {
       submissions++;
       if (!online) return route.abort('internetdisconnected');
@@ -361,18 +380,19 @@ test('guest ranked result retries after a connection failure and shows the serve
       expect(body.score).toBeUndefined();
       const replay = replayRanked(seed, dictionary, validateReplay(body.events));
       recordedScore = replay.score;
-      return route.fulfill({ json: { id: ticket, score: replay.score, rank: 1, players: 23, newBest: true, best: replay.score, climbed: 0 } });
+      return route.fulfill({ json: counted(ticket, 'ranked', replay.score) });
+    }
+    if (url.pathname.endsWith('/around')) {
+      return route.fulfill({ json: { place: 1, players: 23, value: recordedScore, rows: [{ rank: 1, pos: 1, username: 'soup_taster', value: recordedScore, me: true }] } });
     }
     if (url.pathname.endsWith('/profile')) return route.fulfill({ json: {
-      username: 'soup_taster', registered: false, games: 1, words: 1, best: recordedScore, division: null, rating: null, admin: false, history: [],
+      username: 'soup_taster', registered: false, games: 1, words: 1, best: recordedScore, admin: false, history: [],
     } });
-    return route.fulfill({ json: { rows: [{ rank: 1, username: 'soup_taster', value: recordedScore, division: null }], more: false } });
+    return route.fulfill({ json: { rows: [{ rank: 1, username: 'soup_taster', value: recordedScore }], more: false } });
   });
   await page.goto('/');
-  const start = page.getByRole('button', { name: 'Start cooking' });
-  await expect(start).toBeVisible();
-  await start.evaluate((button: HTMLButtonElement) => button.click());
-  await expect(page.getByText('Ranked bowl', { exact: true })).toBeVisible();
+  await pick(page, 'Ranked');
+  await expect(page.locator('.bowl-status')).toHaveText('Ranked');
   await page.clock.runFor(1400);
 
   await dragFirstWord(page, seed);
@@ -388,9 +408,8 @@ test('guest ranked result retries after a connection failure and shows the serve
   // A dropped send is retried by itself once the server's 15 s claim lock has passed.
   online = true;
   await page.clock.runFor(25_000);
-  await expect(page.getByText('#1 of 23')).toBeVisible();
+  await expect(page.locator('.ladder-place')).toHaveText('#1');
   await expect(page.getByText('NEW PERSONAL BEST!')).toBeVisible();
-  await expect(page.getByText(/golden word|Orders fulfilled/i)).toHaveCount(0); // ranked bowls have no orders
   expect(recordedScore).toBeGreaterThan(0);
   expect(submissions).toBe(2);
   // Guests get a log-in shortcut under the scorecard; this one already has a name.
@@ -408,71 +427,130 @@ test('guest ranked result retries after a connection failure and shows the serve
   await expect(page.getByRole('button', { name: 'Enable ads' })).toHaveCount(0);
 });
 
-test('a ranked bowl that stops counting reports why', async ({ page }) => {
-  let starts = 0;
+test('a ranked bowl can be paused, and leaving one reports why', async ({ page }) => {
   await page.setViewportSize({ width: 320, height: 568 });
   const reports: { id: string; reason: string; second: number }[] = [];
   await page.route('https://auth.wordsoup.test/**', (route) => route.fulfill({ json: route.request().url().includes('/signup')
     ? { user: account, access_token: testJwt, refresh_token: 'test-refresh-token', expires_in: 3600, token_type: 'bearer' } : account }));
   await page.route('**/api/**', (route) => {
     const url = route.request().url();
-    if (url.endsWith('/start')) { starts++; return route.fulfill({ json: { id: ticket, seed, day: '2026-12-01', rules: 2002 } }); }
+    if (url.endsWith('/play')) return route.fulfill({ json: { id: ticket, seed, kind: 'ranked', upgrades: noUpgrades } });
     if (url.includes('/profile')) return route.fulfill({ json: {
-      username: 'soup_taster', registered: false, games: 0, words: 0, best: 0, division: null, rating: null, admin: false, history: [],
+      username: 'soup_taster', registered: false, games: 0, words: 0, best: 0, admin: false, history: [],
     } });
     if (!url.endsWith('/left')) return route.fulfill({ json: { rows: [], more: false } });
     expect(route.request().headers().authorization).toBe(`Bearer ${testJwt}`);
     reports.push(route.request().postDataJSON());
     return route.fulfill({ json: { ok: true } });
   });
-  const begin = async (first = false) => {
-    await page.goto('/');
-    await page.getByRole('button', { name: /^(Start cooking|Play)$/ }).click();
-    if (first) {
-      // A newcomer is told how the daily works before its one try is used.
-      await expect(page.getByRole('heading', { name: 'RANKED BOWL' })).toBeVisible();
-      expect(starts).toBe(0);
-      await page.screenshot({ path: 'test-results/first-bowl-320.png' });
-      await page.getByRole('button', { name: 'Let’s cook' }).click();
-    }
-    await expect(page.getByText('Ranked bowl', { exact: true })).toBeVisible();
-    await page.waitForTimeout(2000);
-  };
   const reasons = () => reports.map((report) => report.reason);
-  await begin(true);
-  // Reaching for pause only warns: nothing is lost until the player confirms.
+  await page.goto('/');
+  await pick(page, 'Ranked');
+  await page.waitForTimeout(2000);
   await page.getByRole('button', { name: 'Pause' }).click();
-  await expect(page.getByText(/The timer is still going/)).toBeVisible();
-  await page.screenshot({ path: 'test-results/pause-warning-320.png' });
-  await page.getByRole('button', { name: 'Keep playing' }).click();
-  await expect(page.getByText('Ranked bowl', { exact: true })).toBeVisible();
-  expect(reports).toEqual([]);
-  await page.getByRole('button', { name: 'Pause' }).click();
-  await page.getByRole('button', { name: 'Pause anyway' }).click();
-  await expect(page.getByText(/This is now a casual game/)).toBeVisible();
+  await expect(page.getByText('Finish this bowl to get your points.')).toBeVisible();
   await page.screenshot({ path: 'test-results/paused-320.png' });
-  await page.getByRole('button', { name: 'End game' }).click();
-  await expect(page.getByText(/You get a new ranked try tomorrow/)).toBeVisible();
-  await page.screenshot({ path: 'test-results/left-early-320.png' });
-  await expect.poll(reasons).toEqual(['paused', 'quit']);
+  const time = page.getByRole('timer');
+  const before = await time.textContent();
+  await page.waitForTimeout(1500);
+  await expect(time).toHaveText(before!);
+  await page.getByRole('button', { name: 'Resume' }).click();
+  expect(reports).toEqual([]);
+  await page.keyboard.press('Escape');
+  await page.getByRole('button', { name: 'Quit to menu' }).click();
+  await expect(page.getByRole('button', { name: 'Play', exact: true })).toBeVisible();
+  await expect.poll(reasons).toEqual(['quit']);
   expect(reports[0].id).toBe(ticket);
-  expect(reports[1].second).toBe(reports[0].second);
-  // Playing on after a pause keeps the pause as the reason, even if the page is closed later.
-  await begin();
-  await page.keyboard.press('Escape');
-  await page.getByRole('button', { name: 'Pause anyway' }).click();
-  await page.keyboard.press('Escape');
-  await page.waitForTimeout(300);
+  await pick(page, 'Ranked');
+  await page.waitForTimeout(2000);
   await page.evaluate(() => window.dispatchEvent(new Event('pagehide')));
-  await page.waitForTimeout(300);
-  expect(reasons()).toEqual(['paused', 'quit', 'paused']);
-  await begin();
-  await page.evaluate(() => window.dispatchEvent(new Event('pagehide')));
-  await expect.poll(reasons).toEqual(['paused', 'quit', 'paused', 'closed']);
+  await expect.poll(reasons).toEqual(['quit', 'closed']);
 });
 
-test('practice bowls come from the server and earn verified lifetime points', async ({ page }) => {
-  await page.addInitScript(() => localStorage.setItem('wordsoup:first-bowl', '1'));
+test('speedrun: LiveSplit timer, instant restarts, and a verified time on its own leaderboard', async ({ page }) => {
+  test.setTimeout(120_000);
+  const runs: { id: string; seed: number }[] = [];
+  let time = 0;
+  const now = new Date('2026-12-01T19:00:00Z');
+  await page.clock.install({ time: now });
+  await page.clock.pauseAt(new Date(now.getTime() + 1000));
+  await page.route('https://auth.wordsoup.test/**', (route) => route.fulfill({ json: route.request().url().includes('/signup')
+    ? { user: account, access_token: testJwt, refresh_token: 'r', expires_in: 3600, token_type: 'bearer' } : account }));
+  await page.route('**/api/**', (route) => {
+    const url = new URL(route.request().url());
+    if (url.pathname.endsWith('/play')) {
+      expect(route.request().postDataJSON()).toMatchObject({ kind: 'speedrun' });
+      runs.push({ id: `eeeeeeee-3333-4333-8333-00000000000${runs.length}`, seed: 900 + runs.length });
+      return route.fulfill({ json: { ...runs.at(-1), kind: 'speedrun', upgrades: noUpgrades } });
+    }
+    if (url.pathname.endsWith('/finish')) {
+      const body = route.request().postDataJSON();
+      const run = runs.at(-1)!;
+      expect(body.id).toBe(run.id);
+      const summary = replayRanked(run.seed, dictionary, validateReplay(body.events, 300), undefined, false, true);
+      time = summary.time!;
+      return route.fulfill({ json: counted(run.id, 'speedrun', summary.score, { points: 0, today: 0, time, best: time }) });
+    }
+    if (url.pathname.endsWith('/profile')) return route.fulfill({ json: {
+      username: 'me', registered: true, games: 4, words: 60, best: 5200, today: 12450, points: 48200, bestTime: 64520, admin: false, history: [],
+    } });
+    const board = [[1, 'brothy', 41230], [2, 'kale_yeah', 48770], [3, 'ladle_lord', 58300], [4, 'me', time || 64520]]
+      .map(([rank, username, value]) => ({ rank, pos: rank, username, value, me: username === 'me' }));
+    if (url.pathname.endsWith('/around')) {
+      expect(url.searchParams.get('period')).toBe('speed');
+      return route.fulfill({ json: { place: 4, players: 9, value: time, rows: board } });
+    }
+    return route.fulfill({ json: { rows: board, more: false } });
+  });
+  await page.goto('/');
+  await pick(page, 'Speedrun');
+  const timer = page.locator('.split-timer.in-game');
+  await expect(timer).toHaveText('0.00');
+  await page.clock.runFor(1400 + 7000);
+  await expect(timer).toHaveText(/^\d\.\d\d$/);
+  // Every size people stream or film at: the timer is fully on screen and off the bowl's letters.
+  for (const [name, width, height] of [['1080p', 1920, 1080], ['720p', 1280, 720], ['vertical', 540, 960], ['landscape', 844, 390], ['phone', 390, 844], ['small', 320, 568], ['square', 600, 700], ['window', 1000, 900]] as const) {
+    await page.setViewportSize({ width, height });
+    await page.clock.runFor(200);
+    await page.waitForTimeout(200);
+    await expect(timer).toBeInViewport({ ratio: 1 });
+    const t = (await timer.boundingBox())!;
+    const bowl = (await page.locator('.game .bowl-wrap canvas').first().boundingBox())!;
+    const overlaps = t.x < bowl.x + bowl.width * 0.95 && t.x + t.width > bowl.x + bowl.width * 0.05 && t.y < bowl.y + bowl.height * 0.95 && t.y + t.height > bowl.y + bowl.height * 0.05;
+    expect(overlaps, `timer over the bowl at ${name}`).toBe(false);
+    await page.screenshot({ path: `test-results/speedrun-${name}.png` });
+  }
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await page.keyboard.press('Escape');
+  await expect(page.getByText('A speedrun can’t be paused.')).toBeVisible();
+  await page.screenshot({ path: 'test-results/speedrun-leave.png' });
+  // R starts over on a fresh bowl, as often as you like.
+  for (const count of [2, 3]) {
+    await page.keyboard.press('r');
+    await expect.poll(() => runs.length).toBe(count);
+    await expect(timer).toHaveText('0.00');
+    await page.clock.runFor(1500);
+  }
+  // Served letters are gone for good.
+  await page.clock.runFor(100);
+  await dragFirstWord(page, runs.at(-1)!.seed, true);
+  await page.clock.runFor(100);
+  await expect(page.locator('.hudbar.run .time .val')).toHaveText('67');
+  // Its leaderboard has its own tab.
+  await page.keyboard.press('Escape');
+  await page.getByRole('button', { name: 'Quit to menu' }).click();
+  await page.clock.resume();
+  await page.getByRole('button', { name: 'Leaderboard' }).click();
+  const boards = page.getByRole('dialog', { name: 'Leaderboard' });
+  await boards.getByRole('button', { name: 'Speedrun' }).click();
+  await expect(boards.getByRole('row', { name: /brothy/ })).toContainText('41.23');
+  await boards.getByRole('button', { name: 'Best ever' }).click();
+  await expect(boards.getByRole('row', { name: /you/ })).toContainText('1:04.52');
+  await page.screenshot({ path: 'test-results/speedrun-board.png' });
+  expect(time).toBe(0); // no unfinished run was sent
+});
+
+test('ranked bowls come from the server and every one adds verified points', async ({ page }) => {
   const bonusId = 'cccccccc-3333-4333-8333-333333333333';
   const bonusSeed = 2894711235;
   let verified = 0;
@@ -502,26 +580,24 @@ test('practice bowls come from the server and earn verified lifetime points', as
   });
   await page.route('**/api/**', async (route) => {
     const url = new URL(route.request().url());
-    if (url.pathname.endsWith('/bonus')) {
-      expect(route.request().postDataJSON()).toMatchObject({ kind: 'practice' });
-      return route.fulfill({ json: { id: bonusId, seed: bonusSeed, kind: 'practice', remaining: 9, cap: 10 } });
+    if (url.pathname.endsWith('/play')) {
+      expect(route.request().postDataJSON()).toMatchObject({ kind: 'ranked' });
+      return route.fulfill({ json: { id: bonusId, seed: bonusSeed, kind: 'ranked', upgrades: noUpgrades } });
     }
-    if (url.pathname.endsWith('/bonusfinish')) {
+    if (url.pathname.endsWith('/finish')) {
       const body = route.request().postDataJSON();
       expect(body.id).toBe(bonusId);
       const replay = replayRanked(bonusSeed, dictionary, validateReplay(body.events), undefined, true);
       expect(replay.score).toBeGreaterThan(0); // the drag only scores on the server's bowl
       verified = replay.score;
       const points = Math.floor(replay.score * 1.1);
-      return route.fulfill({ json: { id: bonusId, kind: 'practice', score: replay.score, points, multiplier: 1.1, streak: 3, lifetime: 9990 + points,
-        croutons: 3, balance: 3 } });
+      return route.fulfill({ json: counted(bonusId, 'ranked', replay.score, { points, multiplier: 1.1, streak: 3, today: 8200 + points, todayGames: 4,
+        lifetime: 9990 + points, croutons: 3, balance: 3, best: 5000, newBest: false }) });
     }
-    // Today's Daily is already used up, so the main button serves a kitchen bowl.
-    if (url.pathname.endsWith('/start')) return route.fulfill({ status: 409, json: { code: 'attempt', error: 'Already started' } });
     if (url.pathname.endsWith('/leaderboard')) return route.fulfill({ json: { rows: [], more: false } });
     if (url.pathname.endsWith('/profile')) return route.fulfill({ json: {
-      username: 'me', registered: false, games: 2, words: 3, best: verified, division: null, rating: null, admin: false, history: [],
-      points: 9990 + Math.floor(verified * 1.1), kitchen,
+      username: 'me', registered: false, games: 2, words: 3, best: verified, admin: false, history: [],
+      points: 9990 + Math.floor(verified * 1.1), today: 8200, kitchen,
     } });
     if (url.pathname.endsWith('/buy')) {
       expect(route.request().postDataJSON()).toEqual({ upgrade: 'golden' });
@@ -531,7 +607,7 @@ test('practice bowls come from the server and earn verified lifetime points', as
     if (url.pathname.endsWith('/around')) {
       const rows = [[1, 'chef_mo', 912000], [2, 'ladle_lord', 640000], [3, 'brothy', 410500],
         [40, 'kale_yeah', 10400], [41, 'umami_ok', 10210], [42, 'me', 10056], [43, 'pastaqueen', 9900], [44, 'noodle', 8700]]
-        .map(([rank, username, value]) => ({ rank, pos: rank, username, value, points: value, me: username === 'me' }));
+        .map(([rank, username, value]) => ({ rank, pos: rank, username, value, me: username === 'me' }));
       return route.fulfill({ json: { place: 42, players: 180, value: 10056, rows } });
     }
     if (url.pathname.endsWith('/share-run')) {
@@ -555,11 +631,9 @@ test('practice bowls come from the server and earn verified lifetime points', as
     return route.fulfill({ status: 503, json: { code: 'unavailable', error: 'Offline' } });
   });
   await page.goto('/');
-  const start = page.getByRole('button', { name: 'Start cooking' });
-  await expect(start).toBeEnabled();
-  await start.evaluate((button: HTMLButtonElement) => button.click());
+  await pick(page, 'Ranked');
   await expect(page.locator('.game .bowl-wrap canvas')).toBeVisible();
-  await expect(page.locator('.game .bowl-status')).toHaveText('Casual bowl');
+  await expect(page.locator('.game .bowl-status')).toHaveText('Ranked');
   await page.clock.runFor(1400);
   await dragFirstWord(page, bonusSeed);
   await page.setViewportSize({ width: 1536, height: 740 });
@@ -579,9 +653,10 @@ test('practice bowls come from the server and earn verified lifetime points', as
   await page.clock.runFor(1500);
   await expect(page.getByText(`+${Math.floor(verified * 1.1).toLocaleString()}`, { exact: false })).toBeVisible();
   await expect(page.getByText('×1.1 streak bonus')).toBeVisible();
-  await expect(page.getByText(/lifetime/i)).toHaveCount(1); // said once, as the panel's title
+  await expect(page.locator('.totals')).toContainText((8200 + Math.floor(verified * 1.1)).toLocaleString());
+  await expect(page.locator('.totals')).toContainText((9990 + Math.floor(verified * 1.1)).toLocaleString());
   await expect(page.getByText('Prep Cook')).toHaveCount(0); // ranks live on the Account tab only
-  const ladder = page.getByRole('list', { name: 'Lifetime leaderboard around you' });
+  const ladder = page.getByRole('list', { name: 'Today’s leaderboard around you' });
   await expect(ladder.locator('li.me')).toContainText('You');
   await expect(page.getByText('#42', { exact: true })).toBeVisible();
   // Croutons pour into the jar; a tap skips to the total.
@@ -594,7 +669,7 @@ test('practice bowls come from the server and earn verified lifetime points', as
   await reward.click();
   await expect(reward.locator('.crouton-gain')).toContainText('+3');
   await page.clock.runFor(2000);
-  await page.screenshot({ path: 'test-results/practice-points.png' });
+  await page.screenshot({ path: 'test-results/ranked-points.png' });
   const orders = page.locator('.orders-fulfilled');
   await expect(orders).toContainText('Orders fulfilled');
   await expect(orders.locator('.count')).toHaveText('0');

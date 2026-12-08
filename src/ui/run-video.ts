@@ -1,4 +1,5 @@
 import { PAL } from '../render/palette';
+import { drawSplitTimer } from './SplitTimer';
 
 const fps = 24;
 const formats = ['video/mp4;codecs=avc1.42001f', 'video/mp4', 'video/webm;codecs=vp8', 'video/webm'];
@@ -9,9 +10,9 @@ export type RunVideo = Promise<File | null>;
 
 /**
  * Record the same bowl pixels the player sees, without a soundtrack. The only thing added is the site address,
- * in small white text in the strip under the bowl's rim.
+ * in small white text in the strip under the bowl's rim, and a speedrun's timer (in ms) in the bottom left corner.
  */
-export function recordRun(bowl: HTMLCanvasElement) {
+export function recordRun(bowl: HTMLCanvasElement, runTime?: () => number) {
   const canvas = document.createElement('canvas');
   if (typeof MediaRecorder === 'undefined' || !canvas.captureStream) return;
   let stream: MediaStream | undefined;
@@ -33,6 +34,7 @@ export function recordRun(bowl: HTMLCanvasElement) {
       for (const [dx, dy] of [[1, 1], [-1, 1], [1, -1], [-1, -1]]) ctx.fillText(WATERMARK, 192 + dx, 379 + dy);
       ctx.fillStyle = '#ffffff';
       ctx.fillText(WATERMARK, 192, 379);
+      if (runTime) drawSplitTimer(ctx, runTime(), 4, 380, 31);
     };
     draw();
     stream = canvas.captureStream(fps);

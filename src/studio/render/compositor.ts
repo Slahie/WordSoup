@@ -1,4 +1,3 @@
-import { bowlNumber, easternDateKey, formatBowlNumber } from '../../game/daily';
 import type { Dictionary } from '../../game/dictionary';
 import { bindSessionEffects, rarityName } from '../../game/engine';
 import { BUFFER_SIZE, comboMultiplier } from '../../game/rules';
@@ -14,7 +13,7 @@ import { VERTICAL_MARK_BELOW, worldToCss, type Box, type GameLayout } from './la
 // Builds each recording frame from the real game renderers: the kitchen
 // (renderKitchen), the soup (SoupRenderer, driven by the replayed session and
 // its real session effects), the HUD, a cursor, and the end card. The footage
-// looks like an ordinary screen recording of a practice game: no zoom, no
+// looks like an ordinary screen recording of a normal game: no zoom, no
 // labels, a standard mouse pointer. The one thing added is the site address
 // (WATERMARK), small, so viewers on social media know where to play. Developer
 // UI (including the live view's "automated gameplay" tag) never touches this
@@ -57,8 +56,6 @@ export class Compositor {
   private kitchen: HTMLCanvasElement;
   private off: () => void;
   private t = 0;
-  /** Bot bowls use random seeds, like practice: the end card is titled the way a practice game's results are. */
-  private bowl = bowlNumber(easternDateKey());
   readonly width: number;
   readonly height: number;
 
@@ -125,7 +122,7 @@ export class Compositor {
     const rec = this.replay.record;
     const cardF = rec.endFrame + Math.round(RESULTS_DELAY_SECONDS * FPS);
     const card = rec.endFrame >= 0 && f >= cardF ? (f - cardF) / FPS : -1;
-    if (card >= 0 && !o.noCard) drawEndCard(g, rec.summary, card, this.bowl, L.view, L.band ? L.band.y + 40 : 196);
+    if (card >= 0 && !o.noCard) drawEndCard(g, rec.summary, card, L.view, L.band ? L.band.y + 40 : 196);
     g.setTransform(dpr, 0, 0, dpr, 0, 0);
     if (o.hook) {
       if (L.caption) drawCaptionHook(g, o.hook, L.caption);
@@ -212,12 +209,12 @@ function scanlines(g: CanvasRenderingContext2D, x: number, y: number, w: number,
 }
 
 /**
- * Results card at the end of a round, in the style of the results screen, titled as a casual game
- * ("CASUAL BOWL #n"). Every number is the real summary; nothing about the player (personal
+ * Results card at the end of a round, in the style of the results screen but titled with the
+ * game's name, since a bot's game is never ranked. Every number is the real summary; nothing about the player (personal
  * best, streak) is shown, since the bot has none.
  */
 function drawEndCard(
-  g: CanvasRenderingContext2D, s: import('../../game/session').RunSummary, d: number, bowl: number, view: { w: number; h: number }, top: number,
+  g: CanvasRenderingContext2D, s: import('../../game/session').RunSummary, d: number, view: { w: number; h: number }, top: number,
 ): void {
   const fade = Math.min(1, Math.floor((d / END_CARD_FADE) * 3) / 3);
   g.globalAlpha = fade;
@@ -225,7 +222,7 @@ function drawEndCard(
   g.fillRect(0, 0, view.w, view.h);
   const cx = view.w / 2;
   let y = top;
-  rawText(g, `CASUAL BOWL ${formatBowlNumber(bowl)}`, cx, y, `14px ${PIXEL}`, 'center', C.pasta, [[2, 2]], 0);
+  rawText(g, 'WORD SOUP', cx, y, `14px ${PIXEL}`, 'center', C.pasta, [[2, 2]], 0);
   y += 108;
   const k = Math.min(1, d / 1.5);
   const shown = Math.round(s.score * (1 - Math.pow(1 - k, 3)));

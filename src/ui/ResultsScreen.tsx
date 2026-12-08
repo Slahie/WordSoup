@@ -1,46 +1,42 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { audio } from '../audio/audio';
-import { formatBowlNumber, formatCountdown, secondsUntilNextBowl } from '../game/daily';
+import { formatCountdown, secondsUntilNextBowl } from '../game/daily';
 import { rarityName } from '../game/engine';
-import type { RunSummary } from '../game/session';
-import { ApiError, sendPending, type BonusTicket, type RankedResult, type Ticket } from '../online/client';
 import type { ReplayEvent } from '../game/ranked';
-import { noteLifetime, refreshMe, useMe } from '../online/me';
-import { onlineEnabled } from '../online/client';
-import { AwardLine, PointsPanel, useBonusClaim } from './PointsPanel';
-import { PlacementLadder, usePlacement } from './PlacementLadder';
-import { Loader, Spinner, useReveal } from './Loader';
+import { LETTER_COUNT } from '../game/rules';
+import type { RunSummary } from '../game/session';
+import { SPEEDRUN_RANKED_SECONDS, fmtRun } from '../game/speedrun';
 import { showPostGameAd } from '../online/ads';
-import type { DailyRecord, RecordOutcome } from '../store/progress';
+import { onlineEnabled, type BowlTicket } from '../online/client';
+import { refreshMe, useMe } from '../online/me';
+import { bestScore, bestTime } from '../store/progress';
 import { useSettings } from '../store/settings';
 import { useNow, type Viewport } from './hooks';
 import type { SceneLayout } from './Kitchen';
+import { CroutonReward } from './KitchenUi';
+import { Loader, Spinner, useReveal } from './Loader';
 import { OrdersFulfilled } from './OrderTicket';
-import { makeShareCard, shareImage, shareText, type ShareInfo } from './share';
+import { PointsPanel, useBowlClaim } from './PointsPanel';
+import { ResultAds } from './ResultAds';
 import { RunShare } from './RunShare';
 import type { RunVideo } from './run-video';
+import { makeShareCard, shareImage, shareText, type ShareInfo } from './share';
+import { SplitTimer } from './SplitTimer';
 import { rectOf } from './TitleScreen';
-import { ResultAds } from './ResultAds';
-import { CroutonReward } from './KitchenUi';
 
 interface Props {
   vp: Viewport;
-  mode: 'daily' | 'practice';
-  bowl: number;
+  kind: 'ranked' | 'speedrun';
   summary: RunSummary;
-  outcome: RecordOutcome | null;
-  official: DailyRecord | null;
-  streak: number;
-  best: number;
-  fresh: boolean; // just played (animate the reveal)
+  /** The best score or time on this device. */
+  localBest: boolean;
   scale: number;
-  ticket?: Ticket;
-  rankingNote?: string;
-  onPractice: () => void;
-  starting: boolean;
-  bonus?: BonusTicket;
+  /** The server's ticket and the replay to check, when this game can count. */
+  ticket?: BowlTicket;
   events?: ReplayEvent[];
   video?: RunVideo;
+  onAgain: () => void;
+  starting: boolean;
   onLeaderboard: () => void;
   /** Opens the account dialog; `name` jumps straight to the username field. */
   onAccount: (focus?: 'name') => void;
@@ -63,68 +59,39 @@ function Row({ k, v, gold }: { k: string; v: string; gold?: boolean }) {
 export function ResultsScreen(p: Props) {
   const settings = useSettings();
   const s = p.summary;
+  const speedrun = p.kind === 'speedrun';
   const colRef = useRef<HTMLDivElement>(null);
-  const [shown, setShown] = useState(p.fresh ? 0 : s.score);
+  const [shown, setShown] = useState(0);
   const [card, setCard] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const [rank, setRank] = useState<RankedResult | null>(null);
-  const [rankError, setRankError] = useState('');
-  const [rankRetry, setRankRetry] = useState(false);
-  const verifying = useRef(false);
   const [leaving, setLeaving] = useState(false);
   const [meChecked, setMeChecked] = useState(false);
   useNow(1000);
 
-  const practice = p.mode === 'practice';
-  const points = useBonusClaim(p.bonus, p.events);
-  // Croutons come with the verified award, from the Daily's ranking or an extra bowl's points.
-  const award = rank ?? (points.claim.state === 'done' ? points.claim.award : null);
-  const placement = usePlacement('daily', rank !== null);
+  const countable = !speedrun || (!!s.time && s.time < SPEEDRUN_RANKED_SECONDS * 1000);
+  const bowl = useBowlClaim(countable ? p.ticket : undefined, p.events, speedrun);
+  const result = bowl.claim.state === 'done' ? bowl.claim.result : null;
   // Everything that comes from the server is gathered first, so the results appear in one piece.
-  const settled = points.settled && (!p.ticket || (rank ? placement.done : Boolean(rankError)));
-  const open = useReveal(settled && meChecked, p.fresh);
-  // Asked after the award, so the profile already counts this bowl.
+  const open = useReveal(bowl.settled && meChecked, true);
+  // Asked after the result is counted, so the profile already includes this bowl.
   useEffect(() => {
-    if (!settled && !open) return;
+    if (!bowl.settled && !open) return;
     let active = true;
     void refreshMe().then(() => { if (active) setMeChecked(true); });
     return () => { active = false; };
-  }, [settled, open]);
-  const newBest = Boolean(rank?.newBest || p.outcome?.newBest) && s.score > 0;
-  const top = rank ? Math.ceil(rank.rank * 100 / rank.players) : null;
-  // The server's streak (verified ranked days) once it is known; this device's count until then.
-  const streak = rank?.streak ?? p.streak;
-  // A ranked daily still being verified is not "unranked"; one that failed or was never ranked is.
-  const unranked = !rank && (!p.ticket || (Boolean(rankError) && !rankRetry));
-  const info: ShareInfo = { bowl: p.bowl, summary: rank ? { ...s, score: rank.score } : s,
-    streak, practice, unranked, percentile: top !== null && rank && rank.players >= 20 ? 100 - top : null,
-    rank: rank ? { place: rank.rank, players: rank.players } : null };
+  }, [bowl.settled, open]);
+  const firstToday = result?.todayGames === 1; // ads come after the day's first game only
+  const newBest = (result?.newBest ?? p.localBest) && (speedrun || s.score > 0);
+  const best = result?.best ?? (speedrun ? bestTime() : bestScore());
+  const score = result?.score ?? s.score;
+  const place = bowl.placement.view;
+  const info: ShareInfo = { speedrun, summary: { ...s, score }, streak: result?.streak ?? 0, newBest,
+    rank: place ? { place: place.place, players: place.players } : null };
 
-  const verify = useCallback(async () => {
-    if (!p.ticket || verifying.current) return;
-    verifying.current = true;
-    setRankError('');
-    try {
-      const result = await sendPending(p.ticket.id);
-      if (result.lifetime != null) noteLifetime(result.lifetime, result.balance);
-      setRank(result);
-    } catch (error) {
-      setRankRetry(!(error instanceof ApiError) || !['replay', 'closed', 'ticket', 'pending'].includes(error.code));
-      setRankError(error instanceof ApiError ? error.message : 'Connection interrupted. Your replay is saved for retry.');
-    } finally { verifying.current = false; }
-  }, [p.ticket]);
-
+  // The score counts up with a soft tick. A run's time is the headline from the start.
   useEffect(() => {
-    if (!p.ticket || rank) return;
-    const retry = () => { void verify(); };
-    retry();
-    window.addEventListener('online', retry);
-    return () => window.removeEventListener('online', retry);
-  }, [p.ticket, rank, verify]);
-
-  // Score count-up, with a soft tick as it climbs.
-  useEffect(() => {
-    if (!p.fresh || !open) return;
+    if (!open) return;
+    if (speedrun) { if (s.time) audio.reveal(); return; }
     const dur = settings.reducedMotion ? 400 : 1500;
     const t0 = performance.now();
     let raf = 0, lastTick = 0;
@@ -141,7 +108,7 @@ export function ResultsScreen(p: Props) {
     };
     raf = requestAnimationFrame(step);
     return () => cancelAnimationFrame(raf);
-  }, [p.fresh, open, s.score, settings.reducedMotion]);
+  }, [open, speedrun, s.time, s.score, settings.reducedMotion]);
 
   useLayoutEffect(() => {
     p.onLayout({ bowl: null, scale: p.scale, keepOut: colRef.current ? [rectOf(colRef.current)] : [] });
@@ -151,87 +118,79 @@ export function ResultsScreen(p: Props) {
     if (card) URL.revokeObjectURL(card);
   }, [card]);
 
-  const words = [...s.words].sort((a, b) => b.points - a.points);
-  const unfinished = !!p.official?.unfinished && !practice;
+  // Ranked lists the best words first; a speedrun lists its splits.
+  const words = speedrun ? s.words : [...s.words].sort((a, b) => b.points - a.points);
+  const extraLetters = s.words.reduce((n, w) => n + w.word.length, 0) - LETTER_COUNT;
   const leave = async (next: () => void) => {
     if (leaving) return;
     setLeaving(true);
-    if (p.fresh && rank) await showPostGameAd();
+    if (firstToday) await showPostGameAd();
+    setLeaving(false);
     next();
   };
+  const idle = speedrun && !s.time ? 'Out of time! Empty the bowl to get on the board.'
+    : speedrun && !countable ? `The leaderboard takes runs under ${SPEEDRUN_RANKED_SECONDS / 60} minutes. You’ll get there!`
+    : `You played offline, so this ${speedrun ? 'run' : 'game'} isn’t on the leaderboard.`;
 
   if (!open) {
-    return <div className="screen results results-loading"><div className="panel" ref={colRef}><Loader label="Tasting your soup…" /></div></div>;
+    return <div className="screen results results-loading"><div className="panel" ref={colRef}><Loader label={speedrun ? 'Checking your run…' : 'Tasting your soup…'} /></div></div>;
   }
   return (
     <div className="screen results">
       <div className="col reveal" ref={colRef}>
-        <h1>
-          {practice ? 'CASUAL BOWL' : `THE DAILY BOWL ${formatBowlNumber(p.bowl)}`}
-        </h1>
+        <h1>{speedrun ? 'SPEEDRUN' : 'RANKED'}</h1>
 
         <div className="score-big">
-          <span className="num" aria-label={`${s.score} points`}>
-            {shown.toLocaleString()}
-          </span>
-          <span className="label">{newBest ? 'NEW PERSONAL BEST!' : 'POINTS'}</span>
+          {speedrun && s.time ? <SplitTimer ms={s.time} size={Math.min(84, p.vp.w * 0.2)} />
+            : <span className="num" aria-label={speedrun ? undefined : `${s.score} points`}>{speedrun ? 'TIME’S UP' : shown.toLocaleString()}</span>}
+          <span className="label">{newBest ? 'NEW PERSONAL BEST!' : !speedrun ? 'POINTS' : s.time ? 'YOUR TIME' : 'NO TIME'}</span>
         </div>
 
-        {!!award?.croutons && award.balance != null &&
-          <CroutonReward croutons={award.croutons} balance={award.balance} fresh={p.fresh} onKitchen={p.onKitchen} />}
+        {!!result?.croutons && <CroutonReward croutons={result.croutons} balance={result.balance} fresh onKitchen={p.onKitchen} />}
 
-        {practice && p.bonus ? <PointsPanel {...points} /> : (
-        <div className={`panel rank ${rank?.newBest || rank?.climbed ? 'rank-earned' : ''}`} aria-live="polite">
-          <div className="label">Daily ranking</div>
-          {rank ? <>
-            <span className="sr-only">#{rank.rank.toLocaleString()} of {rank.players.toLocaleString()}</span>
-            <PlacementLadder period="daily" view={placement.view} known={{ place: rank.rank, players: rank.players }} />
-            {rank.climbed > 0 && <p>You climbed {rank.climbed.toLocaleString()} all-time positions.</p>}
-            {rank.score !== s.score && <p>Verified score {rank.score.toLocaleString()}</p>}
-            {rank.points != null && rank.multiplier != null &&
-              <AwardLine award={{ points: rank.points, multiplier: rank.multiplier }} unit="lifetime points" />}
-          </> : p.ticket ? <>
-            {rankError ? <p>{rankError}</p> : <Loader label="Checking your score…" />}
-            {rankError && rankRetry && <button className="btn" onClick={() => { void verify(); }}>Retry verification</button>}
-          </> : <p>{p.rankingNote || (unfinished ? 'This bowl was left unfinished.' : practice
-            ? 'Casual bowl · Not on the leaderboard.' : p.fresh ? 'Casual score · Saved on this device.' :
-              'Score saved on this device. Ranked history is available in Account.')}</p>}
-          <button className="btn" onClick={p.onLeaderboard}>Leaderboard</button>
-        </div>
-        )}
+        <PointsPanel {...bowl} speedrun={speedrun} idle={idle} onLeaderboard={p.onLeaderboard} />
 
         {meChecked && <SaveScore onAccount={p.onAccount} />}
 
         {s.orders && <OrdersFulfilled words={s.orders} />}
 
         <div className="panel table">
+          {!newBest && !!best && <Row k="Personal best" v={speedrun ? fmtRun(best) : best.toLocaleString()} />}
           <Row k="Words served" v={String(s.words.length)} />
           <Row k="Longest word" v={s.longest ? `${s.longest.toUpperCase()} (${s.longest.length})` : '—'} />
-          <Row k="Rarest word" v={s.rarest ? `${s.rarest.word.toUpperCase()} · ${rarityName(s.rarest.tier)}` : '—'} gold={!!s.rarest && s.rarest.tier >= 2} />
-          <Row k="Highest heat" v={`×${s.maxCombo.toFixed(1)}`} />
-          {!newBest && <Row k={rank ? 'Ranked personal best' : 'Local personal best'} v={(rank?.best ?? p.best).toLocaleString()} />}
-          <Row k="Daily streak" v={`${streak} DAY${streak === 1 ? '' : 'S'}`} />
-          {practice && p.official && <Row k="Official score today" v={p.official.summary.score.toLocaleString()} />}
+          {speedrun ? s.time && <Row k="Extra letters" v={String(extraLetters)} /> : <>
+            <Row k="Rarest word" v={s.rarest ? `${s.rarest.word.toUpperCase()} · ${rarityName(s.rarest.tier)}` : '—'} gold={!!s.rarest && s.rarest.tier >= 2} />
+            <Row k="Highest heat" v={`×${s.maxCombo.toFixed(1)}`} />
+          </>}
+          {!!result && <Row k="Daily streak" v={`${result.streak} DAY${result.streak === 1 ? '' : 'S'}`} />}
         </div>
 
         {words.length > 0 && (
           <div className="panel">
             <div className="label" style={{ marginBottom: 10 }}>
-              Your words
+              {speedrun ? 'Your splits' : 'Your words'}
             </div>
             <div className="words">
               {words.map((w) => (
-                <div key={w.word} className={`t${w.tier}`}>
+                <div key={w.word} className={speedrun ? 't0' : `t${w.tier}`}>
                   <span>
                     {w.word}
                   </span>
-                  <span>{w.points}</span>
+                  <span>{speedrun ? fmtRun(Math.round(w.t * 1000)) : w.points}</span>
                 </div>
               ))}
             </div>
           </div>
         )}
 
+        <div className="buttons">
+          <button className="btn btn-primary" disabled={leaving || p.starting} onClick={() => { void leave(p.onAgain); }}>
+            {p.starting ? <><Spinner /> Serving…</> : speedrun ? 'New run' : 'Play again'}
+          </button>
+          <button className="btn" disabled={leaving} onClick={() => { void leave(p.onMenu); }}>
+            Menu
+          </button>
+        </div>
         <div className="buttons">
           <RunShare video={p.video} resultText={shareText(info)} />
           <button
@@ -254,18 +213,10 @@ export function ResultsScreen(p: Props) {
           </button>
         </div>
         {card && <img className="share-preview" src={card} alt="Your Word Soup share card" />}
-        <div className="buttons">
-          <button className="btn" disabled={leaving || p.starting} onClick={() => { void leave(p.onPractice); }}>
-            {p.starting ? <><Spinner /> Serving…</> : 'Play again'}
-          </button>
-          <button className="btn" disabled={leaving} onClick={() => { void leave(p.onMenu); }}>
-            Menu
-          </button>
-        </div>
         <p className="center-note">
-          NEXT BOWL IN {formatCountdown(secondsUntilNextBowl())}
+          DAILY BOARD RESETS IN {formatCountdown(secondsUntilNextBowl())}
         </p>
-        {rank && p.fresh && <ResultAds />}
+        {firstToday && <ResultAds />}
       </div>
     </div>
   );

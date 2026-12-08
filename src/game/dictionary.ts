@@ -4,6 +4,7 @@ import { DICTIONARY_FILE } from './rules';
 export class Dictionary {
   private tiers = new Map<string, number>();
   starterWords: string[] = [];
+  private everydayWords: string[] | undefined;
 
   static parse(text: string): Dictionary {
     const dict = new Dictionary();
@@ -31,6 +32,11 @@ export class Dictionary {
 
   get size(): number {
     return this.tiers.size;
+  }
+
+  /** Common words of 3 to 6 letters. */
+  get everyday(): readonly string[] {
+    return this.everydayWords ??= [...this.tiers].flatMap(([word, tier]) => (tier === 0 && word.length <= 6 ? [word] : []));
   }
 
   has(word: string): boolean {

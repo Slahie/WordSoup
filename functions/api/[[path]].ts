@@ -1,5 +1,5 @@
 import blockedNames from '../../scripts/blocklist.txt';
-import { ROUTES, makeApi } from '../../server/api';
+import { PERIODS, ROUTES, makeApi } from '../../server/api';
 import { easternDateKey } from '../../src/game/daily';
 import { DICTIONARY_FILE } from '../../src/game/rules';
 
@@ -10,7 +10,7 @@ interface Env {
   /**
    * Direct mode: with both secrets set, this Function verifies replays itself instead of forwarding to
    * the Supabase verifier. Requires Workers Paid (a replay needs ~0.5 s of CPU; Free allows 10 ms).
-   * The seed secret must equal the verifier's, or the daily board changes.
+   * The seed secret must equal the verifier's, or 1v1 bowls signed by one are refused by the other.
    */
   WORDSOUP_SERVICE_KEY?: string;
   WORDSOUP_SEED_SECRET?: string;
@@ -61,12 +61,12 @@ export async function onRequest({ request, env, waitUntil }: {
   if (publicBoard) {
     const period = url.searchParams.get('period') ?? 'daily';
     const page = Number(url.searchParams.get('page') ?? 0);
-    if (!['daily', 'weekly', 'all', 'skill', 'points'].includes(period) || !Number.isInteger(page) || page < 0 || page > 24) {
+    if (!PERIODS.includes(period) || !Number.isInteger(page) || page < 0 || page > 24) {
       return error(400, 'params', 'Invalid leaderboard page.');
     }
     cacheUrl.searchParams.set('period', period);
     cacheUrl.searchParams.set('page', String(page));
-    // Keyed by Eastern day so yesterday's daily and weekly boards stop being served right at midnight.
+    // Keyed by Eastern day so yesterday’s daily boards stop being served right at midnight.
     cacheUrl.searchParams.set('day', easternDateKey());
     const hit = await cache?.match(cacheUrl.href);
     if (hit) return hit;

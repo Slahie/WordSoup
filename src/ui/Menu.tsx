@@ -136,9 +136,14 @@ function Help() {
         <b>THE SOUP HEATS UP</b> from SIMMER to BOIL to a ROLLING BOIL, and the letters move faster.
       </p>
       <p>
-        <b>ORDERS</b> In casual and 1v1 games, a ticket asks for a word. Serve it to double your points for {DOUBLE_SECONDS} seconds.
+        <b>ORDERS</b> A ticket asks for a word. Serve it to double your points for {DOUBLE_SECONDS} seconds.
       </p>
-      <p>Everyone gets the same Daily Bowl. Your first game each day is ranked. Every game after that is casual.</p>
+      <p>
+        <b>RANKED</b> Every game you finish adds to your total for today and for life.
+      </p>
+      <p>
+        <b>SPEEDRUN</b> Empty the whole bowl as fast as you can. No new letters come in, the clock can’t be paused, and you get unlimited tries. Extra letters drop in if you get stuck.
+      </p>
     </div>
   );
 }

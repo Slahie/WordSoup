@@ -11,42 +11,45 @@ export const onlineEnabled = Boolean(url && key);
 let client: Promise<SupabaseClient> | undefined;
 let guest: Promise<Session> | undefined;
 
-export interface Ticket { id: string; seed: number; day: string; rules: number; player: string }
-/** Lifetime points (and croutons) awarded for one verified bowl. */
-export interface Award { points: number; multiplier: number; streak: number; lifetime: number; croutons?: number; balance?: number }
+/** Solo bowls for points, 1v1 bowls, and races to an empty bowl. */
+export type Kind = 'ranked' | 'versus' | 'speedrun';
 /** A player's croutons and kitchen upgrade levels. */
 export interface KitchenState { croutons: number; earned: number; levels: Upgrades }
-export interface RankedResult extends Partial<Award> {
-  id: string; score: number; rank: number; players: number; newBest: boolean; best: number; climbed: number;
-}
-/** An extra bowl. Without an id it is still a fresh bowl, it just earns no points (daily allowance used). */
-export interface BonusTicket {
-  id: string | null; seed: number; sig?: string; kind: 'practice' | 'versus'; remaining: number; cap: number; player: string;
+/** A bowl issued by the server. Without an id (a 1v1 bowl already played) it can't be counted again. */
+export interface BowlTicket {
+  id: string | null; seed: number; sig?: string; kind: Kind; player: string;
   /** Kitchen upgrade levels the server will replay this bowl with. */
   upgrades: Upgrades;
 }
-export interface BonusResult extends Award { id: string; kind: 'practice' | 'versus'; score: number }
-export type Period = 'daily' | 'weekly' | 'all' | 'skill' | 'points';
+/** What a verified bowl earned, and the totals it brought the player to. */
+export interface BowlResult {
+  id: string; kind: Kind; score: number; points: number; multiplier: number; streak: number;
+  today: number; todayGames: number; lifetime: number; croutons: number; balance: number;
+  /** Best single score, or the fastest time in ms for a speedrun. */
+  best: number; newBest: boolean; time?: number;
+}
+/** Point totals for the day and for life, then the fastest speedruns of the day and of all time (values in ms). */
+export type Period = 'daily' | 'points' | 'speed' | 'speed-all';
 export interface Board {
-  rows: { rank: number; username: string; value: number; division: string | null; points?: number }[];
+  rows: { rank: number; username: string; value: number }[];
   more: boolean;
 }
 export interface PlayerProfile {
-  username: string; registered: boolean; rating: number | null; division: string | null;
-  best: number; games: number; words: number; admin: boolean;
-  points?: number; pointGames?: number; streak?: number; multiplier?: number;
-  bonusToday?: { practice: number; versus: number };
+  username: string; registered: boolean; admin: boolean;
+  points?: number; today?: number; best: number; bestTime?: number | null; games: number; words: number;
+  streak?: number; multiplier?: number;
   kitchen?: KitchenState;
-  history: { day: string; score: number; points?: number | null; summary: { wordCount: number; longest: string; maxCombo: number } }[];
+  history: { day: string; points: number; games: number }[];
 }
-/** What stopped a ranked bowl from counting. */
-export type LeaveReason = 'quit' | 'paused' | 'hidden' | 'closed';
+/** How a player left a ranked bowl before it ended. */
+export type LeaveReason = 'quit' | 'hidden' | 'closed';
 export interface AdminReport {
   dau: number; mau: number; totalBowls?: number; newPlayers: number; returning: number; started: number; completed: number;
+  speedStarted?: number; speedCompleted?: number;
   averageDuration: number | null; conversion: number | null; retention: Record<string, number> | null;
   sources: Record<string, number>; scores: Record<string, number>; errors: Record<string, number>;
-  unfinished?: { reason: LeaveReason | 'check' | 'unknown'; from: number | null; total: number }[];
-  flags: { id: string; day: string; username: string; score: number | null; flag: string; status: string }[];
+  unfinished?: { reason: LeaveReason | 'paused' | 'check' | 'unknown'; from: number | null; total: number }[];
+  flags: { id: string; day: string; username: string; score: number | null; time?: number | null; flag: string; status: string }[];
 }
 
 export class ApiError extends Error {
@@ -93,7 +96,7 @@ async function api<T>(route: string, options: { session?: Session; body?: object
   const headers: Record<string, string> = {};
   if (options.session) headers.Authorization = `Bearer ${options.session.access_token}`;
   if (options.body) headers['Content-Type'] = 'application/json';
-  const timeout = AbortSignal.timeout(options.body && (route === 'finish' || route === 'bonusfinish') ? 24_000 : 8500);
+  const timeout = AbortSignal.timeout(options.body && route === 'finish' ? 24_000 : 8500);
   const response = await fetch(`/api/${route}`, {
     method: options.body ? 'POST' : 'GET', headers, body: options.body ? JSON.stringify(options.body) : undefined,
     signal: options.signal ? AbortSignal.any([options.signal, timeout]) : timeout,
@@ -144,59 +147,30 @@ function trafficSource() {
   return 'referral';
 }
 
-export async function startRanked(signal: AbortSignal): Promise<Ticket> {
+let playToken = '';
+
+/** Asks for a fresh bowl. A 1v1 guest passes the host's signed seed. */
+export async function startBowl(kind: Kind, signal?: AbortSignal, shared?: { seed: number; sig: string }): Promise<BowlTicket> {
   if (!onlineEnabled || !navigator.onLine) throw new ApiError(503, 'offline', 'Online play is unavailable.');
-  // The probe is only needed before creating a new auth identity.
   const existing = await currentSession();
+  // Before creating a new auth identity, make sure the game server answers.
   if (!existing) await api<Board>('leaderboard?period=daily&page=0', { signal });
-  signal.throwIfAborted();
-  const session = existing ?? await ensureGuest();
-  signal.throwIfAborted();
-  // One key per start until a ticket arrives. If the response is lost after the server issued the run,
-  // resending the same key returns that unplayed ticket instead of "already started" for the rest of the day.
-  startKey ??= crypto.randomUUID();
-  const body = { version: RANKED_VERSION, source: trafficSource(), key: startKey };
-  for (let attempt = 0; ; attempt++) {
-    try {
-      const ticket = await api<Omit<Ticket, 'player'>>('start', { session, signal, body });
-      startKey = undefined;
-      ticketToken = session.access_token;
-      return { ...ticket, player: session.user.id };
-    } catch (error) {
-      const transient = !(error instanceof ApiError) || (error.status >= 500 && error.code !== 'unconfigured');
-      if (attempt >= 1 || signal.aborted || !transient || !navigator.onLine) throw error;
-      await sleep(1000);
-    }
-  }
-}
-let startKey: string | undefined;
-let ticketToken = '';
-
-/** Notes why a ranked bowl stopped counting. Sent at once with the start's token: a closing page can't wait for a session lookup. */
-export function reportLeft(ticket: Ticket, reason: LeaveReason, second: number): void {
-  void fetch('/api/left', {
-    method: 'POST', keepalive: true, headers: { Authorization: `Bearer ${ticketToken}`, 'Content-Type': 'application/json' },
-    body: JSON.stringify({ id: ticket.id, reason, second }),
-  }).catch(() => { /* statistics only */ });
-}
-
-/** Ask for an extra point-earning bowl. A 1v1 guest passes the host's signed seed. */
-export async function startBonus(kind: 'practice' | 'versus', signal?: AbortSignal, shared?: { seed: number; sig: string }): Promise<BonusTicket> {
-  if (!onlineEnabled || !navigator.onLine) throw new ApiError(503, 'offline', 'Online play is unavailable.');
-  const session = await ensureGuest();
   signal?.throwIfAborted();
-  const ticket = await api<Omit<BonusTicket, 'player'>>('bonus', {
+  const session = existing ?? await ensureGuest();
+  signal?.throwIfAborted();
+  const ticket = await api<Omit<BowlTicket, 'player'>>('play', {
     session, signal, body: { version: RANKED_VERSION, kind, source: trafficSource(), ...shared },
   });
+  playToken = session.access_token;
   return { ...ticket, upgrades: cleanUpgrades(ticket.upgrades), player: session.user.id };
 }
 
-/** Submit an extra bowl's replay. Waits out the server's 90-second clock if we finish a moment early. */
-export async function finishBonus(ticket: BonusTicket, events: ReplayEvent[]): Promise<BonusResult> {
-  if (!ticket.id) throw new ApiError(409, 'cap', 'No points left today.');
-  const session = await currentSession();
-  if (!session || session.user.id !== ticket.player) throw new ApiError(409, 'pending', 'Sign in again to claim these points.');
-  return submitReplay<BonusResult>('bonusfinish', session, { id: ticket.id, version: RANKED_VERSION, events });
+/** Notes where a player left a ranked bowl. Sent at once with the start's token: a closing page can't wait for a session lookup. */
+export function reportLeft(ticket: BowlTicket, reason: LeaveReason, second: number): void {
+  void fetch('/api/left', {
+    method: 'POST', keepalive: true, headers: { Authorization: `Bearer ${playToken}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ id: ticket.id, reason, second }),
+  }).catch(() => { /* statistics only */ });
 }
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -207,13 +181,14 @@ const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
  * with jitter so that players who finished together don't all retry together. Gives up after ~100 s and
  * throws the last error; the caller's "Try again" stays available.
  */
-async function submitReplay<T>(route: 'finish' | 'bonusfinish', session: Session, body: object): Promise<T> {
+async function submitReplay(session: Session, pending: Pending): Promise<BowlResult> {
+  const body = { id: pending.id, version: RANKED_VERSION, events: pending.events };
   // Everyone who pressed Play in the same second finishes in the same second. Spread those sends.
-  await sleep(Math.random() * 2000);
+  if (pending.kind !== 'speedrun') await sleep(Math.random() * 2000);
   const deadline = Date.now() + 100_000;
   for (let attempt = 0; ; attempt++) {
     try {
-      return await api<T>(route, { session, body });
+      return await api<BowlResult>('finish', { session, body });
     } catch (error) {
       const code = error instanceof ApiError ? error.code : '';
       const transient = !(error instanceof ApiError) || error.status >= 500 || error.status === 429;
@@ -228,18 +203,20 @@ async function submitReplay<T>(route: 'finish' | 'bonusfinish', session: Session
   }
 }
 
-interface Pending { id: string; player: string; events: ReplayEvent[]; expires: number }
-const pendingKey = 'wordsoup:ranked-pending:v1';
+interface Pending { id: string; kind: Kind; player: string; events: ReplayEvent[]; expires: number }
+const pendingKey = 'wordsoup:pending:v2';
 let volatile: Pending | undefined;
 
-export function preserveResult(ticket: Ticket, events: ReplayEvent[]): void {
-  volatile = { id: ticket.id, player: ticket.player, events, expires: Date.now() + 17 * 60_000 };
+/** Keeps a finished bowl until the server has counted it, through a dropped connection or a reload. */
+export function preserveResult(ticket: BowlTicket, events: ReplayEvent[]): void {
+  if (!ticket.id) return;
+  volatile = { id: ticket.id, kind: ticket.kind, player: ticket.player, events, expires: Date.now() + 17 * 60_000 };
   try { localStorage.setItem(pendingKey, JSON.stringify(volatile)); } catch { /* retry in this tab */ }
   pendingListeners.forEach((listener) => listener());
 }
 
 const pendingListeners = new Set<() => void>();
-/** Notifies when a pending ranked result is saved or settled, so "Retry ranked result" never goes stale. */
+/** Notifies when a pending result is saved or settled, so "Retry last game" never goes stale. */
 export function onPendingChange(listener: () => void): () => void {
   pendingListeners.add(listener);
   return () => { pendingListeners.delete(listener); };
@@ -270,14 +247,12 @@ function clearPending(id: string) {
   pendingListeners.forEach((listener) => listener());
 }
 
-export async function sendPending(id?: string): Promise<RankedResult> {
+export async function sendPending(id?: string): Promise<BowlResult> {
   const pending = readPending(id);
   const session = await currentSession();
-  if (!pending || !session || pending.player !== session.user.id) throw new ApiError(409, 'pending', 'No ranked result is pending for this player.');
+  if (!pending || !session || pending.player !== session.user.id) throw new ApiError(409, 'pending', 'Sign in again to count this game.');
   try {
-    const result = await submitReplay<RankedResult>('finish', session, {
-      id: pending.id, version: RANKED_VERSION, events: pending.events,
-    });
+    const result = await submitReplay(session, pending);
     clearPending(pending.id);
     return result;
   } catch (error) {
@@ -291,9 +266,9 @@ export async function sendPending(id?: string): Promise<RankedResult> {
 export const getBoard = (period: Period, page: number) => api<Board>(`leaderboard?period=${period}&page=${page}`);
 export interface Around {
   place: number; players: number; value: number;
-  rows: { rank: number; pos: number; username: string; value: number; points: number; me: boolean }[];
+  rows: { rank: number; pos: number; username: string; value: number; me: boolean }[];
 }
-export const getAround = (session: Session, period: 'daily' | 'points') => api<Around | null>(`around?period=${period}`, { session });
+export const getAround = (session: Session, period: Period) => api<Around | null>(`around?period=${period}`, { session });
 export async function getProfile(session: Session, offset: number): Promise<PlayerProfile> {
   const profile = await api<PlayerProfile>(`profile?offset=${offset}`, { session });
   if (profile.admin) try { localStorage.setItem(internalKey, '1'); } catch { /* storage is blocked */ }

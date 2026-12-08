@@ -176,7 +176,7 @@ export function KitchenDialog({ onClose }: { onClose: () => void }) {
       </div>
       <p className="kitchen-intro">
         {!onlineEnabled ? 'Upgrades need an internet connection.'
-          : kitchen ? 'Upgrades help in every game after your Daily Bowl.'
+          : kitchen ? 'Upgrades help in every ranked game.'
           : 'Play a game to earn croutons.'}
       </p>
       {status && <p className="dialog-status" role="status">{status}</p>}

@@ -1,19 +1,19 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties } from 'react';
 import { audio, soundForEvent } from '../audio/audio';
 import type { Dictionary } from '../game/dictionary';
-import { dailySeed } from '../game/daily';
 import { HUD_GAP_RATIO, SoupEngine, bowlScale, fitGameBowl } from '../game/engine';
 import type { ReplayEvent } from '../game/ranked';
-import type { LeaveReason } from '../online/client';
+import type { Kind, LeaveReason } from '../online/client';
 import { BOWL_CX, BOWL_CY, RIM_OUTER_RADIUS, comboMultiplier } from '../game/rules';
 import { CROUTON_POINTS, croutonsSoFar, type Upgrades } from '../game/upgrades';
 import { GameSession, type RunSummary, type SessionEvent, type WordStatus } from '../game/session';
+import { fmtRun } from '../game/speedrun';
 import { PAL } from '../render/palette';
 import { FULL_BOWL_VIEW, PORTRAIT_BOWL_VIEW } from '../render/renderer';
 import { getSettings, updateSettings, useSettings } from '../store/settings';
 import type { Viewport } from './hooks';
 import {
-  COOK_BANNER, DOUBLE_BANNER, HINT_TEXT, READY_BANNER, READY_SECONDS, RESULTS_DELAY_SECONDS, TIMES_UP_BANNER, feedbackFor, fmtTime, phaseBanner,
+  CLEARED_BANNER, COOK_BANNER, DOUBLE_BANNER, HINT_TEXT, READY_BANNER, READY_SECONDS, RESCUE_BANNER, RESULTS_DELAY_SECONDS, TIMES_UP_BANNER, feedbackFor, fmtTime, phaseBanner,
   potentialParts, wordBanner, wordPopup, type BannerModel,
 } from './hudModel';
 import { Icon } from './Icon';
@@ -21,6 +21,7 @@ import type { SceneLayout } from './Kitchen';
 import { OrderTicket } from './OrderTicket';
 import { CroutonCount } from './KitchenUi';
 import { PixelArt } from './PixelArt';
+import { SplitTimer, TIMER_WIDTH, setSplitTimer } from './SplitTimer';
 import { rectOf } from './TitleScreen';
 import { recordRun, type RunVideo } from './run-video';
 
@@ -40,12 +41,13 @@ interface HudSnap {
   selecting: boolean;
   phase: number;
   served: number;
+  left: number; // letters in the bowl
 }
 
 class HudStore {
   private snap: HudSnap = {
     score: 0, seconds: 90, combo: 0, comboFrac: 0, word: '', status: 'none', tier: -1, potential: 0, goldLetters: 0, order: '', double: 0, nextCombo: 1,
-    selecting: false, phase: 0, served: 0,
+    selecting: false, phase: 0, served: 0, left: 0,
   };
   private ls = new Set<() => void>();
   constructor(private dict: Dictionary) {}
@@ -74,6 +76,7 @@ class HudStore {
       selecting: s.selecting,
       phase: s.phase,
       served: s.found.length,
+      left: s.world.bodies.length,
     };
     const cur = this.snap as unknown as Record<string, unknown>;
     if (Object.entries(next).every(([k, v]) => cur[k] === v)) return;
@@ -90,23 +93,22 @@ interface Feedback { id: number; text: string; kind: 'bad' | 'good' | 'gold' | '
 
 interface Props {
   vp: Viewport;
-  mode: 'daily' | 'practice';
-  dateKey: string;
+  kind: Kind;
   dict: Dictionary;
-  seed?: number;
-  ranked: boolean;
-  /** Record a replay so an extra bowl can earn verified lifetime points. */
-  earning?: boolean;
+  seed: number;
   /** This bowl's result pays croutons, so show them as they are earned. */
   pays?: boolean;
   /** Kitchen upgrades for this bowl, from the server's ticket. */
   upgrades?: Upgrades;
-  onStarted: (empty: RunSummary) => void;
+  /** `events` is the replay the server checks. */
   onFinish: (summary: RunSummary, events?: ReplayEvent[], video?: RunVideo) => void;
-  onQuit: (summary: RunSummary, started: boolean) => void;
-  /** A ranked bowl stopped counting, this many seconds in. */
+  onQuit: () => void;
+  /** The player left a ranked bowl, this many seconds in. They may still come back to it. */
   onLeave?: (reason: LeaveReason, second: number) => void;
   onLayout: (l: SceneLayout) => void;
+  /** Speedrun: the time to beat in ms, and a fresh run without going through the menu. */
+  best?: number | null;
+  onRestart?: () => void;
   /** Live 1v1 opponent. The clock can't be paused in a match. */
   versus?: { name: string; score: number; left: boolean };
   onScore?: (score: number, words: number) => void;
@@ -142,6 +144,27 @@ function fitSideBowl(vw: number, vh: number, dpr: number) {
 export const GAME_BOTTOM_BLOCK = 200;
 let uid = 1;
 
+/** Width of the HUD under the bowl. */
+const hudWidth = (vp: Viewport, bowl: number) => Math.min(Math.max(bowl * 0.9, 420), vp.w - 16, 600);
+/** Room for the speedrun timer in the bottom left corner, beside the HUD. */
+const timerRoom = (vp: Viewport, bowl: number) => (vp.w - hudWidth(vp, bowl)) / 2 - 36;
+const TIMER_ROOM = 120;
+/** Height kept free above the bowl for the timer in windows with no room beside the HUD. */
+const TIMER_HEADER = 110;
+
+/**
+ * Where the speedrun timer goes. With room beside the HUD (desktop, streaming) it sits big in the bottom left corner.
+ * On tall screens (phones, vertical video) it sits above the bowl on the left, where the buttons and captions that
+ * short-video apps draw over the top, right and bottom edges don't reach it.
+ */
+function timerSpot(vp: Viewport, bowl: number, top: number, preview: number) {
+  const beside = timerRoom(vp, bowl);
+  if (beside >= TIMER_ROOM) return { size: Math.round(Math.min(beside / TIMER_WIDTH, Math.max(44, Math.min(vp.h * 0.09, 96)))), style: { left: 24, bottom: 24 } };
+  const width = preview ? vp.w - preview - 28 : vp.w * 0.5;
+  const size = Math.round(Math.min(width / TIMER_WIDTH, 64, Math.max(34, (top - 66) / 1.3)));
+  return { size, style: { left: 10, top: Math.max(64, top - size * 1.15 - 8) } };
+}
+
 function drawTouchPreview(canvas: HTMLCanvasElement, engine: SoupEngine) {
   const point = engine.touchPoint;
   if (canvas.hidden !== (point === null)) canvas.hidden = point === null;
@@ -168,16 +191,15 @@ export function GameScreen(p: Props) {
   const touchPreviewRef = useRef<HTMLCanvasElement>(null);
   const rootRef = useRef<HTMLDivElement>(null);
   const wrapRef = useRef<HTMLDivElement>(null);
+  const timerRef = useRef<HTMLDivElement>(null);
   const engineRef = useRef<SoupEngine | null>(null);
-  const rankInterrupted = useRef(false);
-  const leftAt = useRef<number | null>(null);
-  const [interrupted, setInterrupted] = useState(false);
+  const speedrun = p.kind === 'speedrun';
   const hud = useMemo(() => new HudStore(p.dict), [p.dict]);
   const snap = useSyncExternalStore(hud.subscribe, hud.get);
   const [stage, setStage] = useState<'ready' | 'playing' | 'over'>('ready');
   const [paused, setPaused] = useState(false);
-  const [forfeit, setForfeit] = useState(false);
-  const [pauseWarning, setPauseWarning] = useState(false);
+  /** Asking whether to leave a game whose clock can't stop: a 1v1 match or a speedrun. */
+  const [leaving, setLeaving] = useState(false);
   const [popups, setPopups] = useState<Popup[]>([]);
   const [banner, setBanner] = useState<Banner | null>(null);
   const [feedback, setFeedback] = useState<Feedback | null>(null);
@@ -195,45 +217,57 @@ export function GameScreen(p: Props) {
   const bottomBlock = portraitTouch ? TOUCH_BOTTOM_BLOCK : GAME_BOTTOM_BLOCK;
   // Fill the screen with the broth and a strip of rim, with room for the touch preview and HUD.
   const touchWidth = Math.max(1, Math.min(p.vp.w - 8, (p.vp.h - TOUCH_HEADER - bottomBlock) / (1 + HUD_GAP_RATIO)));
-  const { device, css } = portraitTouch ? { device: touchWidth * p.vp.dpr / view.size, css: touchWidth } : gameBowlFit(p.vp);
+  let { device, css } = portraitTouch ? { device: touchWidth * p.vp.dpr / view.size, css: touchWidth } : gameBowlFit(p.vp);
+  if (speedrun && !portraitTouch && !landscape && timerRoom(p.vp, css) < TIMER_ROOM && p.vp.h - css * (1 + HUD_GAP_RATIO) - bottomBlock < TIMER_HEADER) {
+    ({ device, css } = gameBowlFit({ ...p.vp, h: p.vp.h - TIMER_HEADER }));
+  }
   // Spare height goes mostly above the bowl (over the wall), so play sits low on the counter.
   const slack = landscape ? 0 : Math.max(0, p.vp.h - css * (1 + HUD_GAP_RATIO) - bottomBlock);
   const top = Math.max(portraitTouch ? TOUCH_HEADER : 10, 10 + Math.round(slack * 0.9));
   // The preview fills the space above the bowl, between the corner buttons.
   const previewCss = Math.round(Math.min(TOUCH_PREVIEW_MAX, top - 8, p.vp.w - 136));
-  const panelW = landscape ? SIDE_PANEL : Math.min(Math.max(css * 0.9, 420), p.vp.w - 16, 600);
+  const timer = timerSpot(p.vp, css, top, portraitTouch ? previewCss : 0);
+  // Shares the space above the bowl with the timer: the preview moves right, below the sound button or beside it.
+  const previewStyle = { width: previewCss, height: previewCss,
+    ...(speedrun ? { left: 'auto', right: top - previewCss < 68 ? 60 : 4, transform: 'none' } : {}) };
+  const panelW = landscape ? SIDE_PANEL : hudWidth(p.vp, css);
 
   // The order ticket hangs by the bowl's top left where there's room, otherwise under the pause button, clear of the touch preview.
   const beside = (p.vp.w - css) / 2 - 150;
   const ticketStyle = landscape || beside < 0 ? undefined : { left: beside / 1.4, top: (top + 56) / 1.4, zoom: 1.4 };
 
-  // The first interruption is what voids the bowl. Quitting or closing straight from it (the clock hasn't moved) replaces it.
   const leave = (reason: LeaveReason) => {
-    const elapsed = engineRef.current?.session.elapsed;
-    if (!props.current.ranked || elapsed === undefined || (leftAt.current !== null && leftAt.current !== elapsed)) return;
-    leftAt.current = elapsed;
-    props.current.onLeave?.(reason, Math.min(90, Math.floor(elapsed)));
+    const s = engineRef.current?.session;
+    if (s && s.status !== 'over') props.current.onLeave?.(reason, Math.min(90, Math.floor(s.elapsed)));
   };
   const say = (text: string, kind: Feedback['kind']) => setFeedback({ id: uid++, text, kind });
   const shout = (b: BannerModel) => setBanner({ id: uid++, ...b });
 
   useEffect(() => {
-    const session = new GameSession({ mode: p.mode, seed: p.seed ?? dailySeed(p.dateKey), dict: p.dict, upgrades: p.upgrades, orders: p.mode !== 'daily' });
-    const eng = new SoupEngine(canvasRef.current!, session, getSettings, p.ranked || !!p.earning);
+    const race = p.kind === 'speedrun';
+    const session = new GameSession({ mode: 'play', seed: p.seed, dict: p.dict, upgrades: p.upgrades, orders: !race, speedrun: race });
+    const eng = new SoupEngine(canvasRef.current!, session, getSettings, true);
+    const runTime = () => Math.round(session.elapsed * 1000);
     if (isPortraitTouch(props.current.vp)) eng.setView(PORTRAIT_BOWL_VIEW);
     engineRef.current = eng;
     let recording: ReturnType<typeof recordRun>;
     let video: RunVideo | undefined;
     eng.onFrame = (s) => {
       hud.update(s);
-      if (s.status === 'playing') recording?.frame(s.paused);
+      if (timerRef.current) setSplitTimer(timerRef.current, runTime());
+      // A speedrun's video holds on its final time for a moment.
+      if (s.status === 'playing' || race) recording?.frame(s.paused);
       if (touchPreviewRef.current) drawTouchPreview(touchPreviewRef.current, eng);
     };
     const timers: number[] = [];
 
     const onEvent = (e: SessionEvent) => {
-      soundForEvent(audio, e);
-      const fb = feedbackFor(e);
+      if (race && e.type === 'end' && !session.world.bodies.length) audio.levelUp();
+      else soundForEvent(audio, e);
+      // Points and heat don't matter in a speedrun: it counts letters.
+      const fb = !race ? feedbackFor(e)
+        : e.type === 'word' ? { text: e.found.word.toUpperCase(), kind: 'good' as const }
+        : e.type === 'reject' ? feedbackFor({ ...e, comboLost: false }) : null;
       if (fb) say(fb.text, fb.kind);
       switch (e.type) {
         case 'word': {
@@ -242,7 +276,9 @@ export function GameScreen(p: Props) {
           const cx = e.removed.reduce((s, b) => s + b.rx, 0) / e.removed.length;
           const cy = e.removed.reduce((s, b) => s + b.ry, 0) / e.removed.length;
           const pos = eng.toCanvasCss(cx, cy);
-          setPopups((list) => [...list.slice(-5), { id: uid++, x: pos.x, y: pos.y, ...wordPopup(e.found, e.score) }]);
+          const popup = race ? { text: `-${e.removed.length}`, kind: 'good' as const } : wordPopup(e.found, e.score);
+          setPopups((list) => [...list.slice(-5), { id: uid++, x: pos.x, y: pos.y, ...popup }]);
+          if (race) break;
           const total = croutonsSoFar(session.score);
           const gain = total - croutonsSoFar(session.score - e.found.points);
           const to = jarRef.current?.getBoundingClientRect();
@@ -260,18 +296,20 @@ export function GameScreen(p: Props) {
         case 'double':
           shout(DOUBLE_BANNER);
           break;
+        case 'rescue':
+          shout(RESCUE_BANNER);
+          break;
         case 'phase':
           shout(phaseBanner(e.index));
           break;
         case 'end':
-          video = recording?.stop();
+          if (!race) video = recording?.stop();
           setStage('over');
-          setForfeit(false);
-          setPauseWarning(false);
-          shout(TIMES_UP_BANNER);
+          setLeaving(false);
+          shout(session.world.bodies.length ? TIMES_UP_BANNER : CLEARED_BANNER);
           timers.push(window.setTimeout(() => {
-            const trace = eng.ranked && !rankInterrupted.current && !eng.ranked.overflow ? eng.ranked.events : undefined;
-            props.current.onFinish(session.summary(), trace, video);
+            video ??= recording?.stop();
+            props.current.onFinish(session.summary(), eng.ranked!.overflow ? undefined : eng.ranked!.events, video);
           }, RESULTS_DELAY_SECONDS * 1000));
           break;
       }
@@ -284,8 +322,7 @@ export function GameScreen(p: Props) {
     shout(READY_BANNER);
     timers.push(window.setTimeout(() => {
       session.start();
-      recording = recordRun(eng.renderer.buffer);
-      props.current.onStarted(session.summary());
+      recording = recordRun(eng.renderer.buffer, race ? runTime : undefined);
       audio.countdown(true);
       audio.startMusic();
       setStage('playing');
@@ -293,19 +330,13 @@ export function GameScreen(p: Props) {
     }, READY_SECONDS * 1000));
 
     const onVis = () => {
-      if (props.current.versus) return; // a 1v1 clock keeps running
-      if (document.hidden && session.status === 'playing') {
-        if (eng.ranked) eng.ranked.cancel();
-        if (eng.ranked && props.current.ranked) {
-          rankInterrupted.current = true;
-          setInterrupted(true);
-          leave('hidden');
-        }
-        session.setPaused(true);
-        recording?.frame(true);
-        setPauseWarning(false);
-        setPaused(true);
-      }
+      if (!document.hidden || session.status !== 'playing' || p.kind === 'versus') return;
+      eng.ranked!.cancel();
+      if (race) return; // 1v1 and speedrun clocks keep running
+      leave('hidden');
+      session.setPaused(true);
+      recording?.frame(true);
+      setPaused(true);
     };
     const onClose = () => leave('closed');
     document.addEventListener('visibilitychange', onVis);
@@ -322,7 +353,7 @@ export function GameScreen(p: Props) {
       document.removeEventListener('visibilitychange', onVis);
       window.removeEventListener('pagehide', onClose);
     };
-  }, [p.mode, p.dateKey, p.dict, p.seed, p.ranked, p.earning, p.upgrades, hud]);
+  }, [p.kind, p.dict, p.seed, p.upgrades, hud]);
 
   // Heat level-up: the bowl gives a little jolt (restart the CSS animation without remounting the canvas).
   useEffect(() => {
@@ -333,14 +364,13 @@ export function GameScreen(p: Props) {
     el.classList.add('jolt');
   }, [jolt]);
 
-  // Gameplay is drag-only. The keyboard can only pause and resume.
+  // Gameplay is drag-only. The keyboard can only pause and resume, and R restarts a speedrun.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if (speedrun && stage !== 'over' && e.key.toLowerCase() === 'r' && !e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey) p.onRestart?.();
       if (e.key !== 'Escape') return;
-      if (p.versus) setForfeit((f) => !f && stage === 'playing');
-      else if (paused) resume();
-      else if (pauseWarning) setPauseWarning(false);
-      else askPause();
+      if (paused) resume();
+      else pause();
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
@@ -359,23 +389,12 @@ export function GameScreen(p: Props) {
 
   const pause = () => {
     const engine = engineRef.current;
-    const s = engine?.session;
-    if (!s || s.status !== 'playing') return;
-    // A pause ends any drag in progress; the replay records that. Only the daily ranked run is voided.
-    if (engine.ranked) engine.ranked.cancel();
-    if (engine.ranked && p.ranked) {
-      rankInterrupted.current = true;
-      setInterrupted(true);
-      leave('paused');
-    }
-    s.setPaused(true);
-    setPauseWarning(false);
+    if (engine?.session.status !== 'playing') return;
+    if (p.versus || speedrun) { setLeaving((l) => !l); return; }
+    // A pause ends any drag in progress; the replay records that.
+    engine.ranked!.cancel();
+    engine.session.setPaused(true);
     setPaused(true);
-  };
-  /** Pausing costs a ranked bowl its place, so ask first. The clock keeps running and the bowl is covered. */
-  const askPause = () => {
-    if (p.ranked && !rankInterrupted.current) setPauseWarning(stage === 'playing');
-    else pause();
   };
   const resume = () => {
     engineRef.current?.session.setPaused(false);
@@ -384,19 +403,17 @@ export function GameScreen(p: Props) {
   const quit = () => {
     const s = engineRef.current?.session;
     if (!s) return;
-    const started = s.status !== 'ready';
     leave('quit');
     s.abandon();
-    p.onQuit(s.summary(), started);
+    p.onQuit();
   };
 
   const versusText = p.versus && (p.versus.left
     ? `${p.versus.name} left · You win`
     : `VS ${p.versus.name} · ${p.versus.score.toLocaleString()}`);
   const upgraded = !!p.upgrades && Object.values(p.upgrades).some((level) => level > 0);
-  const casualStatus = upgraded ? 'Casual bowl · Upgrades on' : 'Casual bowl';
-  const bowlStatus = versusText || (p.ranked && !interrupted ? 'Ranked bowl' : casualStatus);
-  const paying = p.pays && !interrupted;
+  const bowlStatus = versusText || (speedrun ? 'Speedrun' : upgraded ? 'Ranked · Upgrades on' : 'Ranked');
+  const paying = p.pays;
   const heat = snap.combo;
   const flames = Math.min(5, heat); // a Hot Pepper takes the number past five flames
   const showWord = snap.selecting && snap.word;
@@ -408,28 +425,21 @@ export function GameScreen(p: Props) {
     <div className={`screen game ${landscape ? 'landscape' : ''}`} ref={rootRef}
       style={landscape ? undefined : { justifyContent: 'flex-start', paddingTop: top }}>
       <div className="corner left" data-keep>
-        {p.versus ? (
-          <button className="btn btn-icon" aria-label="Leave match" onClick={() => setForfeit(true)} disabled={stage !== 'playing'}>
-            <Icon name="pause" />
-          </button>
-        ) : (
-          <button className="btn btn-icon" aria-label="Pause" onClick={askPause} disabled={stage !== 'playing'}>
-            <Icon name="pause" />
-          </button>
-        )}
+        <button className="btn btn-icon" aria-label={p.versus ? 'Leave match' : speedrun ? 'Leave run' : 'Pause'} onClick={pause} disabled={stage !== 'playing'}>
+          <Icon name="pause" />
+        </button>
       </div>
       <div className="corner right" data-keep>
         <button className="btn btn-icon" aria-label={settings.muted ? 'Unmute' : 'Mute'} onClick={() => updateSettings({ muted: !settings.muted })}>
           <Icon name={settings.muted ? 'mute' : 'sound'} />
         </button>
       </div>
-      {bowlStatus && (
-        <div className={`bowl-status ${p.versus ? 'versus' : ''}`} data-keep aria-live={p.versus ? 'polite' : undefined}>
-          {bowlStatus}
-        </div>
-      )}
+      <div className={`bowl-status ${p.versus ? 'versus' : ''}`} data-keep aria-live={p.versus ? 'polite' : undefined}>
+        {bowlStatus}
+      </div>
 
-      {p.mode !== 'daily' && <OrderTicket order={snap.order} double={snap.double} shown={stage === 'playing' && !paused} style={ticketStyle} />}
+      {speedrun ? <SplitTimer ref={timerRef} ms={0} size={landscape ? 56 : timer.size} className="in-game" style={landscape ? undefined : timer.style} />
+        : <OrderTicket order={snap.order} double={snap.double} shown={stage === 'playing' && !paused} style={ticketStyle} />}
 
       <div ref={wrapRef} className={`bowl-wrap ${settings.scanlines ? 'scan' : ''}`} style={{ width: css, height: css }}>
         <canvas
@@ -441,7 +451,7 @@ export function GameScreen(p: Props) {
           aria-label="Soup bowl. Press a letter and drag across others to spell words."
         />
         {portraitTouch && <canvas ref={touchPreviewRef} className="pixel touch-preview"
-          width={TOUCH_PREVIEW_SIZE} height={TOUCH_PREVIEW_SIZE} style={{ width: previewCss, height: previewCss }} aria-hidden="true" hidden />}
+          width={TOUCH_PREVIEW_SIZE} height={TOUCH_PREVIEW_SIZE} style={previewStyle} aria-hidden="true" hidden />}
         <div className="popups">
           {popups.map((pp) => (
             <div key={pp.id} className={`pop ${pp.kind}`} style={{ left: pp.x, top: pp.y }} onAnimationEnd={() => setPopups((l) => l.filter((x) => x.id !== pp.id))}>
@@ -456,30 +466,17 @@ export function GameScreen(p: Props) {
             {banner.sub && <small>{banner.sub}</small>}
           </div>
         )}
-        {forfeit && stage === 'playing' && (
+        {leaving && stage === 'playing' && (
           <div className="cover">
             <div className="panel">
-              <h2>LEAVE MATCH?</h2>
-              <p>The clock keeps running. Leaving forfeits the match.</p>
-              <button className="btn btn-primary" onClick={() => setForfeit(false)} autoFocus>
+              <h2>{speedrun ? 'STILL RUNNING!' : 'LEAVE MATCH?'}</h2>
+              <p>{speedrun ? 'A speedrun can’t be paused.' : 'The clock keeps running. Leaving forfeits the match.'}</p>
+              <button className="btn btn-primary" onClick={() => setLeaving(false)} autoFocus>
                 <Icon name="play" /> Keep playing
               </button>
+              {speedrun && <button className="btn" onClick={p.onRestart}>New run{!p.vp.coarsePointer && ' (R)'}</button>}
               <button className="btn" onClick={quit}>
-                Forfeit
-              </button>
-            </div>
-          </div>
-        )}
-        {pauseWarning && stage === 'playing' && (
-          <div className="cover">
-            <div className="panel" role="alertdialog" aria-labelledby="pause-title" aria-describedby="pause-text">
-              <h2 id="pause-title">PAUSE?</h2>
-              <p id="pause-text">The timer is still going! If you pause, this turns into a casual game and won’t go on the leaderboard.</p>
-              <button className="btn btn-primary" onClick={() => setPauseWarning(false)} autoFocus>
-                <Icon name="play" /> Keep playing
-              </button>
-              <button className="btn" onClick={pause}>
-                Pause anyway
+                {speedrun ? 'Quit to menu' : 'Forfeit'}
               </button>
             </div>
           </div>
@@ -488,12 +485,12 @@ export function GameScreen(p: Props) {
           <div className="cover">
             <div className="panel">
               <h2>PAUSED</h2>
-              {p.ranked && interrupted && <p>This is now a casual game. It won’t go on the leaderboard or earn points, but you can still finish it!</p>}
+              <p>Finish this bowl to get your points.</p>
               <button className="btn btn-primary" onClick={resume} autoFocus>
                 <Icon name="play" /> Resume
               </button>
               <button className="btn" onClick={quit}>
-                {p.mode === 'daily' ? 'End game' : 'Quit to menu'}
+                Quit to menu
               </button>
             </div>
           </div>
@@ -511,7 +508,21 @@ export function GameScreen(p: Props) {
         </div>
       ))}
 
-      <div className={`panel hudbar heat${flames} ${snap.double ? 'doubled' : ''}`} style={{ width: panelW, marginTop: landscape ? 0 : Math.round(css * HUD_GAP_RATIO) }} data-keep>
+      <div className={`panel hudbar ${speedrun ? 'run' : `heat${flames}`} ${snap.double ? 'doubled' : ''}`} style={{ width: panelW, marginTop: landscape ? 0 : Math.round(css * HUD_GAP_RATIO) }} data-keep>
+        {speedrun ? <>
+          <div className="cell">
+            <div className="label">Words</div>
+            <div className="val">{snap.served}</div>
+          </div>
+          <div className="cell time">
+            <div className="label">Letters left</div>
+            <div className="val">{snap.left}</div>
+          </div>
+          <div className="cell heatbox">
+            <div className="label">Best</div>
+            <div className="val">{p.best ? fmtRun(p.best) : '–'}</div>
+          </div>
+        </> : <>
         <div className="cell">
           <div className="label">Score</div>
           <div className="val">{snap.score.toLocaleString()}</div>
@@ -544,6 +555,7 @@ export function GameScreen(p: Props) {
             <b style={{ width: `${snap.comboFrac * 100}%` }} />
           </div>
         </div>
+        </>}
       </div>
 
       <div className="below" style={{ width: panelW }} data-keep>
@@ -554,7 +566,7 @@ export function GameScreen(p: Props) {
               {snap.word}
             </div>
             <div className="potential">
-              {potentialText && (
+              {potentialText && !speedrun && (
                 <>
                   <b>{potentialText[0]}</b>
                   {potentialText.slice(1).map((t) => ` · ${t}`)}

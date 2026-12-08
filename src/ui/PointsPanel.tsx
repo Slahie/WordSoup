@@ -1,20 +1,19 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { chefRank } from '../game/chef';
 import type { ReplayEvent } from '../game/ranked';
-import { ApiError, finishBonus, type Award, type BonusTicket } from '../online/client';
-import { noteLifetime } from '../online/me';
+import { ApiError, preserveResult, sendPending, type BowlResult, type BowlTicket } from '../online/client';
+import { noteResult } from '../online/me';
 import { Loader } from './Loader';
 import { PlacementLadder, usePlacement, type Placement } from './PlacementLadder';
 
 type Claim =
   | { state: 'none' }
   | { state: 'verifying' }
-  | { state: 'done'; award: Award }
-  | { state: 'cap' }
+  | { state: 'done'; result: BowlResult }
   | { state: 'error'; message: string; retry: boolean };
 
-/** Verifies an extra bowl's replay, then returns the lifetime points it earned and the player's new placing. */
-export function useBonusClaim(ticket: BonusTicket | Promise<BonusTicket | null> | null | undefined, events?: ReplayEvent[]) {
+/** Has the server check and count a finished bowl, then finds the player's new place on today's board. */
+export function useBowlClaim(ticket: BowlTicket | Promise<BowlTicket | null> | null | undefined, events?: ReplayEvent[], speedrun = false) {
   const [claim, setClaim] = useState<Claim>({ state: ticket && events ? 'verifying' : 'none' });
   const busy = useRef(false);
   const run = useCallback(async () => {
@@ -23,34 +22,32 @@ export function useBonusClaim(ticket: BonusTicket | Promise<BonusTicket | null> 
     setClaim({ state: 'verifying' });
     try {
       const t = await ticket;
-      if (!t) { setClaim({ state: 'none' }); return; }
-      if (!t.id) { setClaim({ state: 'cap' }); return; }
-      const award = await finishBonus(t, events);
-      noteLifetime(award.lifetime, award.balance);
-      setClaim({ state: 'done', award });
+      if (!t?.id) { setClaim({ state: 'none' }); return; }
+      preserveResult(t, events);
+      const result = await sendPending(t.id);
+      noteResult(result);
+      setClaim({ state: 'done', result });
     } catch (error) {
       const code = error instanceof ApiError ? error.code : '';
       setClaim({
         state: 'error',
-        message: code === 'replay' ? 'This bowl’s replay couldn’t be verified, so it earns no points.'
-          : error instanceof ApiError ? error.message : 'Connection interrupted.',
+        message: code === 'replay' ? 'This game couldn’t be verified, so it doesn’t count.'
+          : error instanceof ApiError ? error.message : 'Connection interrupted. Your game is saved for retry.',
         retry: !['replay', 'closed', 'ticket', 'pending'].includes(code),
       });
     } finally { busy.current = false; }
   }, [ticket, events]);
   useEffect(() => { void run(); }, [run]);
-  const placement = usePlacement('points', claim.state === 'done');
+  // Back online after a dropped connection: try again without a tap.
+  const retryable = claim.state === 'error' && claim.retry;
+  useEffect(() => {
+    if (!retryable) return;
+    const again = () => { void run(); };
+    window.addEventListener('online', again);
+    return () => window.removeEventListener('online', again);
+  }, [retryable, run]);
+  const placement = usePlacement(speedrun ? 'speed' : 'daily', claim.state === 'done');
   return { claim, retry: run, placement, settled: claim.state !== 'verifying' && (claim.state !== 'done' || placement.done) };
-}
-
-/** "+1,234" and the streak bonus in it. `unit` names the points where the panel's title doesn't. */
-export function AwardLine({ award, unit }: { award: Pick<Award, 'points' | 'multiplier'>; unit?: string }) {
-  return (
-    <div className="award">
-      <div className="award-gain">+{award.points.toLocaleString()}{unit && <small>{unit}</small>}</div>
-      {award.multiplier > 1 && <p className="award-streak">×{award.multiplier.toFixed(1)} streak bonus</p>}
-    </div>
-  );
 }
 
 export function ChefProgress({ points }: { points: number }) {
@@ -70,21 +67,38 @@ export function ChefProgress({ points }: { points: number }) {
   );
 }
 
-export function PointsPanel({ claim, retry, placement }: Pick<ReturnType<typeof useBonusClaim>, 'claim' | 'retry'> & { placement: Placement }) {
-  if (claim.state === 'none') return null;
+/** What a finished bowl added, and today's leaderboard around the player. Speedruns are ranked by time, so they add no points. */
+export function PointsPanel({ claim, retry, placement, speedrun = false, idle, onLeaderboard }: {
+  claim: Claim; retry: () => Promise<void>; placement: Placement; speedrun?: boolean;
+  /** Said instead when there is nothing to count. */
+  idle?: string;
+  onLeaderboard?: () => void;
+}) {
+  if (claim.state === 'none' && !idle) return null;
+  const result = claim.state === 'done' ? claim.result : null;
   return (
-    <div className="panel points-panel" aria-live="polite">
-      <div className="label">Lifetime points</div>
-      {claim.state === 'verifying' && <Loader label="Checking your score…" />}
-      {claim.state === 'done' && <>
-        <AwardLine award={claim.award} />
-        <PlacementLadder period="points" view={placement.view} />
-      </>}
-      {claim.state === 'cap' && <p>Daily points limit reached. Points from extra bowls return tomorrow.</p>}
+    <div className={`panel rank ${result?.newBest ? 'rank-earned' : ''}`} aria-live="polite">
+      <div className="label">{speedrun ? 'Fastest today' : 'Today’s ranking'}</div>
+      {claim.state === 'none' && <p>{idle}</p>}
+      {claim.state === 'verifying' && <Loader label={speedrun ? 'Checking your run…' : 'Checking your score…'} />}
+      {result && !speedrun && (
+        <div className="award">
+          <div className="award-gain">+{result.points.toLocaleString()}<small>points</small></div>
+          {result.multiplier > 1 && <p className="award-streak">×{result.multiplier.toFixed(1)} streak bonus</p>}
+        </div>
+      )}
+      {result && <PlacementLadder label={speedrun ? 'Today’s fastest runs around you' : 'Today’s leaderboard around you'} view={placement.view} times={speedrun} />}
+      {result && !speedrun && (
+        <dl className="totals">
+          <div><dt>Today</dt><dd>{result.today.toLocaleString()}</dd></div>
+          <div><dt>Lifetime</dt><dd>{result.lifetime.toLocaleString()}</dd></div>
+        </dl>
+      )}
       {claim.state === 'error' && <>
         <p>{claim.message}</p>
         {claim.retry && <button className="btn" onClick={() => { void retry(); }}>Try again</button>}
       </>}
+      {onLeaderboard && <button className="btn" onClick={onLeaderboard}>Leaderboard</button>}
     </div>
   );
 }

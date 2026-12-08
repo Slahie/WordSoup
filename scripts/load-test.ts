@@ -43,7 +43,7 @@ const EMAIL_PREFIX = 'wsload-';
 mkdirSync(STATE, { recursive: true });
 
 interface User { id: string; email: string; token: string; refresh?: string; client: string }
-interface Ticket { user: number; id: string; seed: number; route: 'finish' | 'bonusfinish' }
+interface Ticket { user: number; id: string; seed: number }
 interface Sample { route: string; status: number; code?: string; ms: number; at: number }
 
 // ---------- HTTP ----------
@@ -123,7 +123,7 @@ function fixture(seed: number): number[][] {
   if (cached) return cached;
   dictionary ??= Dictionary.parse(readFileSync('public/data/words-v1.txt', 'utf8'));
   const dict = dictionary;
-  const session = new GameSession({ mode: 'daily', seed, dict });
+  const session = new GameSession({ mode: 'play', seed, dict });
   const input = new RankedInput(session);
   session.start();
   const tiles = session.world.bodies;
@@ -239,36 +239,17 @@ async function cleanup() {
 
 // ---------- tickets ----------
 
-/** Null when the deployed verifier predates bonus bowls: then only the one daily ticket per user exists. */
-async function versusSeed(host: User): Promise<{ seed: number; sig: string } | null> {
-  const r = await call(host, 'bonus', { version: RANKED_VERSION, kind: 'versus', source: 'direct' });
-  if (r.status === 404) { console.log('The deployed verifier has no bonus route: using daily tickets only.'); return null; }
-  assert.equal(r.status, 200, `versus host: ${r.status} ${r.code}`);
-  return { seed: r.value.seed, sig: r.value.sig };
-}
-
-async function issue(users: User[], which: number[], perUser: { daily: boolean; versus: number }, match: { seed: number; sig: string } | null) {
-  const jobs: { user: number; kind: 'daily' | 'versus' }[] = [];
-  for (const u of which) {
-    if (perUser.daily) jobs.push({ user: u, kind: 'daily' });
-    for (let k = 0; match && k < perUser.versus; k++) jobs.push({ user: u, kind: 'versus' });
-  }
+/** One ranked bowl per user: two started within 85 seconds of each other can't both be counted. */
+async function issue(users: User[], which: number[]) {
   const samples: Sample[] = [];
   const tickets: Ticket[] = [];
   const t0 = performance.now();
-  await pool(jobs, 8, async (job) => {
-    const user = users[job.user];
-    const r = job.kind === 'daily'
-      ? await call(user, 'start', { version: RANKED_VERSION, source: 'direct' })
-      : await call(user, 'bonus', { version: RANKED_VERSION, kind: 'versus', seed: match!.seed, sig: match!.sig, source: 'direct' });
+  await pool(which, 8, async (user) => {
+    const r = await call(users[user], 'play', { version: RANKED_VERSION, kind: 'ranked', source: 'direct' });
     samples.push(r);
-    if (r.status === 200 && r.value?.id) {
-      tickets.push({ user: job.user, id: r.value.id, seed: r.value.seed, route: job.kind === 'daily' ? 'finish' : 'bonusfinish' });
-    }
+    if (r.status === 200 && r.value?.id) tickets.push({ user, id: r.value.id, seed: r.value.seed });
   });
-  const wall = performance.now() - t0;
-  summarize('issue start', samples.filter((s) => s.route === 'start'), wall);
-  summarize('issue bonus', samples.filter((s) => s.route === 'bonus'), wall);
+  summarize('issue', samples, performance.now() - t0);
   return { tickets, samples, issuedAt: Date.now() };
 }
 
@@ -281,9 +262,8 @@ async function s1() {
   const users = loadUsers();
   assert.ok(users.length >= 12, 'Provision at least 12 users first.');
   await signIn(users);
-  // Daily tickets: the production ranked path. Users 1-10 spend today's ticket here.
   const which = Array.from({ length: 10 }, (_, i) => i + 1);
-  const { tickets, issuedAt } = await issue(users, which, { daily: true, versus: 0 }, null);
+  const { tickets, issuedAt } = await issue(users, which);
   const overhead: Sample[] = [];
   for (const i of which) overhead.push(await call(users[i], 'profile'));
   const waitMs = issuedAt + 92_000 - Date.now();
@@ -291,7 +271,7 @@ async function s1() {
   await delay(Math.max(0, waitMs));
   const finishes: Sample[] = [];
   for (const t of tickets) {
-    const r = await call(users[t.user], t.route, finishBody(t));
+    const r = await call(users[t.user], 'finish', finishBody(t));
     finishes.push(r);
     console.log(`  finish ${finishes.length}: ${r.status}${r.code ? ' ' + r.code : ''} ${Math.round(r.ms)} ms`);
   }
@@ -306,9 +286,8 @@ async function s2() {
   const levels = (args[0] ?? '1,2,4,8,16,32,64,128').split(',').map(Number);
   const waves = Number(args[1] ?? 2);
   await signIn(users);
-  const match = await versusSeed(users[0]);
   const which = users.map((_, i) => i).filter((i) => i > 10);
-  const issued = await issue(users, which, { daily: true, versus: match ? 9 : 0 }, match);
+  const issued = await issue(users, which);
   const tickets = issued.tickets;
   for (const t of tickets) fixture(t.seed);
   const needed = levels.reduce((sum, c) => sum + c * waves, 0);
@@ -317,24 +296,8 @@ async function s2() {
   console.log(`Waiting ${Math.ceil(waitMs / 1000)} s for the ranked clock…`);
   await delay(Math.max(0, waitMs));
 
-  // Spread each wave across users: the verifier allows 8 finishes per user per minute.
-  const recent = new Map<number, number[]>();
   const queue = [...tickets];
-  function take(count: number): Ticket[] {
-    const now = Date.now();
-    const chosen: Ticket[] = [];
-    const used = new Map<number, number>();
-    for (let i = 0; i < queue.length && chosen.length < count; i++) {
-      const t = queue[i];
-      const hits = (recent.get(t.user) ?? []).filter((at) => now - at < 61_000).length + (used.get(t.user) ?? 0);
-      if (hits >= 6) continue;
-      used.set(t.user, (used.get(t.user) ?? 0) + 1);
-      chosen.push(t);
-      queue.splice(i--, 1);
-    }
-    for (const t of chosen) recent.set(t.user, [...(recent.get(t.user) ?? []), now]);
-    return chosen;
-  }
+  const take = (count: number) => queue.splice(0, count);
 
   const rows = [];
   const all: (Sample & { level: number; wave: number })[] = [];
@@ -345,7 +308,7 @@ async function s2() {
       const batch = take(level);
       if (batch.length < level) { console.log(`Only ${batch.length} tickets free for width ${level}; stopping.`); break; }
       const t0 = performance.now();
-      const results = await Promise.all(batch.map((t) => call(users[t.user], t.route, finishBody(t))));
+      const results = await Promise.all(batch.map((t) => call(users[t.user], 'finish', finishBody(t))));
       wallTotal += performance.now() - t0;
       samples.push(...results);
       all.push(...results.map((r) => ({ ...r, value: undefined, level, wave: w })));
@@ -371,8 +334,8 @@ async function s3() {
   assert.ok(users.length >= total + 11, 'Provision more users first.');
   await signIn(users);
   const which = users.map((_, i) => i).slice(-total);
-  const { tickets, issuedAt } = await issue(users, which, { daily: true, versus: 0 }, null);
-  assert.equal(tickets.length, total, 'The newest users must not have played today.');
+  const { tickets, issuedAt } = await issue(users, which);
+  assert.equal(tickets.length, total);
   for (const t of tickets) fixture(t.seed);
   const waitMs = issuedAt + 92_000 - Date.now();
   console.log(`Waiting ${Math.ceil(waitMs / 1000)} s for the ranked clock…`);
@@ -384,7 +347,7 @@ async function s3() {
     const batch = tickets.slice(cursor, cursor += width);
     const readers = Array.from({ length: width }, (_, i) => users[1 + (i % 10)]);
     const [finishes, reads] = await Promise.all([
-      Promise.all(batch.map((t) => call(users[t.user], t.route, finishBody(t)))),
+      Promise.all(batch.map((t) => call(users[t.user], 'finish', finishBody(t)))),
       Promise.all(readers.map(async (u, i) => { await delay(150 + i * 60); return call(u, 'profile'); })),
     ]);
     rows.push(summarize(`finish x${width}`, finishes), summarize(`  profile alongside`, reads));
@@ -392,7 +355,7 @@ async function s3() {
     const retries: Sample[] = [];
     if (failed.length) {
       await delay(16_000);
-      for (const t of failed) retries.push(await call(users[t.user], t.route, finishBody(t)));
+      for (const t of failed) retries.push(await call(users[t.user], 'finish', finishBody(t)));
       rows.push(summarize(`  retry one by one`, retries));
     }
     record.push({ width, finishes: finishes.map(({ value, ...s }) => s), reads: reads.map(({ value, ...s }) => s), retries: retries.map(({ value, ...s }) => s) });

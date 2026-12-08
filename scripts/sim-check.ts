@@ -2,7 +2,7 @@
 // Run: npm run simcheck
 import { readFileSync } from 'node:fs';
 import { Dictionary } from '../src/game/dictionary';
-import { dailySeed } from '../src/game/daily';
+import { hashString } from '../src/game/rng';
 import { GameSession } from '../src/game/session';
 import { CONTAIN_RADIUS, GAME_SECONDS, LETTER_RADIUS, PHASES, scoreWord } from '../src/game/rules';
 import { isVowel } from '../src/game/letters';
@@ -32,7 +32,7 @@ function overlapStats(s: GameSession) {
 }
 
 function run(seedKey: string, opts: { slowmoAt?: number; wordAt?: number } = {}) {
-  const s = new GameSession({ mode: 'daily', seed: dailySeed(seedKey), dict });
+  const s = new GameSession({ mode: 'play', seed: hashString(seedKey), dict });
   s.start();
   const phaseSpeed = PHASES.map(() => ({ sum: 0, n: 0 }));
   let worstPen = 0, worstVisible = 0, containViolations = 0, maxAngle = 0;

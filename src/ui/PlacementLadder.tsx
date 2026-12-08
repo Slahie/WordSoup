@@ -1,12 +1,13 @@
 import { useEffect, useState } from 'react';
-import { currentSession, getAround, type Around } from '../online/client';
+import { fmtRun } from '../game/speedrun';
+import { currentSession, getAround, type Around, type Period } from '../online/client';
 
 const displayName = (name: string) => (name.startsWith('guest_') ? `Guest ${name.slice(-7).toUpperCase()}` : name);
 
 export interface Placement { view: Around | null; done: boolean }
 
 /** Loads the leaderboard around the player once `on` (their result has been counted). */
-export function usePlacement(period: 'daily' | 'points', on: boolean): Placement {
+export function usePlacement(period: Period, on: boolean): Placement {
   const [state, setState] = useState<Placement>({ view: null, done: false });
   useEffect(() => {
     if (!on) return;
@@ -24,11 +25,12 @@ export function usePlacement(period: 'daily' | 'points', on: boolean): Placement
  * Where you placed, at a glance: a track from #1 to last place with your marker on it,
  * and a mini leaderboard of the top three and the players just around you.
  */
-export function PlacementLadder({ period, view, known }: {
-  period: 'daily' | 'points';
+export function PlacementLadder({ label, view, times = false }: {
+  /** Names the board for screen readers. */
+  label: string;
   view: Around | null;
-  /** Placing already returned by the server, for when the neighbourhood can't be loaded. */
-  known?: { place: number; players: number };
+  /** The board's values are run times. */
+  times?: boolean;
 }) {
   const [shown, setShown] = useState(false);
 
@@ -38,17 +40,16 @@ export function PlacementLadder({ period, view, known }: {
     return () => cancelAnimationFrame(id);
   }, []);
 
-  const place = view?.place ?? known?.place;
-  const players = view?.players ?? known?.players;
-  if (!place || !players) return null;
+  if (!view) return null;
+  const { place, players, rows } = view;
   const at = players > 1 ? (place - 1) / (players - 1) : 0;
   const top = Math.max(1, Math.ceil((place * 100) / players));
 
-  const rows = view?.rows ?? [];
   return (
     <div className="ladder">
       <div className="ladder-head">
         <span className="ladder-place">#{place.toLocaleString()}</span>
+        <span className="sr-only">of {players.toLocaleString()}</span>
         {players >= 5 && <span className="ladder-top">Top {top}%</span>}
       </div>
 
@@ -62,14 +63,14 @@ export function PlacementLadder({ period, view, known }: {
       </div>
 
       {rows.length > 0 && (
-        <ol className="ladder-rows" aria-label={period === 'daily' ? 'Today’s leaderboard around you' : 'Lifetime leaderboard around you'}>
+        <ol className="ladder-rows" aria-label={label}>
           {rows.map((row, i) => (
             <li key={row.pos} className={`${row.me ? 'me' : ''} ${i > 0 && row.pos > rows[i - 1].pos + 1 ? 'gap' : ''}`}>
               <span className={`ladder-rank ${row.rank <= 3 ? `m${row.rank}` : ''}`}>{row.rank}</span>
               <span className="ladder-name">
                 {row.me ? 'You' : displayName(row.username)}
               </span>
-              <span className="ladder-value">{row.value.toLocaleString()}</span>
+              <span className="ladder-value">{times ? fmtRun(row.value) : row.value.toLocaleString()}</span>
             </li>
           ))}
         </ol>

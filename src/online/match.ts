@@ -3,9 +3,9 @@ import type { RunSummary } from '../game/session';
 import { ApiError, authClient, ensureGuest, getProfile, onlineEnabled } from './client';
 
 /**
- * Casual 1v1 matches over Supabase Realtime (broadcast + presence). Both players play the same
- * seeded bowl at the same time and exchange scores. Scores are client-reported, so matches are
- * always unranked and never touch the verified leaderboards.
+ * 1v1 matches over Supabase Realtime (broadcast + presence). Both players play the same
+ * seeded bowl at the same time and exchange scores. Scores are client-reported, so they only
+ * decide the match; each player's points come from the server's own check of their game.
  */
 
 export interface Player { id: string; name: string }

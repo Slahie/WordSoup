@@ -9,13 +9,11 @@ import type { Dictionary } from './dictionary';
  * 3: kitchen upgrades (longer bowls, slower soup, longer streaks) on bowls after the Daily.
  * 4: golden letters replace longer bowls; gentler streak and stronger slow-soup steps.
  * 5: upgrades without a top level; every golden letter in a word counts; salt adds points to every word; heat past ×3; order words and Double Points.
- * 6: no Golden Word bonus. RULES_VERSION stays, so the day's bowl doesn't change when this is deployed.
+ * 6: no Golden Word bonus. RULES_VERSION stays: the rules are the same.
  */
 export const REPLAY_VERSION = 6;
 export const RANKED_VERSION = RULES_VERSION * 1000 + REPLAY_VERSION;
 const RATE = 60;
-/** The tick a bowl ends on. */
-const LAST_TICK = GAME_SECONDS * RATE;
 const COORDINATE_SCALE = 100;
 const COORDINATE_LIMIT = 256 * COORDINATE_SCALE;
 const MAX_EVENTS = 40_000;
@@ -36,12 +34,15 @@ export class RankedInput {
   readonly events: ReplayEvent[] = [];
   tick = 0;
   overflow = false;
+  /** The tick a bowl ends on. */
+  readonly lastTick: number;
   private remainder = 0;
   private pressTick = -1;
   private lastX = 0;
   private lastY = 0;
 
   constructor(readonly session: GameSession, private readonly record = true) {
+    this.lastTick = session.duration * RATE;
     this.input = new SelectionInput(session);
     session.syncRenderPose();
   }
@@ -49,7 +50,7 @@ export class RankedInput {
   advance(dt: number): void {
     if (this.session.paused || this.session.status !== 'playing') return;
     this.remainder += dt * RATE;
-    while (this.remainder >= 1 && this.tick < LAST_TICK) {
+    while (this.remainder >= 1 && this.tick < this.lastTick && this.session.status === 'playing') {
       this.remainder -= 1;
       this.step();
     }
@@ -58,7 +59,7 @@ export class RankedInput {
   step(): void {
     this.input.tick(this.tick * 1000 / RATE);
     this.tick++;
-    this.session.update(this.tick === LAST_TICK ? this.session.duration - this.session.elapsed : 1 / RATE);
+    this.session.update(this.tick === this.lastTick ? this.session.duration - this.session.elapsed : 1 / RATE);
     this.session.syncRenderPose();
   }
 
@@ -118,8 +119,8 @@ function toPoint(event: [number, 0 | 1 | 2, number, number]): Pt {
 
 export class InvalidReplay extends Error {}
 
-/** Checks the shape of a replay. */
-export function validateReplay(raw: unknown): ReplayEvent[] {
+/** Checks the shape of a replay of a bowl of this many seconds. */
+export function validateReplay(raw: unknown, seconds = GAME_SECONDS): ReplayEvent[] {
   if (!Array.isArray(raw) || raw.length > MAX_EVENTS) throw new InvalidReplay('Invalid replay length.');
   let previous = 0;
   let travel = 0;
@@ -128,7 +129,7 @@ export function validateReplay(raw: unknown): ReplayEvent[] {
   for (const event of raw) {
     if (!Array.isArray(event) || !event.every(Number.isSafeInteger)) throw new InvalidReplay('Invalid input event.');
     const [tick, type, nextX, nextY] = event;
-    if (tick < previous || tick >= LAST_TICK || type < 0 || type > 4 || event.length !== (type <= 2 ? 4 : 2)) {
+    if (tick < previous || tick >= seconds * RATE || type < 0 || type > 4 || event.length !== (type <= 2 ? 4 : 2)) {
       throw new InvalidReplay('Invalid input order.');
     }
     previous = tick;
@@ -149,8 +150,8 @@ export function validateReplay(raw: unknown): ReplayEvent[] {
   return raw;
 }
 
-export function replayRanked(seed: number, dict: Dictionary, events: ReplayEvent[], upgrades: Upgrades = NO_UPGRADES, orders = false) {
-  const session = new GameSession({ mode: 'daily', seed, dict, upgrades, orders });
+export function replayRanked(seed: number, dict: Dictionary, events: ReplayEvent[], upgrades: Upgrades = NO_UPGRADES, orders = false, speedrun = false) {
+  const session = new GameSession({ mode: 'play', seed, dict, upgrades, orders, speedrun });
   const replay = new RankedInput(session, false);
   session.start();
   let index = 0;
@@ -161,7 +162,7 @@ export function replayRanked(seed: number, dict: Dictionary, events: ReplayEvent
     const begin = session.log.at(-2);
     if (submit?.t === begin?.t) sameTickWords++;
   });
-  while (replay.tick < LAST_TICK) {
+  while (replay.tick < replay.lastTick && session.status === 'playing') {
     while (index < events.length && events[index][0] === replay.tick) {
       const event = events[index++];
       if (event[1] === 0 || event[1] === 1) {
@@ -174,7 +175,8 @@ export function replayRanked(seed: number, dict: Dictionary, events: ReplayEvent
     replay.step();
   }
   off();
-  if (session.status !== 'over') throw new InvalidReplay('The run did not finish.');
+  if (session.status !== 'over' || index < events.length) throw new InvalidReplay('The run did not finish.');
+  if (speedrun && session.world.bodies.length) throw new InvalidReplay('The bowl was not emptied.');
   if (sameTickWords > 0) throw new InvalidReplay('A scored gesture had no elapsed time.');
   return session.summary();
 }

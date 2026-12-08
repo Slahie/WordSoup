@@ -1,7 +1,6 @@
 // Headless verification of Soup Studio's bot, replay, highlights, captions and
 // integrity guards. Run: npm run studiocheck
 import { readFileSync } from 'node:fs';
-import { dailySeed, easternDateKey, previousDateKey } from '../src/game/daily';
 import { Dictionary } from '../src/game/dictionary';
 import { SelectionInput } from '../src/game/input';
 import { familyFriendly, Lexicon } from '../src/studio/bot/lexicon';
@@ -23,7 +22,7 @@ const mem = new Map<string, string>();
   key: () => null,
   length: 0,
 } as Storage;
-const { recordDaily, markDailyStarted, getDailyRecord } = await import('../src/store/progress');
+const { bestScore, bestTime, recordBest } = await import('../src/store/progress');
 
 const dict = Dictionary.parse(readFileSync(new URL('../public/data/words-v1.txt', import.meta.url), 'utf8'));
 const lex = new Lexicon(dict);
@@ -155,20 +154,11 @@ check(clipsOk && clipCount > 0, 'clip windows: 10–45 s, contain their moments,
   check(ok, 'captions only mention words from the round and include the disclosure');
 }
 
-// Integrity: bot runs can't become player progress, and bot bowls are never Daily Bowls.
+// Integrity: bot runs can't become player progress.
 {
-  const r = records[0];
-  const today = easternDateKey();
-  markDailyStarted(today, 1, r.summary);
-  const res = recordDaily(today, 1, r.summary);
-  check(res === null && getDailyRecord(today) === null, 'automated runs are refused by player progress (daily record, streak, best)');
-  const daily = new Set<number>();
-  let k = today;
-  for (let i = 0; i < 400; i++) {
-    daily.add(dailySeed(k));
-    k = previousDateKey(k);
-  }
-  check(records.every((x) => !daily.has(x.spec.seed)), 'bot bowl seeds are not Daily Bowl seeds');
+  const { summary } = records[0];
+  const refused = !recordBest(summary, false) && !recordBest({ ...summary, time: 1000 }, true);
+  check(refused && bestScore() === 0 && bestTime() === null, 'automated runs are refused by player progress (best score and time)');
 }
 
 // Recording sessions: every video type finds its moment and cuts to the right length.
