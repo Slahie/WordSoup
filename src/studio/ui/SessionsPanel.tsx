@@ -245,7 +245,7 @@ function SessionCard({ item, runner, fresh, busy, onTrim }: { item: SessionItem;
     <article className={`panel studio-sess-card${fresh ? ' fresh' : ''}`}>
       <div className="studio-sess-media">
         {video ? (
-          <video src={video} controls autoPlay playsInline loop={item.kind === 'speedrun'} />
+          <video src={video} controls autoPlay playsInline loop={item.kind === 'speedrun' || item.kind === 'clear'} />
         ) : (
           <button className="studio-thumb" onClick={() => void play()} aria-label={`Play session ${item.number}`}>
             {thumb && <img src={thumb} alt="" />}

@@ -1,5 +1,6 @@
 import { BPM } from '../../audio/audio';
 import { Rng } from '../../game/rng';
+import { LETTER_COUNT } from '../../game/rules';
 import { FPS, READY_FRAMES, type RoundRecord, type WordMoment } from '../sim';
 import { CARD, STARE, challengeSummary, lengthRange, type Segment, type ShortCut } from './plan';
 
@@ -78,8 +79,11 @@ function onBeat(start: number, o: number, per = 1): number {
   return Math.round(READY_FRAMES + Math.ceil((start + o - READY_FRAMES) / b - 1e-6) * b) - start;
 }
 
+/** Types whose waits are cut here. The others are planned with their cuts already in place. */
+const TIGHTENED: ReadonlySet<ShortCut['kind']> = new Set(['challenge', 'ridiculous', 'message']);
+
 export function applyEdit(plan: ShortCut, rec: RoundRecord, id: EditId): EditedCut {
-  const segments = plan.segments.length === 1 ? tighten(plan, rec) : plan.segments;
+  const segments = plan.segments.length === 1 && TIGHTENED.has(plan.kind) ? tighten(plan, rec) : plan.segments;
   const cut = plan.fx.k === 'challenge' ? withBest(plan, plan.fx, segments, rec) : plan;
   return {
     ...cut, segments, continuousMusic: cut.continuousMusic || segments.length > 1, duration: span(segments) / FPS - cut.loopSeconds,
@@ -106,7 +110,7 @@ function uncut(cut: ShortCut): [number, number][] {
       return fx.words.map((w) => [w.zoomFrom - F(0.75), w.word.frame + F(CARD)]);
     case 'message':
       return fx.lines.map((l) => [l.words[0].beginFrame - F(STARE), l.until]);
-    case 'speedrun':
+    default:
       return [];
   }
 }
@@ -167,7 +171,7 @@ function cutWaits(words: readonly WordMoment[], start: number, end: number, keep
 
 /** A big word: the video cuts to the full screen as it is served, and stays there until `until`. */
 interface Pivot {
-  word: WordMoment;
+  word: Pick<WordMoment, 'x' | 'y'>;
   at: number;
   until: number;
   /** The camera glides in here for it, from the full screen. */
@@ -193,6 +197,18 @@ function shoot(cut: ShortCut, segs: Segment[], rec: RoundRecord, id: EditId): { 
       pivots.push({ word, at: o(word.frame), until: beat(o(l.until)), enter: o(l.words[0].beginFrame - F(1.4)) });
     }
   }
+  if (fx.k === 'versus') {
+    for (const t of fx.turns.slice(1)) pivots.push({ word: { x: 0, y: 0 }, at: o(t.from), until: beat(o(t.from) + F(0.8)) });
+    pivots.push({ word: rec.words[rec.words.length - 1], at: o(fx.tallyF), until: total });
+  }
+  if (fx.k === 'clear') {
+    // The whole bowl stays in view for the last letters.
+    let left = LETTER_COUNT;
+    const few = rec.words.find((w) => (left -= w.word.length) <= 14);
+    if (few && few !== fx.last) pivots.push({ word: few, at: o(few.frame), until: o(fx.last.frame) });
+    pivots.push({ word: fx.last, at: o(fx.last.frame), until: total });
+  }
+  if (fx.k === 'customer') for (const c of fx.customers) pivots.push({ word: c.served, at: o(c.served.frame), until: beat(o(c.until)) });
   // The full screen opens the video (a challenge: until viewers have had their turn) and closes it.
   const open = fx.k === 'challenge' ? o(fx.goF) + F(0.9) : beat(loop + F(0.6));
   const close = Math.min(total - F(loop ? 0.9 : 0.6), rec.endFrame >= 0 ? o(rec.endFrame) : total);

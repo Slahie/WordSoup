@@ -30,6 +30,10 @@ export interface FrameOptions {
   hideBand?: boolean;
   /** Zoomed frames (session videos): leave out the word band and the site address, which drawFixed then adds unzoomed. */
   bare?: boolean;
+  /** Leave out the score, time and heat (a session video has its own board there). */
+  hideHud?: boolean;
+  /** Leave out the results card after the round (a session video shows its own). */
+  noCard?: boolean;
 }
 
 const PIXEL = '"Press Start 2P", monospace';
@@ -116,12 +120,12 @@ export class Compositor {
     if (o.scanlines) scanlines(g, L.bowl.x + j.x, L.bowl.y + j.y, L.bowl.w, L.bowl.h);
 
     const s = this.replay.session;
-    this.hud.draw(g, s, this.dict, t, o.hideBand || o.bare);
+    this.hud.draw(g, s, this.dict, t, o.hideBand || o.bare, o.hideHud);
     this.hud.drawBowlOverlays(g, t);
     const rec = this.replay.record;
     const cardF = rec.endFrame + Math.round(RESULTS_DELAY_SECONDS * FPS);
     const card = rec.endFrame >= 0 && f >= cardF ? (f - cardF) / FPS : -1;
-    if (card >= 0) drawEndCard(g, rec.summary, card, this.bowl, L.view, L.band ? L.band.y + 40 : 196);
+    if (card >= 0 && !o.noCard) drawEndCard(g, rec.summary, card, this.bowl, L.view, L.band ? L.band.y + 40 : 196);
     g.setTransform(dpr, 0, 0, dpr, 0, 0);
     if (o.hook) {
       if (L.caption) drawCaptionHook(g, o.hook, L.caption);
@@ -133,7 +137,7 @@ export class Compositor {
       if (d >= 0 && d < 2.8) drawCallout(g, w, d);
     }
     // Once the end card has faded in, it shows the address large instead.
-    if (card < END_CARD_FADE && !o.bare) drawWatermark(g, L);
+    if ((o.noCard || card < END_CARD_FADE) && !o.bare) drawWatermark(g, L);
     // The pointer is on top of everything, as the system cursor is in a screen capture.
     if (o.cursor) this.drawCursor(g, f);
   }

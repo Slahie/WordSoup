@@ -32,6 +32,8 @@ export interface SessionOptions {
   upgrades?: Upgrades;
   /** Ask for order words that start Double Points. Every bowl people play except the Daily. */
   orders?: boolean;
+  /** False: served letters are never replaced, so the bowl can be emptied. Soup Studio only. */
+  refill?: boolean;
 }
 
 export type SessionEvent =
@@ -106,6 +108,7 @@ export class GameSession {
   /** Seconds of Double Points left. */
   doubleTimer = 0;
   private orderWords: string[];
+  private readonly refill: boolean;
   private fulfilled: string[] = [];
   private orderAt = 0; // when the next ticket is due
   phase = 0;
@@ -137,6 +140,7 @@ export class GameSession {
     const gold = goldLetterIndexes(opts.seed, this.setup.letters, this.upgrades.golden);
     for (const i of gold) this.world.bodies[i].gold = true;
     this.goldWaiting = this.upgrades.golden - gold.length;
+    this.refill = opts.refill ?? true;
     this.orderWords = opts.orders && opts.dict ? orderList(opts.seed, opts.dict) : [];
     if (opts.mode === 'attract') this.status = 'playing';
   }
@@ -368,7 +372,7 @@ export class GameSession {
       this.world.impulse(b.x, b.y, 20, 6);
     }
     const base = this.world.time + 0.35;
-    removed.forEach((_, i) => this.pendingSpawns.push(base + i * 0.16));
+    if (this.refill) removed.forEach((_, i) => this.pendingSpawns.push(base + i * 0.16));
     this.endSelection();
     this.emit({ type: 'word', found, score, removed, comboLevel: level, comboUp });
     if (lower === this.order) {

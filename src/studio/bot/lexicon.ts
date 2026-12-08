@@ -25,6 +25,17 @@ const NEVER_EXACT = new Set(
 );
 const NEVER_SUBSTR = ['fuck', 'shit', 'cunt', 'nigg', 'fagg', 'whore', 'porn', 'jizz', 'wank', 'twat', 'dildo', 'pussy', 'bitch', 'bastard', 'penis', 'vagin', 'orgasm', 'masturb', 'ejacul', 'genital', 'rectum', 'clitor', 'scrot', 'testic', 'erotic', 'nymph', 'harlot', 'nazi', 'rrhea', 'rrhoea', 'menstru', 'urine', 'urinat', 'urinal', 'fecal', 'faecal', 'feces', 'faeces', 'excret', 'enema', 'coit', 'syphil', 'gonorr', 'herpes', 'sperm', 'semen', 'phallic', 'phallus', 'bowel', 'flatul', 'abort'];
 
+/**
+ * Ordinary words that would land badly as a joke: an order's wrong dish is shown large, with a customer shouting it.
+ * Only the newer session videos skip them, so saved sessions still replay word for word.
+ */
+export const AWKWARD: ReadonlySet<string> = new Set(
+  `aids dead death die died dies dying gay gays noose lynch slave slaves hang hung stab stabs shoot shot shots gun guns grope gropes dike dikes dyke
+  cancer tumor god gods bible jesus christ jew jews opium dope weed pot stoned fart farts naked dumb moron idiot bomb bombs blood bleed choke drown
+  drowned snot pee pees lame cripple retard fat obese spade spades tramp ho hoe hoes bang banged screw screwed balls nuts fetus womb hitler klan
+  racist negro gypsy queer queers homo toilet poop poops butt butts beer beers booze drugs drug pimp pimps thong strip strips stripped molest`.split(/\s+/),
+);
+
 export function familyFriendly(w: string): boolean {
   if (NEVER_EXACT.has(w)) return false;
   for (const s of NEVER_SUBSTR) if (w.includes(s)) return false;

@@ -1,11 +1,11 @@
 import type { Dictionary } from '../../game/dictionary';
 import { makeCanvas } from '../../render/palette';
 import { Compositor, thumbnail } from '../render/compositor';
-import { measureGameLayout } from '../render/layout';
+import { measureGameLayout, type GameLayout } from '../render/layout';
 import { SAMPLE_RATE, normalize, renderAudio } from '../record/audioRender';
 import { VideoWriter, choosePlan } from '../record/encoder';
 import { breathe, throwIfAborted, type RenderControl, type RenderResult, type RenderSettings } from '../record/render';
-import { DT, FPS, READY_FRAMES, Replay, type RoundRecord } from '../sim';
+import { DT, FPS, READY_FRAMES, Replay, roundStarts, type RoundRecord } from '../sim';
 import { Director } from './director';
 import type { EditedCut } from './edit';
 import { fitSegments, type Segment, type ShortCut } from './plan';
@@ -40,9 +40,9 @@ export async function renderShort(dict: Dictionary, rec: RoundRecord, cut: Edite
   if (out.height !== height) out.height = height;
   const g = out.getContext('2d', { alpha: false })!;
   const dir = new Director(cut, L, rec);
-  const main = new Compositor(L, new Replay(dict, rec), dict);
+  const main = new Playback(L, dict, rec);
   // A second copy of the round, a few seconds behind, supplies the start of the video for the loop blend.
-  const head = loop ? new Compositor(L, new Replay(dict, rec), dict) : null;
+  const head = loop ? new Playback(L, dict, rec) : null;
   const headOut = head ? makeCanvas(width, height) : null;
   const hg = headOut?.getContext('2d', { alpha: false }) ?? null;
   const writer = new VideoWriter(out, plan, { title: 'Word Soup gameplay', comment: 'Automated gameplay recorded with Soup Studio (bot play, not a ranked result).' });
@@ -58,15 +58,15 @@ export async function renderShort(dict: Dictionary, rec: RoundRecord, cut: Edite
     await writer.start(audio);
     for (let j = 0; j < count; j++) {
       const f = frames[loop + j];
-      await advance(main, f, pause);
-      main.draw(dir.options(f));
-      dir.render(g, main, f);
+      const comp = await main.at(f, pause);
+      comp.draw(dir.options(f));
+      dir.render(g, comp, f);
       const into = j - (count - loop);
       if (head && hg && headOut && into >= 0) {
         const hf = frames[into];
-        await advance(head, hf, pause);
-        head.draw(dir.options(hf));
-        dir.render(hg, head, hf);
+        const hc = await head.at(hf, pause);
+        hc.draw(dir.options(hf));
+        dir.render(hg, hc, hf);
         g.setTransform(1, 0, 0, 1, 0, 0);
         g.globalAlpha = (into + 1) / (loop + 1);
         g.drawImage(headOut, 0, 0);
@@ -77,7 +77,7 @@ export async function renderShort(dict: Dictionary, rec: RoundRecord, cut: Edite
       ctl.onProgress?.((j + 1) / count);
       if (performance.now() - lastYield > 14) await pause();
     }
-    if (!main.replay.verifyThrough(frames[frames.length - 1])) throw new Error('Replay diverged from the simulated round');
+    main.verify();
     const blob = await writer.finish();
     return {
       blob, mime: plan.mime, ext: plan.ext, width, height, fps: plan.fps, duration: count / plan.fps, thumb: thumb ?? (await thumbnail(out)),
@@ -89,6 +89,43 @@ export async function renderShort(dict: Dictionary, rec: RoundRecord, cut: Edite
   } finally {
     main.dispose();
     head?.dispose();
+  }
+}
+
+/** Plays a record's rounds (nearly always just one) for drawing, forwards only. */
+class Playback {
+  private i = 0;
+  private comp: Compositor;
+  private readonly rounds: RoundRecord[];
+  private readonly starts: number[];
+
+  constructor(private L: GameLayout, private dict: Dictionary, rec: RoundRecord) {
+    this.rounds = rec.rounds ?? [rec];
+    this.starts = roundStarts(rec);
+    this.comp = new Compositor(L, new Replay(dict, this.rounds[0]), dict);
+  }
+
+  /** The compositor, stepped to source frame f. */
+  async at(f: number, pause: () => Promise<void>): Promise<Compositor> {
+    let i = this.i;
+    while (i + 1 < this.starts.length && f >= this.starts[i + 1]) i++;
+    if (i !== this.i) {
+      this.verify();
+      this.comp.dispose();
+      this.i = i;
+      this.comp = new Compositor(this.L, new Replay(this.dict, this.rounds[i]), this.dict);
+    }
+    await advance(this.comp, f - this.starts[i], pause);
+    return this.comp;
+  }
+
+  /** Throws unless the round played just as it was simulated. */
+  verify(): void {
+    if (!this.comp.replay.verifyThrough(this.comp.frame)) throw new Error('Replay diverged from the simulated round');
+  }
+
+  dispose(): void {
+    this.comp.dispose();
   }
 }
 

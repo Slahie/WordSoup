@@ -1,6 +1,7 @@
-import { comboMultiplier } from '../../game/rules';
+import { Rng } from '../../game/rng';
+import { LETTER_COUNT, comboMultiplier } from '../../game/rules';
 import type { BotConfig, Personality, Skill } from '../bot/profile';
-import { FPS, type AudioCue, type RoundRecord, type WordMoment } from '../sim';
+import { FPS, READY_FRAMES, roundStarts, type AudioCue, type RoundRecord, type WordMoment } from '../sim';
 import { KIND_INFO, type ShortKind } from './kinds';
 
 // What each session video type needs from a round, and how a recorded round is cut into that video. Pure and
@@ -26,12 +27,34 @@ export interface MessageLine {
   until: number;
 }
 
+/** One player's turn in Noob vs Pro vs Inhuman. */
+export interface Turn {
+  name: string;
+  from: number;
+  score: number;
+}
+
+/** A customer: patience runs from `from` to `deadline`, and the order is served just before it, or just after. */
+export interface Customer {
+  order: string;
+  from: number;
+  deadline: number;
+  served: WordMoment;
+  won: boolean;
+  wrong: WordMoment[];
+  /** The result stays up until here. */
+  until: number;
+}
+
 /** The edit applied on top of the gameplay. */
 export type ShortFx =
   | { k: 'challenge'; countStartF: number; goF: number; best: WordMoment }
   | { k: 'ridiculous'; words: Featured[] }
   | { k: 'message'; lines: MessageLine[] }
-  | { k: 'speedrun' };
+  | { k: 'speedrun' }
+  | { k: 'versus'; turns: Turn[]; best: WordMoment; tallyF: number }
+  | { k: 'clear'; left: number; last: WordMoment }
+  | { k: 'customer'; customers: Customer[] };
 
 export interface ShortCut {
   kind: ShortKind;
@@ -96,7 +119,7 @@ const F = (s: number) => Math.round(s * FPS);
 const fmt = (n: number) => n.toLocaleString('en-US');
 
 /** The bot that plays a session of this type (bowl seed and bot seed are added by the caller). */
-export function botFor(kind: ShortKind, rand: () => number): Omit<BotConfig, 'seed'> {
+export function botFor(kind: ShortKind, rand: () => number, long = false): Omit<BotConfig, 'seed'> {
   const pick = <T>(a: readonly T[]): T => a[Math.floor(rand() * a.length)];
   switch (kind) {
     case 'challenge':
@@ -109,11 +132,18 @@ export function botFor(kind: ShortKind, rand: () => number): Omit<BotConfig, 'se
       return { personality: pick<Personality>(['viral', 'score', 'longest', 'rarest']), skill: 'inhuman', messagePace: MESSAGE_PACE };
     case 'speedrun':
       return { personality: pick<Personality>(['speed', 'multiplier']), skill: 'inhuman' };
+    case 'versus':
+      // The last player. The noob and the pro come from play.ts.
+      return { personality: pick<Personality>(['score', 'multiplier']), skill: 'inhuman', job: 'quiet' };
+    case 'clear':
+      return { personality: long ? 'score' : 'speed', skill: long ? 'expert' : 'inhuman', job: 'clear' };
+    case 'customer':
+      return { personality: 'score', skill: 'expert', job: 'customer' };
   }
 }
 
 /** Rounds to simulate before giving up on finding a usable moment of this type. */
-export const ATTEMPTS: Record<ShortKind, number> = { challenge: 4, ridiculous: 8, message: 8, speedrun: 4 };
+export const ATTEMPTS: Record<ShortKind, number> = { challenge: 4, ridiculous: 8, message: 8, speedrun: 4, versus: 3, clear: 8, customer: 6 };
 
 export function planShort(kind: ShortKind, rec: RoundRecord, o: PlanOptions = {}): ShortCut | null {
   const long = !!o.long;
@@ -128,6 +158,12 @@ export function planShort(kind: ShortKind, rec: RoundRecord, o: PlanOptions = {}
       return planMessage(rec, long, target);
     case 'speedrun':
       return planSpeedrun(rec, long, target);
+    case 'versus':
+      return planVersus(rec, long, target);
+    case 'clear':
+      return planClear(rec, long, target);
+    case 'customer':
+      return planCustomer(rec, long, target);
   }
 }
 
@@ -137,6 +173,7 @@ export function cutScore(cut: ShortCut): number {
   if (fx.k === 'ridiculous') return fx.words.reduce((s, f) => s + absurdity(f.word), 0);
   if (fx.k === 'challenge') return fx.best.points;
   if (fx.k === 'message') return fx.lines.reduce((s, l) => s + 10 + l.words.length, 0);
+  if (fx.k === 'customer') return fx.customers.reduce((s, c) => s + c.wrong.length, 0);
   return 1;
 }
 
@@ -339,3 +376,167 @@ function planSpeedrun(rec: RoundRecord, long: boolean, target: number): ShortCut
     thumbF: Math.round((last.startF + last.endF) / 2),
   };
 }
+
+// ---------- Video 6: Noob vs Pro vs Inhuman ----------
+
+const PLAYERS = ['NOOB', 'PRO', 'INHUMAN'];
+/** Each player's share of the play: the better the player, the longer it is worth watching. */
+const SHARES = [0.3, 0.3, 0.4];
+/** The three scores, large, at the end. */
+const TALLY = 2.8;
+/** Before a player's first word. */
+const TURN_LEAD = 0.9;
+/** After a player's last word. */
+const TURN_TAIL = 0.5;
+
+function planVersus(rec: RoundRecord, long: boolean, target: number): ShortCut | null {
+  const { min, max } = lengthRange('versus', long);
+  const starts = roundStarts(rec), rounds = rec.rounds;
+  if (rounds?.length !== PLAYERS.length) return null;
+  const scores = rounds.map((r) => r.summary.score);
+  if (scores[1] < scores[0] * 1.5 || scores[2] < scores[1] * 2) return null;
+  let play = F((long ? target : target - 0.5) - TALLY), shares = 1;
+  const segments: Segment[] = [];
+  const turns: Turn[] = [];
+  const extraCues: AudioCue[] = [];
+  let mine: WordMoment[] = [];
+  for (const [i, name] of PLAYERS.entries()) {
+    const all = rec.words.filter((w) => w.frame >= starts[i] && w.frame < starts[i] + rounds[i].totalFrames);
+    if (all.length < 4) return null;
+    const cut = (ws: WordMoment[]) => {
+      const sorted = [...ws].sort((a, b) => a.frame - b.frame);
+      const segs = speedSegments(sorted, F(TURN_TAIL));
+      segs[0].startF = Math.max(starts[i] + READY_FRAMES, sorted[0].beginFrame - F(TURN_LEAD));
+      return segs;
+    };
+    // The last word (so the score reaches what it really was), then the first and the best that fit. The video opens
+    // on a score of 0, so the noob's first word is always in, and whoever comes next makes up the time.
+    const budget = (play * SHARES[i]) / shares;
+    mine = i ? [all[all.length - 1]] : [all[0], all[all.length - 1]];
+    for (const w of [all[0], ...[...all].sort((a, b) => b.points - a.points || a.frame - b.frame)]) {
+      if (!mine.includes(w) && span(cut([...mine, w])) <= budget) mine.push(w);
+    }
+    if (mine.length < 2) return null;
+    const segs = cut(mine);
+    play -= span(segs);
+    shares -= SHARES[i];
+    turns.push({ name, from: segs[0].startF, score: scores[i] });
+    extraCues.push({ f: segs[0].startF, e: { type: 'ui', name: i === 2 ? 'cook' : 'ready' } });
+    segments.push(...segs);
+  }
+  const last = segments[segments.length - 1];
+  const tallyF = last.endF;
+  last.endF = Math.min(rec.totalFrames, last.endF + F(TALLY));
+  extraCues.push({ f: tallyF + F(0.9), e: { type: 'ui', name: 'reveal' } });
+  const duration = span(segments) / FPS;
+  if (duration < min || duration > max) return null;
+  return {
+    kind: 'versus', long, segments, loopSeconds: 0, continuousMusic: true, extraCues,
+    fx: { k: 'versus', turns, best: mine.reduce((a, b) => (b.points > a.points ? b : a)), tallyF },
+    duration, summary: turns.map((t) => `${t.name} ${fmt(t.score)}`).join(' · '), thumbF: tallyF + F(1.6),
+  };
+}
+
+// ---------- Video 7: Clear the Bowl ----------
+
+/** Plays the words through, keeping at most `gap` frames of each wait between them. */
+function trimGaps(ws: readonly WordMoment[], gap: number, lead: number, tail: number): Segment[] {
+  const segs: Segment[] = [{ startF: Math.max(0, ws[0].beginFrame - lead), endF: 0 }];
+  ws.forEach((w, i) => {
+    const cur = segs[segs.length - 1], next = ws[i + 1];
+    if (!next) cur.endF = w.frame + tail;
+    else if (next.beginFrame - LEAD_IN - (w.frame + FOLLOW) > gap + 2) {
+      cur.endF = w.frame + FOLLOW + gap;
+      segs.push({ startF: next.beginFrame - LEAD_IN, endF: 0 });
+    }
+  });
+  return segs;
+}
+
+function planClear(rec: RoundRecord, long: boolean, target: number): ShortCut | null {
+  const { min, max } = lengthRange('clear', long);
+  const ws = rec.words;
+  const left = LETTER_COUNT - ws.reduce((n, w) => n + w.word.length, 0);
+  if (left < 0 || left > 1 || !ws.length) return null;
+  const last = ws[ws.length - 1];
+  // The empty bowl (or the last letter, and the bot staring at it) gets a moment.
+  const tail = F(left ? 2.8 : 2.2);
+  if (last.frame + tail > (rec.endFrame < 0 ? rec.totalFrames : rec.endFrame)) return null;
+  const length = (segs: Segment[]) => span(segs) / FPS - LOOP_SECONDS;
+  // As little cut out as fits.
+  const segments = [600, 60, 45, 35, 25, 18, 12, 6, 0].map((gap) => trimGaps(ws, gap, F(1), tail)).find((s) => length(s) <= Math.min(target, max - 0.3));
+  if (!segments || length(segments) < min) return null;
+  const extraCues: AudioCue[] = left ? [] : [{ f: last.frame + F(0.5), e: { type: 'ui', name: 'reveal' } }];
+  return {
+    kind: 'clear', long, segments, loopSeconds: LOOP_SECONDS, continuousMusic: segments.length > 1, extraCues, fx: { k: 'clear', left, last },
+    duration: length(segments), summary: left ? `${ws.length} words, then stuck with one last letter` : `All ${LETTER_COUNT} letters used in ${ws.length} words`,
+    thumbF: last.beginFrame,
+  };
+}
+
+// ---------- Video 8: Angry Customer ----------
+
+/** How often a customer gives up just before the order arrives. */
+const LEAVES = 0.35;
+/** How long the result stays up, and the double points rush before the next customer (long cuts). */
+const RESULT = 2.2;
+const RUSH = 3.5;
+
+/** Every order served, with the patience it took. The bar is the video's own: the game has no angry customers. */
+function customers(rec: RoundRecord): Customer[] {
+  const rng = new Rng(rec.spec.bot.seed ^ 0xa146);
+  const out: Customer[] = [];
+  for (const t of rec.tickets ?? []) {
+    const won = rng.next() >= LEAVES, spare = 0.1 + rng.next() * 0.4;
+    const served = rec.words.find((w) => w.frame === t.served);
+    if (!served) continue;
+    const wrong = rec.words.filter((w) => w.beginFrame >= t.frame && w.frame < t.served);
+    if (!wrong.length) continue;
+    // Served with a split second left, or the customer walks out as the last letters go in.
+    const deadline = won ? t.served + F(spare) : Math.max(served.beginFrame + 6, t.served - F(Math.min(spare, 0.3)));
+    out.push({ order: t.word.toUpperCase(), from: t.frame, deadline, served, won, wrong, until: t.served + F(RESULT) });
+  }
+  return out.filter((c) => c.until <= rec.totalFrames && (rec.endFrame < 0 || c.until <= rec.endFrame));
+}
+
+function planCustomer(rec: RoundRecord, long: boolean, target: number): ShortCut | null {
+  const { min, max } = lengthRange('customer', long);
+  const all = customers(rec);
+  let best: { off: number; shown: Customer[]; segments: Segment[] } | null = null;
+  for (let a = 0; a < all.length; a++) for (let b = a + 1; b <= (long ? all.length : a + 1); b++) {
+    const shown = all.slice(a, b);
+    const segments: Segment[] = [];
+    shown.forEach((c, i) => {
+      const next = shown[i + 1];
+      segments.push({ startF: c.from, endF: c.until });
+      // The double points the order earned, at speed, until the next customer walks in.
+      const rush: WordMoment[] = [];
+      for (const w of next ? rec.words : []) {
+        if (w.beginFrame - LEAD_IN > c.until && w.frame + FOLLOW < next.from && span(speedSegments([...rush, w], 0)) <= F(RUSH)) rush.push(w);
+      }
+      segments.push(...speedSegments(rush, 0));
+    });
+    const length = span(segments) / FPS;
+    if (length < min || length > max) continue;
+    // Closest to the length wanted; a short wants the most wrong dishes.
+    const off = long ? Math.abs(length - target) : -shown[0].wrong.length;
+    if (!best || off < best.off) best = { off, shown, segments };
+  }
+  if (!best) return null;
+  const { shown, segments } = best;
+  const extraCues: AudioCue[] = [];
+  for (const c of shown) {
+    for (let k = 6; k > 0; k--) extraCues.push({ f: c.deadline - F(k * 0.5), e: { type: 'ui', name: 'tick' } });
+    if (c.won) extraCues.push({ f: c.served.frame + F(0.25), e: { type: 'ui', name: 'reveal' } });
+  }
+  const list = (ws: WordMoment[]) => ws.map((w) => w.word.toUpperCase()).join(', ');
+  return {
+    kind: 'customer', long, segments, loopSeconds: 0, continuousMusic: segments.length > 1, extraCues, fx: { k: 'customer', customers: shown },
+    duration: span(segments) / FPS,
+    summary: shown.map((c) => `Ordered ${c.order}, got ${list(c.wrong)}; ${c.won ? `served with ${patienceLeft(c)} s left` : 'left before it came'}`).join(' · '),
+    thumbF: Math.max(shown[0].from, shown[0].served.beginFrame - F(0.2)),
+  };
+}
+
+/** Seconds of patience left when the order was served, as shown on screen. */
+export const patienceLeft = (c: Customer) => Math.max(0.1, (c.deadline - c.served.frame) / FPS).toFixed(1);

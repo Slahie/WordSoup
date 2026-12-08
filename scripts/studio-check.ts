@@ -11,7 +11,7 @@ import { captionsForClip, captionsForRound, DISCLOSURE, fullCaption } from '../s
 import { crc32, makeZip } from '../src/studio/gallery/zip';
 import { detectMoments, planClips, roundQuality } from '../src/studio/highlights';
 import { DEFAULT_WEIGHTS } from '../src/studio/scoring';
-import { FPS, replayRound, simulateRound, type RoundRecord } from '../src/studio/sim';
+import { FPS, replayRound, roundStarts, simulateRound, type RoundRecord } from '../src/studio/sim';
 
 // progress.ts uses localStorage: give it a tiny in-memory one.
 const mem = new Map<string, string>();
@@ -179,6 +179,7 @@ check(clipsOk && clipCount > 0, 'clip windows: 10–45 s, contain their moments,
   const { TITLES, UNIVERSAL_TITLES, pickTitle } = await import('../src/studio/shorts/titles');
   const S = await import('../src/studio/shorts/schedule');
   const { EDIT_STYLES, SHORTEST, applyEdit, outFrame } = await import('../src/studio/shorts/edit');
+  const { playFor } = await import('../src/studio/shorts/play');
   let edits = 0, editsOk = true;
   const editLog: string[] = [];
   const rng = new Rng(20261205);
@@ -192,7 +193,7 @@ check(clipsOk && clipCount > 0, 'clip windows: 10–45 s, contain their moments,
       const target = 34 + n * 20;
       let best: { rec: RoundRecord; cut: NonNullable<ReturnType<typeof planShort>> } | null = null;
       for (let i = 0; i < ATTEMPTS[kind] && !(best && cutIsGreat(best.cut)); i++) {
-        const rec = await simulateRound(dict, lex, { seed: 5000 + n * 977 + i * 31 + kind.length * 7, bot: { ...botFor(kind, rand), seed: 300 + n * 13 + i } });
+        const rec = await playFor(kind, dict, lex, { seed: 5000 + n * 977 + i * 31 + kind.length * 7, bot: { ...botFor(kind, rand, long), seed: 300 + n * 13 + i } });
         const cut = planShort(kind, rec, { long, target });
         if (cut && (!best || cutScore(cut) > cutScore(best.cut))) best = { rec, cut };
       }
@@ -229,6 +230,27 @@ check(clipsOk && clipCount > 0, 'clip windows: 10–45 s, contain their moments,
           if (l.until <= l.words[l.words.length - 1].frame || (i > 0 && l.words[0].beginFrame < fx.lines[i - 1].until)) ok = false;
         });
       }
+      const shown = (f: number) => segs.some((s) => f >= s.startF && f < s.endF);
+      if (fx.k === 'versus') {
+        // The same bowl three times, each score higher than the last, and every player's final word is in the video.
+        const ends = (rec.rounds ?? []).map((r) => r.words[r.words.length - 1].frame);
+        const at = roundStarts(rec);
+        if (fx.turns[0].from > rec.words[0].beginFrame || rec.rounds?.length !== 3 || new Set(rec.rounds.map((r) => r.spec.seed)).size !== 1 || rec.rounds.some((r) => r.messages?.length)) ok = false;
+        if (fx.turns.some((t, i) => t.score !== rec.rounds![i].summary.score || (i > 0 && t.score <= fx.turns[i - 1].score) || !shown(t.from) || !shown(at[i] + ends[i]))) ok = false;
+      }
+      if (fx.k === 'clear') {
+        // Nothing refills: the words add up to every letter (or all but one), and all of them are shown.
+        const used = rec.words.reduce((s, w) => s + w.word.length, 0);
+        if (used + fx.left !== 70 || fx.left > 1 || rec.cues.some((c) => c.e.type === 'spawn') || !rec.words.every((w) => shown(w.beginFrame) && shown(w.frame)) || cut.loopSeconds <= 0) ok = false;
+      }
+      if (fx.k === 'customer') {
+        for (const c of fx.customers) {
+          const spare = (c.deadline - c.served.frame) / FPS;
+          if (c.served.word.toUpperCase() !== c.order || !c.wrong.length || c.wrong.some((w) => w.word.toUpperCase() === c.order) || !rec.summary.orders?.includes(c.served.word)) ok = false;
+          if (c.won ? spare <= 0 || spare > 0.6 : spare >= 0 || c.deadline <= c.served.beginFrame) ok = false;
+        }
+        if (!fx.customers.length || (long && fx.customers.length < 2)) ok = false;
+      }
       if (fx.k === 'speedrun' && (cut.loopSeconds <= 0 || !cut.continuousMusic)) ok = false;
       // Every way of editing it: the right length, the featured moments whole, and cuts that can be followed.
       for (const style of EDIT_STYLES) for (const seed of [1, 2, 3]) {
@@ -245,7 +267,7 @@ check(clipsOk && clipCount > 0, 'clip windows: 10–45 s, contain their moments,
         if (!shots.some((s) => s.follow) || hits.some((h) => viewAt(h.at).follow)) bad.push('hits');
         const whole = (a: number, b: number) => es.some((s) => a >= s.startF && b <= s.endF);
         // Nobody watches the bot think: the longest stretch without a drag or a featured moment.
-        const busy = [...rec.words.map((w) => [w.beginFrame, w.frame]), ...(fx.k === 'challenge' ? [[fx.countStartF, fx.goF]] : fx.k === 'message' ? fx.lines.map((l) => [l.words[0].beginFrame - 144, l.until]) : fx.k === 'ridiculous' ? fx.words.map((w) => [w.zoomFrom, w.word.frame + 201]) : [])];
+        const busy = [...rec.words.map((w) => [w.beginFrame, w.frame]), ...(fx.k === 'challenge' ? [[fx.countStartF, fx.goF]] : fx.k === 'message' ? fx.lines.map((l) => [l.words[0].beginFrame - 144, l.until]) : fx.k === 'ridiculous' ? fx.words.map((w) => [w.zoomFrom, w.word.frame + 201]) : fx.k === 'customer' ? fx.customers.map((c) => [c.from, c.until]) : fx.k === 'versus' ? [[fx.tallyF, Infinity]] : fx.k === 'clear' ? [[fx.last.frame, Infinity]] : [])];
         let idle = 0, longest = 0;
         for (const s of es) for (let f = s.startF; f < s.endF; f++) longest = Math.max(longest, (idle = busy.some(([a, b]) => f >= a && f <= b) ? 0 : idle + 1));
         if (longest > 2.5 * FPS && e.duration > range.min * SHORTEST + 0.1) bad.push(`idle ${(longest / FPS).toFixed(1)}s`);
@@ -259,9 +281,11 @@ check(clipsOk && clipCount > 0, 'clip windows: 10–45 s, contain their moments,
         } else if (seed === 1 && n === 0) editLog.push(`${kind}${long ? ' long' : ''} ${style}: ${e.duration.toFixed(1)}s, ${shots.length - 1} camera cuts, ${es.length - 1} jump cuts`);
         edits++;
       }
-      const rp = replayRound(dict, rec);
-      while (!rp.done) rp.step();
-      if (!rp.verify()) ok = false;
+      for (const round of rec.rounds ?? [rec]) {
+        const rp = replayRound(dict, round);
+        while (!rp.done) rp.step();
+        if (!rp.verify()) ok = false;
+      }
       made.push(`${dur.toFixed(1)}s ${cut.summary}`);
     }
     check(ok, `session video ${info.video} (${info.name}${long ? ', long cut' : ''}): found, ${range.min}–${range.max} s, replays exactly`, made.join(' | '));
@@ -294,10 +318,45 @@ check(clipsOk && clipCount > 0, 'clip windows: 10–45 s, contain their moments,
     check(ok, 'title shuffle stays on type and avoids recent titles', `${SHORT_KINDS.map((k) => TITLES[k].length).join('/')} + ${UNIVERSAL_TITLES.length} universal`);
   }
 
-  // Schedule: five slots, every type every day in a shuffled order, catch-up within the grace period.
+  // Clearing the bowl and the customers work on nearly any bowl, with both endings turning up.
   {
-    let st = S.INITIAL_SCHEDULE;
+    const ends = { cleared: 0, lonely: 0, none: 0 }, orders = { won: 0, lost: 0, noOrder: 0 };
+    for (let i = 0; i < 16; i++) {
+      const play = async (kind: 'clear' | 'customer') => planShort(kind, await simulateRound(dict, lex, { seed: 8100 + i * 53, bot: { ...botFor(kind, rand), seed: Math.floor(rand() * 2 ** 32) } }))?.fx;
+      const c = await play('clear'), a = await play('customer');
+      ends[c?.k === 'clear' ? (c.left ? 'lonely' : 'cleared') : 'none']++;
+      orders[a?.k === 'customer' ? (a.customers[0].won ? 'won' : 'lost') : 'noOrder']++;
+    }
+    check(ends.cleared > 0 && ends.lonely > 0 && ends.none <= 5 && orders.won > 0 && orders.lost > 0 && orders.noOrder <= 5, 'Clear the Bowl and Angry Customer: most bowls work, both endings turn up', JSON.stringify({ ...ends, ...orders }));
+  }
+
+  // Schedule: five slots, types in a shuffled order, catch-up within the grace period.
+  {
     let ok = true;
+    // All types: more than a day's sessions, so each one appears before any comes round again.
+    {
+      let all = S.INITIAL_SCHEDULE;
+      const kinds: string[] = [];
+      for (let i = 0; i < SHORT_KINDS.length * 5; i++) {
+        const d = S.drawKind(all, `2026-12-${String(5 + Math.floor(i / 5)).padStart(2, '0')}`, rand);
+        all = d.state;
+        kinds.push(d.kind);
+      }
+      for (let i = 0; i < kinds.length; i += SHORT_KINDS.length) if (new Set(kinds.slice(i, i + SHORT_KINDS.length)).size !== SHORT_KINDS.length) ok = false;
+      if (kinds.some((k, i) => i > 0 && k === kinds[i - 1])) ok = false;
+    }
+    // A schedule saved before there were seven: new types join if all four were picked, and not otherwise.
+    for (const [saved, n] of [[['challenge', 'ridiculous', 'message', 'speedrun'], SHORT_KINDS.length], [['message'], 1]] as const) {
+      localStorage.setItem('wordsoup:studio:sessions:v1', JSON.stringify({ auto: true, kinds: saved }));
+      const s = S.loadSchedule();
+      if (s.kinds.length !== n || !s.auto) ok = false;
+      S.saveSchedule(S.toggleKind(s, 'customer'));
+      if (S.loadSchedule().kinds.length !== (n === 1 ? 2 : n - 1)) ok = false;
+    }
+    localStorage.removeItem('wordsoup:studio:sessions:v1');
+    // Four types: every one, every day.
+    const four = ['challenge', 'ridiculous', 'message', 'speedrun'] as const;
+    let st: typeof S.INITIAL_SCHEDULE = { ...S.INITIAL_SCHEDULE, kinds: [...four] };
     const seen: string[] = [];
     for (const day of ['2026-12-05', '2026-12-06', '2026-12-07']) {
       const kinds: string[] = [];
@@ -306,7 +365,7 @@ check(clipsOk && clipCount > 0, 'clip windows: 10–45 s, contain their moments,
         st = d.state;
         kinds.push(d.kind);
       }
-      if (SHORT_KINDS.some((k) => !kinds.includes(k)) || kinds.some((k, i) => i > 0 && k === kinds[i - 1])) ok = false;
+      if (four.some((k) => !kinds.includes(k)) || kinds.some((k, i) => i > 0 && k === kinds[i - 1])) ok = false;
       seen.push(kinds.join(','));
     }
     const at = (h: number, m: number) => new Date(2026, 11, 5, h, m).getTime();
@@ -315,7 +374,7 @@ check(clipsOk && clipCount > 0, 'clip windows: 10–45 s, contain their moments,
     const marked = S.markSlot(st, '2026-12-05', '13:00', { status: 'done', at: at(13, 2) });
     ok &&= S.dueSlot(marked, at(13, 30)) === null && S.nextSlot(marked, at(13, 30))?.slot === '16:00' && S.nextSlot(marked, at(21, 0))?.slot === '20:00' && S.nextSlot(marked, at(21, 45))?.day === '2026-12-06';
     // Picking types: only those are drawn, and the last one can't be dropped.
-    let picked = S.toggleKind(S.toggleKind(S.INITIAL_SCHEDULE, 'challenge'), 'speedrun');
+    let picked = S.toggleKind(S.toggleKind({ ...S.INITIAL_SCHEDULE, kinds: [...four] }, 'challenge'), 'speedrun');
     for (let i = 0; i < 12; i++) {
       const d = S.drawKind(picked, '2026-12-05', rand);
       if (!['ridiculous', 'message'].includes(d.kind) || d.kind === picked.last) ok = false;
@@ -323,7 +382,7 @@ check(clipsOk && clipCount > 0, 'clip windows: 10–45 s, contain their moments,
     }
     const one = S.toggleKind(picked, 'message');
     ok &&= S.toggleKind(one, 'ridiculous') === one && S.drawKind(one, '2026-12-05', rand).kind === 'ridiculous' && S.drawKind(S.drawKind(one, '2026-12-05', rand).state, '2026-12-05', rand).kind === 'ridiculous';
-    check(ok, 'daily schedule: 7:00, 10:30, 1:00, 4:00, 8:00 with all four types shuffled each day', seen.join(' | '));
+    check(ok, 'daily schedule: 7:00, 10:30, 1:00, 4:00, 8:00 with the picked types shuffled', seen.join(' | '));
   }
 }
 

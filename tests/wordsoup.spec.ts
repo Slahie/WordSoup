@@ -322,9 +322,9 @@ test('a session video can be trimmed, saved, downloaded and put back', async ({ 
   await card.getByRole('button', { name: 'Use full video' }).click();
   await expect(card.locator('.studio-badge')).toHaveText('3.0s');
   await expect(card.getByRole('button', { name: 'Use full video' })).toHaveCount(0);
-  // Any one to four video types can be picked; the last one stays on.
+  // Any of the video types can be picked; the last one stays on.
   const modes = page.getByRole('group', { name: 'Video types to make' });
-  for (const name of ['Interactive challenge', 'Ridiculous words', 'Hidden messages']) await modes.getByRole('button', { name }).click();
+  for (const name of ['Interactive challenge', 'Ridiculous words', 'Hidden messages', 'Noob vs Pro vs Inhuman', 'Clear the Bowl', 'Angry Customer']) await modes.getByRole('button', { name }).click();
   await expect(modes.getByRole('button', { name: 'Satisfying speedrun' })).toBeDisabled();
   await expect(modes.locator('[aria-pressed=true]')).toHaveCount(1);
   // This stand-in has no real round behind it, so it can't be edited again and its video is left alone.

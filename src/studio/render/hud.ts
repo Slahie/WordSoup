@@ -151,9 +151,13 @@ export class HudState {
     return { x: keyframes(p, xs, 4), y: keyframes(p, ys, 4) };
   }
 
-  /** `hideBand` leaves the vertical word band empty (a session video draws its own content there). */
-  draw(ctx: CanvasRenderingContext2D, s: GameSession, dict: Dictionary, t: number, hideBand = false): void {
+  /** `hideBand` leaves the vertical word band empty, and `hideBar` the HUD's place (a session video draws its own content there). */
+  draw(ctx: CanvasRenderingContext2D, s: GameSession, dict: Dictionary, t: number, hideBand = false, hideBar = false): void {
     const L = this.L;
+    if (hideBar) {
+      if (L.band && !hideBand) this.drawBand(ctx, L.band, s, dict, t);
+      return;
+    }
     if (L.buttons) {
       drawButton(ctx, L.btnLeft, 'pause');
       drawButton(ctx, L.btnRight, 'sound');

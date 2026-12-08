@@ -5,10 +5,11 @@ import { newId } from '../gallery/db';
 import type { Personality, Skill } from '../bot/profile';
 import { breathe } from '../record/render';
 import { bitrateFor, dprFor, getStudio } from '../settings';
-import { simulateRound, type RoundRecord } from '../sim';
+import type { RoundRecord } from '../sim';
 import { KIND_INFO, kindLabel, type ShortKind } from './kinds';
 import { ATTEMPTS, LONG_CHANCE, botFor, cutIsGreat, cutScore, longTarget, planShort, type ShortCut } from './plan';
 import { applyEdit, newEdit, type EditedCut } from './edit';
+import { playFor } from './play';
 import { renderShort } from './render';
 import {
   dayKey, drawKind, dueSlot, loadSchedule, markSlot, rememberTitle, saveSchedule, toggleKind, type ScheduleState, type SlotTime,
@@ -210,7 +211,7 @@ export class SessionRunner {
   /** Plays a saved session's round again (same seeds, same bot, so the same game) and finds its moments. */
   private async replay(item: SessionItem, signal: AbortSignal): Promise<{ rec: RoundRecord; cut: ShortCut }> {
     const bot = { ...botFor(item.kind, Math.random), personality: item.personality as Personality, skill: item.skill as Skill, seed: item.botSeed };
-    const rec = await simulateRound(this.dict, getLexicon(this.dict), { seed: item.seed, bot }, { signal, pause: breathe, yieldEvery: 12 });
+    const rec = await playFor(item.kind, this.dict, getLexicon(this.dict), { seed: item.seed, bot }, { signal, pause: breathe, yieldEvery: 12 });
     // Sessions from before edits must still give the same video. Their long cuts didn't keep the length they aimed for: the closest is it.
     const targets = !item.long || item.target ? [item.target] : Array.from({ length: 25 }, (_, i) => 34 + i);
     const length = item.full?.duration ?? item.duration;
@@ -258,8 +259,8 @@ export class SessionRunner {
     const target = longTarget(Math.random);
     for (let i = 0; i < ATTEMPTS[kind]; i++) {
       this.set({ phase: `Playing bowl ${i + 1} for a ${long ? 'long ' : ''}${KIND_INFO[kind].name.toLowerCase()} moment`, progress: 0 });
-      const spec = { seed: studioSeed(), bot: { ...botFor(kind, Math.random), seed: crypto.getRandomValues(new Uint32Array(1))[0] } };
-      const rec = await simulateRound(this.dict, lex, spec, { signal, pause: breathe, yieldEvery: 12 });
+      const spec = { seed: studioSeed(), bot: { ...botFor(kind, Math.random, long), seed: crypto.getRandomValues(new Uint32Array(1))[0] } };
+      const rec = await playFor(kind, this.dict, lex, spec, { signal, pause: breathe, yieldEvery: 12 });
       const cut = planShort(kind, rec, { long, target });
       if (cut && (!best || cutScore(cut) > cutScore(best.cut))) best = { rec, cut, target };
       if (best && cutIsGreat(best.cut)) break;

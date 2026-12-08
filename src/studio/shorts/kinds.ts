@@ -2,9 +2,9 @@
 // vertical (9:16) video of one of these types, chosen at random, ready to post on TikTok, Reels, Shorts and
 // Facebook. The numbers follow the posting plan (there is no video 4).
 
-export type ShortKind = 'challenge' | 'ridiculous' | 'message' | 'speedrun';
+export type ShortKind = 'challenge' | 'ridiculous' | 'message' | 'speedrun' | 'versus' | 'clear' | 'customer';
 
-export const SHORT_KINDS: readonly ShortKind[] = ['challenge', 'ridiculous', 'message', 'speedrun'];
+export const SHORT_KINDS: readonly ShortKind[] = ['challenge', 'ridiculous', 'message', 'speedrun', 'versus', 'clear', 'customer'];
 
 export interface KindInfo {
   /** The number in the posting plan. */
@@ -34,6 +34,18 @@ export const KIND_INFO: Record<ShortKind, KindInfo> = {
   speedrun: {
     video: 5, name: 'Satisfying speedrun', slug: 'satisfying-speedrun', min: 6, max: 15,
     blurb: 'Rapid words with the heat climbing, dead time cut out, and an ending that loops into the start.',
+  },
+  versus: {
+    video: 6, name: 'Noob vs Pro vs Inhuman', slug: 'noob-vs-pro-vs-inhuman', min: 15, max: 22,
+    blurb: 'Three bots of rising skill play the same bowl, and their scores stack up side by side.',
+  },
+  clear: {
+    video: 7, name: 'Clear the Bowl', slug: 'clear-the-bowl', min: 15, max: 24,
+    blurb: 'No refills: the bot uses up all 70 letters as a counter ticks down. Sometimes one letter is left. Loops.',
+  },
+  customer: {
+    video: 8, name: 'Angry Customer', slug: 'angry-customer', min: 12, max: 20,
+    blurb: 'A customer loses patience while the bot serves the wrong words. It makes it with a split second left, or not at all.',
   },
 };
 

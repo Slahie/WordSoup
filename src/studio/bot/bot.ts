@@ -4,7 +4,9 @@ import { Rng } from '../../game/rng';
 import { CONTAIN_RADIUS, LETTER_RADIUS } from '../../game/rules';
 import type { GameSession, SessionEvent } from '../../game/session';
 import { BACKTRACK_CLEARANCE, LIVE_CLEARANCE, Obstacles, dist, route } from './geometry';
-import { letterCounts, type Lexicon } from './lexicon';
+import { DOUBLE_SECONDS } from '../../game/orders';
+import { splitLetters } from './clear';
+import { AWKWARD, letterCounts, type Lexicon } from './lexicon';
 import { playableMessages, waitFor } from './messages';
 import { CurvePath, hermite, minJerk } from './motion';
 import { Planner, pathLength, type BotLetter, type PlanContext, type PlanMode, type WordPlan } from './planner';
@@ -58,6 +60,9 @@ const CHURN_FROM = 30;
 /** Seconds a line of n words needs: the stare, then each word. */
 const messageTime = (n: number) => 3 + 1.5 * n;
 
+/** Clear the Bowl: how often the bot ends up stuck with one last letter. */
+const LONELY_CHANCE = 0.35;
+
 interface Message {
   words: string[];
   /** Every letter is in the bowl: it is being spelled now, with nothing in between. */
@@ -89,11 +94,16 @@ export class Bot {
   /** How the next think should look: a long still stare before a message, a short beat between its words. */
   private beat: 'stare' | 'word' | 'after' | null = null;
 
-  constructor(private session: GameSession, private input: InputLike, lex: Lexicon, readonly cfg: BotConfig) {
+  /** Clear the Bowl: the words that use up every letter, and how many letters they leave behind. */
+  private split: { words: string[]; leave: number; size: number } | null = null;
+  /** Angry Customer: the ticket being worked on, words served before it, and wrong dishes to serve first. */
+  private ticket = { word: '', from: 0, wrong: 0 };
+
+  constructor(private session: GameSession, private input: InputLike, private lex: Lexicon, readonly cfg: BotConfig) {
     this.prof = effectiveProfile(cfg);
     this.planner = new Planner(lex, this.prof, cfg.seed);
     this.rng = new Rng(cfg.seed);
-    const lines = cfg.skill === 'inhuman' && cfg.personality !== 'normal' ? playableMessages(lex) : [];
+    const lines = cfg.skill === 'inhuman' && cfg.personality !== 'normal' && !cfg.job ? playableMessages(lex) : [];
     const taste = new Rng(cfg.seed ^ 0x5eed);
     this.lines = lines.map((words) => ({ words, need: letterCounts(words.join('')).counts, taste: 0.5 + taste.next() * 1.5 }));
     for (const words of lines) for (const w of words) this.lineWords.add(w);
@@ -207,6 +217,13 @@ export class Bot {
 
   private decide(): WordPlan | null {
     this.finale.active = false;
+    if (this.cfg.job === 'clear') return this.clear();
+    if (this.cfg.job === 'customer') {
+      if (this.session.order) return this.customer(this.session.order);
+      // Between customers: a breather, quick words for double points, then hands free for the next one.
+      const left = this.session.doubleTimer;
+      return left > 2.5 && left < DOUBLE_SECONDS - 2 ? this.plan('build') : null;
+    }
     if (this.lines.length) {
       const m = this.message();
       if (m !== undefined) return m;
@@ -231,6 +248,78 @@ export class Bot {
       case 'viral':
         return this.viral();
     }
+  }
+
+  /** Uses up every letter in the bowl, the easiest word to drag first (or all but one hard letter). */
+  private clear(): WordPlan | null {
+    const s = this.session, size = s.world.bodies.length;
+    const found = new Set(s.found.map((f) => f.word));
+    const left = (): string[] => (this.split?.words ?? []).filter((w) => !found.has(w));
+    // A slip can serve a word that wasn't planned: split what is left again.
+    if (!this.split || (this.split.size !== size && left().join('').length + this.split.leave !== size)) {
+      const letters = s.world.bodies.map((b) => b.ch), seed = this.cfg.seed + size;
+      const first = new Rng(this.cfg.seed ^ 0xc1ea).next() < LONELY_CHANCE ? 1 : 0;
+      let made: { words: string[]; leave: number } | null = null;
+      for (const leave of first ? ([1, 0] as const) : ([0, 1] as const)) {
+        const words: string[] | null = made ? null : splitLetters(this.lex, letters, leave, seed, found);
+        if (words) made = { words, leave };
+      }
+      this.split = { ...(made ?? { words: [], leave: size }), size };
+    }
+    let words: string[] = left().filter((w) => !this.avoid.has(w));
+    if (!words.length) {
+      this.avoid.clear();
+      words = left();
+    }
+    const ctx = this.context(this.prof.think + 0.4);
+    this.stats.decisions++;
+    for (const wind of [false, true]) {
+      let best: WordPlan | null = null;
+      for (const w of words) {
+        const p = this.planner.planExact(w, ctx, wind);
+        if (p && (!best || p.tau / p.word.length < best.tau / best.word.length)) best = p;
+        if (wind && best) break;
+      }
+      if (best) return best;
+    }
+    return null;
+  }
+
+  /** The kitchen's worst waiter: a few dishes that only look like the order, then the order. */
+  private customer(order: string): WordPlan | null {
+    const s = this.session;
+    if (this.ticket.word !== order) this.ticket = { word: order, from: s.found.length, wrong: 2 + this.rng.int(2) };
+    const ctx = this.context(this.prof.think + 0.4);
+    this.stats.decisions++;
+    if (s.found.length - this.ticket.from < this.ticket.wrong) {
+      for (const w of this.lookalikes(order, ctx)) {
+        const p = this.planner.planExact(w, ctx, false);
+        if (p) return p;
+      }
+    }
+    return this.planner.planExact(order, ctx);
+  }
+
+  /** Words most easily mistaken for `order`, spelled without using up the letters it needs. */
+  private lookalikes(order: string, ctx: PlanContext): string[] {
+    const lex = this.lex;
+    const spare = letterCounts(ctx.letters.map((l) => l.ch)).counts, need = letterCounts(order).counts;
+    let mask = 0;
+    for (let k = 0; k < 26; k++) {
+      spare[k] = Math.max(0, spare[k] - need[k]);
+      if (spare[k]) mask |= 1 << k;
+    }
+    const out: { w: string; score: number }[] = [];
+    for (const n of [order.length, order.length - 1, order.length + 1]) {
+      for (const i of lex.byLength[n]) {
+        const w = lex.words[i];
+        if (lex.tier[i] > 1 || w === order || ctx.found.has(w) || this.avoid.has(w) || AWKWARD.has(w) || !lex.formable(i, spare, mask)) continue;
+        let same = 0;
+        for (let k = 0; k < n; k++) if (w[k] === order[k]) same += k === 0 ? 1.5 : 1;
+        out.push({ w, score: same * 2 + lex.common[i] * 1.5 + (lex.tier[i] === 0 ? 1 : 0) - (n === order.length ? 0 : 1) });
+      }
+    }
+    return out.sort((a, b) => b.score - a.score || (a.w < b.w ? -1 : 1)).slice(0, 25).map((x) => x.w);
   }
 
   /** An everyday player: common short words, never past the score cap (it just keeps looking instead). */
@@ -406,7 +495,10 @@ export class Bot {
       to = { x: from.x + (fp.x - from.x) * 0.3 + (this.rng.next() - 0.5) * 4, y: from.y + (fp.y - from.y) * 0.3 + (this.rng.next() - 0.5) * 4 };
     } else {
       dur = 0.3 + this.rng.next() * 0.2;
-      to = this.wanderPoint(from);
+      // Stuck with the last letter of the bowl: circle it, as if staring would help.
+      const last = this.cfg.job === 'clear' && this.session.world.bodies.length === 1 ? this.pos(this.session.world.bodies[0]) : null;
+      if (last) dur += 0.35;
+      to = this.wanderPoint(last ?? from);
     }
     // Everyday players drift off now and then.
     if (plan && !beat && this.cfg.personality === 'normal' && this.rng.next() < 0.14) dur += 1.2 + this.rng.next() * 1.8;

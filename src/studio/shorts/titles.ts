@@ -185,6 +185,102 @@ export const TITLES: Record<ShortKind, readonly string[]> = {
     the soup grind continues
     just a casual display of literacy
   `),
+  versus: list(`
+    same bowl three different brains
+    which one are you
+    i'm somewhere between the first two
+    the first one is me before coffee
+    everyone thinks they're the second one
+    the skill gap is getting out of hand
+    be honest about which one you are
+    we all start somewhere
+    the third one needs to be studied
+    same letters very different results
+    the second one thought it was good
+    this is why i don't play against robots
+    a brief history of my confidence
+    the gap between two and three is upsetting
+    i was proud of my score until this
+    the first one is doing its best
+    equal opportunity soup
+    same soup different spoons
+    my score was somewhere in there
+    that last score can't be healthy
+    the learning curve is vertical
+    leave some letters for the rest of us
+    i peaked at number one
+    the noob had a nice time though
+    the same ninety seconds apparently
+    tag the first one
+    some of us are just here for the soup
+    the pro went home after this
+    three levels of vocabulary
+    practice does not explain the third one
+  `),
+  clear: list(`
+    no refills
+    there were seventy letters in there
+    somebody was hungry
+    finish your soup
+    my mother would be proud
+    clean bowl club
+    i could not look away from this
+    just one more spoonful
+    nothing left but broth
+    every last letter
+    that's one way to finish dinner
+    leave no letter behind
+    the bowl never stood a chance
+    waiting for it to get stuck
+    a very thorough lunch
+    counting down the letters
+    the last few are always the hardest
+    this is strangely stressful
+    no leftovers tonight
+    can you please leave some for the others
+    portion control was not considered
+    watch the counter
+    i held my breath at the end
+    this is what finishing your plate looks like
+    licking the bowl at this point
+    the dishes basically did themselves
+    seventy letters walked into a bowl
+    the soup of the day is gone
+    one bowl no refills
+    all you can spell
+  `),
+  customer: list(`
+    the customer is always right
+    that is not what they ordered
+    first day on the job
+    please be patient with our staff
+    we are short staffed tonight
+    one star
+    the waiter is doing their best
+    this is why i cook at home
+    somebody get the manager
+    the kitchen is a little behind
+    no tip
+    it was right there
+    close enough apparently wasn't
+    table four is not happy
+    your order will be right out
+    service with a smile
+    i would have left too
+    how hard can one word be
+    the customer asked very politely at first
+    reading the ticket is optional
+    working in a kitchen is relaxing
+    this review is going to hurt
+    the tension in this restaurant
+    they only wanted one thing
+    we apologize for the wait
+    everyone who has worked in food service
+    that patience bar gave me flashbacks
+    it's the thought that counts
+    the ticket was pretty clear
+    would you like to speak to the chef
+  `),
 };
 
 /** Suitable for any gameplay format. */

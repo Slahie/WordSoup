@@ -165,15 +165,18 @@ export class Planner {
     return best;
   }
 
-  /** Plan one specific word (a word of a message), ignoring the reserve. Null when it can't be spelled right now. */
-  planExact(word: string, ctx: PlanContext): WordPlan | null {
+  /**
+   * Plan one specific word (a word of a message, an order), ignoring the reserve. Null when it can't be spelled right
+   * now; `wind` false only looks for simple drags, which is much quicker.
+   */
+  planExact(word: string, ctx: PlanContext, wind = true): WordPlan | null {
     const i = this.lex.index.get(word);
     if (i === undefined || ctx.found.has(word)) return null;
     const byId = new Map(ctx.letters.map((l) => [l.id, l]));
     const byChar = groupByChar(ctx.letters), obs = new Obstacles(ctx.obstacles ?? ctx.letters), beam = Math.max(this.prof.beam, 16);
     // Simple drags when the bowl allows it; otherwise wind between the letters.
     const a = assign(word.toUpperCase(), byChar, byId, obs, ctx.cursor, beam, new Map()) ??
-      assign(word.toUpperCase(), byChar, byId, obs, ctx.cursor, DEEP_BEAM, new Map(), [], true);
+      (wind ? assign(word.toUpperCase(), byChar, byId, obs, ctx.cursor, DEEP_BEAM, new Map(), [], true) : null);
     const plan = a ? this.evaluate(i, a, 'score', ctx) : null;
     if (plan) plan.deep = true;
     return plan;

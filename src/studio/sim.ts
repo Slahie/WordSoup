@@ -49,6 +49,13 @@ export interface AudioCue {
   e: SessionEvent | { type: 'ui'; name: 'ambient' | 'ready' | 'cook' | 'tick' | 'reveal' | 'stop' };
 }
 
+/** An order ticket the customers' bot worked on. */
+export interface Ticket {
+  word: string;
+  frame: number; // when it went up
+  served: number; // when its word was served, or -1
+}
+
 export interface RoundRecord {
   spec: RoundSpec;
   totalFrames: number;
@@ -63,6 +70,10 @@ export interface RoundRecord {
   stats: BotStats;
   /** Sentences the Inhuman bot spelled, in order (absent in older recordings). */
   messages?: string[];
+  /** Order tickets, in order (only with the 'customer' job). */
+  tickets?: Ticket[];
+  /** Several rounds laid end to end (joinRounds): every frame above counts from the start of the first. */
+  rounds?: RoundRecord[];
   hash: string;
   simMs: number;
 }
@@ -89,8 +100,30 @@ class RecordingInput implements InputLike {
   }
 }
 
-export function newSession(dict: Dictionary, seed: number): GameSession {
-  return new GameSession({ mode: 'studio', seed, dict });
+export function newSession(dict: Dictionary, spec: RoundSpec): GameSession {
+  return new GameSession({ mode: 'studio', seed: spec.seed, dict, refill: spec.bot.job !== 'clear', orders: spec.bot.job === 'customer' });
+}
+
+/** The frame each round of a record starts on. */
+export function roundStarts(rec: RoundRecord): number[] {
+  let at = 0;
+  return (rec.rounds ?? [rec]).map((r) => (at += r.totalFrames) - r.totalFrames);
+}
+
+/** Lays rounds end to end as one record, so a video can cut between them. Its spec and summary are the last round's. */
+export function joinRounds(rounds: RoundRecord[]): RoundRecord {
+  const last = rounds[rounds.length - 1];
+  const out: RoundRecord = { ...last, rounds, startFrame: rounds[0].startFrame, words: [], cues: [], actions: [], totalFrames: 0, cursor: new Float32Array(rounds.reduce((n, r) => n + r.cursor.length, 0)) };
+  for (const r of rounds) {
+    const at = out.totalFrames;
+    out.cursor.set(r.cursor, at * 3);
+    for (const w of r.words) out.words.push({ ...w, beginFrame: w.beginFrame + at, frame: w.frame + at });
+    for (const c of r.cues) out.cues.push({ ...c, f: c.f + at });
+    for (const a of r.actions) out.actions.push({ ...a, f: a.f + at });
+    if (r === last) out.endFrame = r.endFrame < 0 ? -1 : r.endFrame + at;
+    out.totalFrames += r.totalFrames;
+  }
+  return out;
 }
 
 export function worldHash(s: GameSession): string {
@@ -105,7 +138,7 @@ export async function simulateRound(
   dict: Dictionary, lex: Lexicon, spec: RoundSpec, opts: { pause?: () => Promise<void>; yieldEvery?: number; signal?: AbortSignal } = {},
 ): Promise<RoundRecord> {
   const t0 = now();
-  const session = newSession(dict, spec.seed);
+  const session = newSession(dict, spec);
   const input = new SelectionInput(session);
   const rec = new RecordingInput(input);
   const bot = new Bot(session, rec, lex, spec.bot);
@@ -117,6 +150,8 @@ export async function simulateRound(
   let endFrame = -1;
   const cursor: number[] = [];
   const served: number[] = []; // frames of valid words
+  const tickets: Ticket[] = [];
+  let order = '';
 
   const off = session.on((e) => {
     cues.push({ f: frame, e: audioEvent(e) });
@@ -130,7 +165,8 @@ export async function simulateRound(
         word: e.found.word, points: e.found.points, tier: e.found.tier, comboLevel: e.comboLevel, comboUp: e.comboUp,
         fun: !!lex.fun[lex.index.get(e.found.word) ?? -1], beginFrame, frame, timeLeft: session.timeLeft, rapid, x: cx, y: cy,
       });
-    } else if (e.type === 'reject') rejects++;
+    } else if (e.type === 'double') tickets[tickets.length - 1].served = frame;
+    else if (e.type === 'reject') rejects++;
     else if (e.type === 'end') endFrame = frame;
   });
 
@@ -149,6 +185,10 @@ export async function simulateRound(
       input.tick(t * 1000);
       session.update(DT);
       session.syncRenderPose();
+      if (session.order !== order) {
+        order = session.order;
+        if (order) tickets.push({ word: order, frame, served: -1 });
+      }
       cursor.push(bot.cursor.x, bot.cursor.y, bot.cursor.down ? 1 : 0);
       if (endFrame >= 0 && frame >= endFrame + Math.round((RESULTS_DELAY_SECONDS + RESULTS_CARD_SECONDS) * FPS)) break;
       if (opts.pause && now() - lastYield > yieldEvery) {
@@ -170,7 +210,7 @@ export async function simulateRound(
   }
   return {
     spec, totalFrames: frame + 1, startFrame: READY_FRAMES, endFrame, cursor: Float32Array.from(cursor), actions: rec.log, words, rejects, cues,
-    summary: session.summary(), stats: bot.stats, messages: [...bot.messages], hash: worldHash(session), simMs: now() - t0,
+    summary: session.summary(), stats: bot.stats, messages: [...bot.messages], ...(tickets.length ? { tickets } : {}), hash: worldHash(session), simMs: now() - t0,
   };
 }
 
@@ -189,7 +229,7 @@ export class Replay {
   private ai = 0;
 
   constructor(dict: Dictionary, readonly record: RoundRecord) {
-    this.session = newSession(dict, record.spec.seed);
+    this.session = newSession(dict, record.spec);
     this.input = new SelectionInput(this.session);
   }
 

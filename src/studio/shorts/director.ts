@@ -8,6 +8,7 @@ import { worldToCss, type Box, type GameLayout } from '../render/layout';
 import { FPS, type RoundRecord } from '../sim';
 import { CARD, CHALLENGE_SECONDS, COUNT_SECONDS, type Featured, type MessageLine, type ShortCut, type ShortFx } from './plan';
 import { outFrame, type EditedCut } from './edit';
+import { bandTitle, clearBoard, customerBoard, lonelySign, turnCard, versusBoard, versusTally } from './boards';
 
 // The edit on top of a session video's gameplay. The compositor draws the game exactly as a recording does
 // (vertical frame); the director then frames it (the mouse-following zoom and the full-screen cuts, edit.ts) and adds what each video type
@@ -23,6 +24,13 @@ const DARK = 'rgba(16, 13, 9, 0.9)';
 /** Zoom while following the mouse: moderate, so the hard follow stays watchable. */
 const ZOOM = 1.3;
 const UNZOOMED = 1.0005;
+/** The videos with a board in place of the HUD (boards.ts): the hook they open on, in the word band, and how long it stays. */
+const HOOKS: Partial<Record<ShortFx['k'], { lines: [string, string]; color: string }>> = {
+  versus: { lines: ['SAME BOWL', 'THREE BRAINS'], color: C.gold },
+  clear: { lines: ['NO REFILLS', 'CAN IT EAT EVERY LETTER?'], color: C.gold },
+  customer: { lines: ['WAITING 20 MINUTES', 'FOR THIS ORDER'], color: C.bad },
+};
+const HOOK_SECONDS = 1.6;
 /** How far the picture punches in when a big word lands, and for how long. */
 const PUNCH = 0.1, PUNCH_SECONDS = 0.3;
 /** Gaming-edit follow: the camera locks onto the pointer and chases it hard. A tiny dead zone (CSS px) only
@@ -50,14 +58,20 @@ export class Director {
 
   /** Compositor options for source frame f. */
   options(f: number): FrameOptions {
-    return { cursor: true, scanlines: false, hook: null, callouts: [], hideBand: this.hideBand(f), bare: this.camera(f).z > UNZOOMED };
+    return { cursor: true, scanlines: false, hook: null, callouts: [], hideBand: this.hideBand(f), bare: this.camera(f).z > UNZOOMED, noCard: this.cut.fx.k === 'versus', hideHud: !!HOOKS[this.cut.fx.k] };
   }
 
   private hideBand(f: number): boolean {
     const fx = this.cut.fx;
     if (fx.k === 'challenge') return f < fx.goF + Math.round(0.9 * FPS);
     if (fx.k === 'message') return !!this.line(f);
-    return false;
+    return this.hookAge(f) >= 0 || (fx.k === 'versus' && !!turnCard(fx, f)) || (fx.k === 'clear' && lonelySign(fx, f));
+  }
+
+  /** Seconds the opening hook has been up, or -1. A looping video really opens once its blend is over. */
+  private hookAge(f: number): number {
+    const age = outFrame(this.cut.segments, f) / FPS;
+    return HOOKS[this.cut.fx.k] && age < HOOK_SECONDS + this.cut.loopSeconds ? age : -1;
   }
 
   /** The hidden message on screen at frame f, if any. */
@@ -123,6 +137,8 @@ export class Director {
     out.setTransform(dpr, 0, 0, dpr, 0, 0);
     if (cam.z > UNZOOMED) comp.drawFixed(out, this.hideBand(f));
     this.overlay(out, comp, f, this.cut.fx);
+    const age = this.hookAge(f), hook = HOOKS[this.cut.fx.k];
+    if (hook && age >= 0) bandTitle(out, L, this.band(), hook.lines, hook.color, 1);
     out.setTransform(1, 0, 0, 1, 0, 0);
     out.globalAlpha = 1;
   }
@@ -141,6 +157,16 @@ export class Director {
       }
       case 'speedrun':
         return;
+      case 'versus': {
+        versusBoard(g, this.L, f, fx, comp.replay.session);
+        versusTally(g, this.L, f, fx);
+        const t = turnCard(fx, f);
+        return t ? bandTitle(g, this.L, this.band(), [t.name], t.color, t.age) : undefined;
+      }
+      case 'clear':
+        return clearBoard(g, this.L, f, fx, comp.replay.session);
+      case 'customer':
+        return customerBoard(g, this.L, f, fx);
     }
   }
 

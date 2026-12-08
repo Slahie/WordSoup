@@ -1,8 +1,9 @@
 import { SHORT_KINDS, type ShortKind } from './kinds';
 
 // The daily recording schedule and the shuffle that decides what each session makes. Times are the computer's
-// local time. Every day the five sessions draw from a shuffled bag holding each video type you picked (one to four)
-// plus one extra, so each appears every day, the order is never the same, and the next type is never shown in advance.
+// local time. The five daily sessions draw from a shuffled bag holding each video type you picked. With fewer than five
+// picked, every day starts a new bag with one extra, so each appears every day. With five or more the bag carries over
+// to the next day, so each appears before any comes round again. The order is never shown in advance.
 // The pure functions take the state and return a new one; persistence is separate.
 
 export const SLOT_TIMES = ['07:00', '10:30', '13:00', '16:00', '20:00'] as const;
@@ -23,7 +24,9 @@ export interface ScheduleState {
   auto: boolean;
   /** The video types sessions may make: at least one. */
   kinds: ShortKind[];
-  /** Today's remaining draws. */
+  /** How many video types there were when this was saved (absent: the first four). */
+  known?: number;
+  /** The remaining draws. */
   bag: { day: string; kinds: ShortKind[] } | null;
   last: ShortKind | null;
   /** day → slot time → what happened. */
@@ -32,7 +35,7 @@ export interface ScheduleState {
   recentTitles: string[];
 }
 
-export const INITIAL_SCHEDULE: ScheduleState = { auto: false, kinds: [...SHORT_KINDS], bag: null, last: null, slots: {}, recentTitles: [] };
+export const INITIAL_SCHEDULE: ScheduleState = { auto: false, kinds: [...SHORT_KINDS], known: SHORT_KINDS.length, bag: null, last: null, slots: {}, recentTitles: [] };
 
 const pad = (n: number) => String(n).padStart(2, '0');
 
@@ -108,8 +111,9 @@ export function newBag(picked: readonly ShortKind[], last: ShortKind | null, ext
 
 /** Draws the next video type for a session on `day`. */
 export function drawKind(state: ScheduleState, day: string, rand: () => number): { kind: ShortKind; state: ScheduleState } {
-  let kinds = state.bag?.day === day ? state.bag.kinds : [];
-  if (!kinds.length) kinds = newBag(state.kinds, state.last, state.bag?.day !== day, rand);
+  const many = state.kinds.length >= SLOT_TIMES.length;
+  let kinds = many || state.bag?.day === day ? (state.bag?.kinds ?? []) : [];
+  if (!kinds.length) kinds = newBag(state.kinds, state.last, !many && state.bag?.day !== day, rand);
   const [kind, ...rest] = kinds;
   return { kind, state: { ...state, bag: { day, kinds: rest }, last: kind } };
 }
@@ -141,7 +145,10 @@ export function loadSchedule(): ScheduleState {
   try {
     const raw = localStorage.getItem(KEY);
     if (raw) {
-      const s = { ...INITIAL_SCHEDULE, ...(JSON.parse(raw) as Partial<ScheduleState>) };
+      const s = { ...INITIAL_SCHEDULE, known: 4, ...(JSON.parse(raw) as Partial<ScheduleState>) };
+      // New video types join in if every type there was is picked; a narrower choice is left as it is.
+      if (s.known < SHORT_KINDS.length && s.kinds.length >= s.known) Object.assign(s, { kinds: [...SHORT_KINDS], bag: null });
+      s.known = SHORT_KINDS.length;
       // A session that was recording when the page closed did not finish.
       for (const day of Object.keys(s.slots)) {
         for (const slot of Object.keys(s.slots[day]) as SlotTime[]) {
