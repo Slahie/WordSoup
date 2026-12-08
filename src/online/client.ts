@@ -30,9 +30,27 @@ export interface BowlResult {
 }
 /** Point totals for the day and for life, then the fastest speedruns of the day and of all time (values in ms). */
 export type Period = 'daily' | 'points' | 'speed' | 'speed-all';
+/** `value` is what the board is sorted by. The rest is missing from a board cached by the previous release. */
+export interface BoardRow {
+  rank: number; username: string; value: number;
+  /** Fastest run in ms, or highest single game. */
+  best?: number;
+  /** Fastest run or points today: null without one. */
+  today?: number | null;
+  /** Finished games of this mode. */
+  games?: number;
+  /** Ranked: lifetime points. */
+  total?: number;
+  /** Speedrun: the day of the fastest run, and the words it took. */
+  day?: string; words?: number;
+}
 export interface Board {
-  rows: { rank: number; username: string; value: number }[];
+  rows: BoardRow[];
   more: boolean;
+  /** The world record, or the highest single ranked game. */
+  record?: { username: string; value: number; day?: string } | null;
+  /** Everyone who has finished a game of this mode, and how many they finished. */
+  players?: number; games?: number;
 }
 export interface PlayerProfile {
   username: string; registered: boolean; admin: boolean;

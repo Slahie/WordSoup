@@ -497,9 +497,19 @@ test('speedrun: LiveSplit timer, instant restarts, and a verified time on its ow
     const board = [[1, 'brothy', 41230], [2, 'kale_yeah', 48770], [3, 'ladle_lord', 58300], [4, 'me', time || 64520]]
       .map(([rank, username, value]) => ({ rank, pos: rank, username, value, me: username === 'me' }));
     if (url.pathname.endsWith('/around')) {
-      return route.fulfill({ contentType: 'application/json', body: JSON.stringify(url.searchParams.get('period')!.startsWith('speed') ? { place: 4, players: 9, value: time || 64520, rows: board } : null) });
+      return route.fulfill({ contentType: 'application/json', body: JSON.stringify(url.searchParams.get('period')!.startsWith('speed') ? { place: 4, players: 12, value: time || 64520, rows: board } : null) });
     }
-    return route.fulfill({ json: { rows: board, more: false } });
+    if (!url.searchParams.get('period')!.startsWith('speed')) return route.fulfill({ json: {
+      more: false, players: 214, games: 3180, record: { username: 'ladle_lord', value: 14880 },
+      rows: [['ladle_lord', 2184200, 18450, 14880, 341], ['guest_0f3a9c1b2d4', 484200, null, 9120, 96], ['a_twenty_letter_name', 184200, 112450, 8800, 61], ['brothy', 9200, 1200, 5100, 4]]
+        .map(([username, total, today, best, games], i) => ({ rank: i + 1, username, value: total, total, today, best, games })),
+    } });
+    const more = Array.from({ length: 8 }, (_, i) => ({ rank: i + 5, username: `noodle_${i + 5}`, value: 71230 + i * 13370 }));
+    return route.fulfill({ json: {
+      more: false, players: 12, games: 1204, record: { username: 'brothy', value: 41230, day: '2026-11-28' },
+      rows: [...board, ...more].map(({ rank, username, value }, i) => ({ rank, username, value, best: value, today: i % 3 ? null : value + 900,
+        day: ['2026-11-28', '2026-12-01', '2026-11-30', '2026-09-12'][i % 4], words: 17 + i, games: 212 - i * 9 })),
+    } });
   });
   await page.goto('/');
   await pick(page, 'Speedrun');
@@ -535,27 +545,40 @@ test('speedrun: LiveSplit timer, instant restarts, and a verified time on its ow
   await dragFirstWord(page, runs.at(-1)!.seed, true);
   await page.clock.runFor(100);
   await expect(page.locator('.hudbar.run .time .val')).toHaveText('67');
-  // Its leaderboard has its own tab.
+  // One leaderboard shows both modes, without tabs.
+  await page.setViewportSize({ width: 1600, height: 1000 });
   await page.keyboard.press('Escape');
   await page.getByRole('button', { name: 'Quit to menu' }).click();
   await page.clock.resume();
   await page.getByRole('button', { name: 'Leaderboard' }).click();
   const boards = page.getByRole('dialog', { name: 'Leaderboard' });
-  await expect(boards.getByText('Finish a ranked game to get on this board.')).toBeVisible();
-  await page.screenshot({ path: 'test-results/ranked-board.png' });
-  await boards.getByRole('button', { name: 'Speedrun' }).click();
-  await expect(boards.getByRole('button', { pressed: true })).toHaveText([/Speedrun/, 'Today']);
-  await expect(boards.locator('.board-place')).toContainText('#4');
-  await expect(boards.getByRole('row', { name: /brothy/ })).toContainText('41.23');
-  await boards.getByRole('button', { name: 'All time' }).click();
-  await expect(boards.getByRole('row', { name: /me You/ })).toContainText('1:04.52');
-  await page.screenshot({ path: 'test-results/speedrun-board.png' });
-  await page.setViewportSize({ width: 360, height: 740 });
-  await page.screenshot({ path: 'test-results/speedrun-board-phone.png' });
-  expect(await boards.evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(0);
-  // Switching mode keeps the period.
-  await boards.getByRole('button', { name: 'Ranked' }).click();
-  await expect(boards.getByRole('button', { pressed: true })).toHaveText([/Ranked/, 'All time']);
+  const speed = boards.getByRole('region', { name: 'Speedrun' });
+  const points = boards.getByRole('region', { name: 'Ranked' });
+  await expect(points.getByText('Finish a ranked game to get on this board.')).toBeVisible();
+  await expect(points.getByRole('row', { name: /ladle_lord/ })).toContainText('184,200');
+  await expect(points.getByRole('columnheader')).toHaveText(['Rank', 'Player', /Points/, 'Today', 'Best', 'Games', 'Average', 'Kitchen']);
+  await expect(speed.getByRole('columnheader')).toHaveText(['Rank', 'Runner', /Time/, 'Behind', 'Today', 'Words', 'Runs', 'Date']);
+  await expect(speed.locator('.board-record')).toContainText('brothy');
+  await expect(speed.locator('.board-you')).toContainText('You’re 4th of 12 with 1:04.52, 6.22 behind 3rd');
+  await expect(speed.getByRole('row', { name: /brothy/ })).toContainText('WR');
+  await expect(speed.locator('.board-me')).toContainText('+23.29');
+  await page.screenshot({ path: 'test-results/boards.png' });
+  // Ten rows a page, and a way back to your own.
+  await speed.getByRole('button', { name: 'Next' }).click();
+  await expect(speed.getByRole('row')).toHaveCount(3);
+  await speed.getByRole('button', { name: 'Find me' }).click();
+  await expect(speed.locator('.board-me')).toBeVisible();
+  // Sorting by today re-ranks the same table.
+  await speed.getByRole('button', { name: 'Today' }).click();
+  await expect(speed.getByRole('columnheader', { name: 'Today' })).toHaveAttribute('aria-sort', 'ascending');
+  await expect(speed.locator('.board-you')).toContainText('today');
+  for (const [name, width, height] of [['1080p', 1920, 1080], ['laptop', 1366, 768], ['narrow', 1190, 800], ['tablet', 820, 1100], ['phone', 360, 740], ['small', 320, 568], ['landscape', 844, 390]] as const) {
+    await page.setViewportSize({ width, height });
+    await boards.evaluate((el, ranked) => { el.scrollTop = ranked ? el.scrollHeight / 2 : 0; }, name === 'small');
+    await page.screenshot({ path: `test-results/boards-${name}.png` });
+    expect(await boards.evaluate((el) => el.scrollWidth - el.clientWidth), `sideways scroll at ${name}`).toBe(0);
+    expect(await boards.locator('td:not(:nth-child(2)), th').evaluateAll((cells) => cells.filter((c) => c.scrollWidth > c.clientWidth + 1).map((c) => c.textContent)), `cut off at ${name}`).toEqual([]);
+  }
   expect(time).toBe(0); // no unfinished run was sent
 });
 

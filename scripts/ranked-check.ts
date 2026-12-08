@@ -199,6 +199,17 @@ try {
     const old = await (await request('profile', 'b')).json();
     assert.deepEqual([old.points, old.today, old.games, old.best, old.words, old.streak], [1760, 1760, 2, 900, 16, 1]);
     assert.deepEqual((await (await request('leaderboard?period=daily')).json()).rows.map((r: { value: number }) => r.value), [1760]);
+    // Speedruns finished before they had their own counter are in it.
+    await db.query(`insert into word_soup.bonus_runs(player_id, kind, day, seed, rules, status, score, time_ms, summary)
+      values ($1, 'speedrun', $2::date, 3, 1, 'verified', 100, 61000, '{"wordCount":20}')`, [players.b, day]);
+    await db.query('update word_soup.lifetime set games = 3 where player_id = $1', [players.b]);
+    await migrate('202612080001_leaderboard_details.sql');
+    const board = async (period: string) => (await request(`leaderboard?period=${period}`)).json();
+    const guest = old.username;
+    assert.deepEqual(await board('points'), { more: false, players: 1, games: 2, record: { username: guest, value: 900 },
+      rows: [{ rank: 1, username: guest, value: 1760, total: 1760, today: 1760, best: 900, games: 2 }] });
+    assert.deepEqual(await board('speed-all'), { more: false, players: 1, games: 1, record: { username: guest, value: 61000, day },
+      rows: [{ rank: 1, username: guest, value: 61000, best: 61000, today: 61000, day, words: 20, games: 1 }] });
     await db.query('delete from word_soup.players where id = $1', [players.b]);
   }
   await db.exec('set role authenticated');
@@ -206,7 +217,7 @@ try {
   await assert.rejects(db.query(`select public.ws_leaderboard('daily', current_date, 0, 20)`), /permission denied/);
   await db.exec('reset role; set role service_role');
   const emptyBoard = await rpc('ws_leaderboard', ['daily', day, 0, 20]);
-  assert.deepEqual(emptyBoard, { rows: [], more: false });
+  assert.deepEqual(emptyBoard, { rows: [], more: false, record: null, players: 0, games: 0 });
   await db.exec('reset role');
 
   assert.equal((await request('profile', 'a', undefined, false)).status, 404);
@@ -386,7 +397,8 @@ try {
     const around = await (await request(`around?period=${period}`, 'a')).json();
     assert.deepEqual([around.place, around.players], [1, 1]);
     assert.deepEqual(around.rows, [{ rank: 1, pos: 1, username: 'soup_taster', value: total, me: true }]);
-    assert.deepEqual((await (await request(`leaderboard?period=${period}`)).json()).rows, [{ rank: 1, username: 'soup_taster', value: total }]);
+    assert.deepEqual((await (await request(`leaderboard?period=${period}`)).json()).rows.map((r: { rank: number; username: string; value: number; today: number; total: number }) =>
+      [r.rank, r.username, r.value, r.today, r.total]), [[1, 'soup_taster', total, total, total]]);
     assert.equal(await (await request(`around?period=${period}`, 'b')).json(), null, 'no placing without a verified game');
   }
   for (const period of ['weekly', 'skill', 'all']) assert.equal((await request(`leaderboard?period=${period}`)).status, 400);
@@ -492,17 +504,22 @@ try {
       assert.equal((await (await request(`around?period=${period}`, 'b')).json()).value, fast.time);
     }
     assert.deepEqual((await (await request('leaderboard?period=points')).json()).rows, [], 'speedruns stay off the points boards');
+    const raced = await (await request('leaderboard?period=speed-all')).json();
+    assert.deepEqual([raced.players, raced.games, raced.record.value, raced.rows[0].games, raced.rows[0].words],
+      [1, 3, fast.time, 3, fast.expected.words.length], 'refused runs are not counted');
     const runner = await (await request('profile', 'b')).json();
     assert.deepEqual([runner.bestTime, runner.games, runner.streak, runner.best], [fast.time, 3, 1, 0]);
     // Old speedruns are cleared away, except each player's fastest.
     await db.exec('begin');
     await db.exec("update word_soup.bonus_runs set day = day - 40; select word_soup.maintenance()");
     assert.deepEqual((await (await request('leaderboard?period=speed')).json()).rows, [], 'the daily board resets');
-    assert.deepEqual((await (await request('leaderboard?period=speed-all')).json()).rows.map((r: { value: number }) => r.value), [fast.time]);
+    const kept = await (await request('leaderboard?period=speed-all')).json();
+    assert.deepEqual([kept.rows[0].value, kept.rows[0].today, kept.games], [fast.time, null, 3], 'cleared runs stay counted');
     assert.equal((await db.query('select 1 from word_soup.bonus_runs')).rows.length, 1);
     await db.exec('rollback');
     assert.equal((await request('moderate', 'c', { id: fast.id, action: 'remove_result' })).status, 200);
-    assert.deepEqual((await (await request('leaderboard?period=speed-all')).json()).rows.map((r: { value: number }) => r.value), [middle.time]);
+    const left = await (await request('leaderboard?period=speed-all')).json();
+    assert.deepEqual([left.rows[0].value, left.record.value, left.games], [middle.time, middle.time, 2], 'a removed record falls to the next run');
     await db.exec('delete from word_soup.rate_limits');
   }
   {

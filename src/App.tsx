@@ -6,7 +6,7 @@ import type { ReplayEvent } from './game/ranked';
 import { fmtRun } from './game/speedrun';
 import {
   ApiError, CaptchaCancelled, hasPendingResult, onPendingChange, onlineEnabled, reportError, reportLeft, sendPending, startBowl,
-  type BowlTicket, type Period,
+  type BowlTicket,
 } from './online/client';
 import { readAuthReturn } from './online/auth-flow';
 import { bestTime, recordBest } from './store/progress';
@@ -57,7 +57,7 @@ export default function App() {
   const [studioOpen, setStudioOpen] = useState(false);
   const [authReturn, setAuthReturn] = useState(() => onlineEnabled ? readAuthReturn() : null);
   const [online, setOnline] = useState<null | 'account' | 'leaderboard'>(authReturn ? 'account' : null);
-  const [boardPeriod, setBoardPeriod] = useState<Period>('daily');
+  const [boardMode, setBoardMode] = useState<'ranked' | 'speedrun'>('speedrun');
   const [focusName, setFocusName] = useState(false);
   const [kitchenOpen, setKitchenOpen] = useState(false);
   const [picking, setPicking] = useState(false); // choosing Ranked or Speedrun
@@ -247,7 +247,7 @@ export default function App() {
     setScreen({ name: 'results', kind: game.kind, key: game.key, summary, localBest: recordBest(summary, game.kind === 'speedrun'),
       ticket: events && game.ticket, events, video });
   };
-  const openBoard = (period: Period) => { setBoardPeriod(period); setOnline('leaderboard'); };
+  const openBoard = (mode: 'ranked' | 'speedrun') => { setBoardMode(mode); setOnline('leaderboard'); };
 
   const scale = pixelScale(vp);
 
@@ -262,7 +262,7 @@ export default function App() {
           onStart={() => { audio.unlock(); audio.click(); setPicking(true); }}
           onMultiplayer={onlineEnabled ? () => { audio.unlock(); audio.click(); setLobbyOpen(true); } : undefined}
           onKitchen={onlineEnabled ? () => { audio.unlock(); audio.click(); setKitchenOpen(true); } : undefined}
-          onOnline={(screen) => { if (screen === 'leaderboard') openBoard('daily'); else setOnline(screen); }}
+          onOnline={(screen) => { if (screen === 'leaderboard') openBoard('speedrun'); else setOnline(screen); }}
           pending={onlineEnabled && hasPendingResult()}
           restoring={restoring}
           onRetryResult={() => { void recoverResult(); }}
@@ -341,7 +341,7 @@ export default function App() {
           video={screen.video}
           onAgain={() => { void start(screen.kind); }}
           starting={Boolean(starting)}
-          onLeaderboard={() => openBoard(screen.kind === 'speedrun' ? 'speed' : 'daily')}
+          onLeaderboard={() => openBoard(screen.kind === 'speedrun' ? 'speedrun' : 'ranked')}
           onAccount={(focus) => { setFocusName(focus === 'name'); setOnline('account'); }}
           onKitchen={() => setKitchenOpen(true)}
           onMenu={() => { cancelStart(); setScreen({ name: 'title' }); }}
@@ -354,7 +354,7 @@ export default function App() {
         onClose={() => { cancelStart(); setPicking(false); }} />}
       {menu && !studioOpen && <Menu initialTab={menu} onClose={() => setMenu(null)} />}
       {online && !studioOpen && <Suspense fallback={<DialogLoader />}>
-        <OnlineDialog screen={online} period={boardPeriod} authReturn={authReturn} focusName={focusName} onClose={() => {
+        <OnlineDialog screen={online} mode={boardMode} authReturn={authReturn} focusName={focusName} onClose={() => {
           setAuthReturn(null);
           setFocusName(false);
           setOnline(null);

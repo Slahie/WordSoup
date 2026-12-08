@@ -193,7 +193,7 @@ minimum-quality threshold.
 ## Competitive play
 
 The server issues every bowl's seed. A fixed-clock replay checks the player's pointer path against the moving tiles
-and uses the game rules to derive the score or time. There are four boards: points today, lifetime points,
-fastest speedruns today and fastest ever. Two 90-second bowls started within 85 seconds of each other can't both count.
+and uses the game rules to derive the score or time. The leaderboard shows two tables side by side:
+speedruns by fastest time, and ranked by lifetime points. Either can be sorted by today's results. Two 90-second bowls started within 85 seconds of each other can't both count.
 Create an account by linking an email address or Google identity to a guest profile.
 Offline records stay available locally.

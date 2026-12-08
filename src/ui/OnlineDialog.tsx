@@ -1,35 +1,25 @@
-import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import type { Session } from '@supabase/supabase-js';
 import {
-  authClient, currentSession, ensureGuest, getAdmin, getAround, getBoard, getProfile, googleSignInAvailable, moderate, onlineEnabled, setUsername,
-  type AdminReport, type Around, type Board, type Period, type PlayerProfile,
+  authClient, currentSession, ensureGuest, getAdmin, getProfile, googleSignInAvailable, moderate, onlineEnabled, setUsername,
+  type AdminReport, type PlayerProfile,
 } from '../online/client';
 import { captchaToken } from '../online/captcha';
 import { clearAuthError, shouldRetryGoogleSignIn, startGoogleSignIn, type AuthReturn } from '../online/auth-flow';
 import { chefRank } from '../game/chef';
 import { fmtRun } from '../game/speedrun';
-import { noStoredSession, rememberMe, useMe } from '../online/me';
+import { rememberMe } from '../online/me';
 import { ChefProgress } from './PointsPanel';
 import { Icon } from './Icon';
+import { Leaderboard, type BoardMode } from './Leaderboard';
 import { Loader } from './Loader';
+import { displayName } from './PlacementLadder';
 
-const boards = [
-  { name: 'Ranked', icon: 'trophy', empty: 'No scores yet. Be the first!', join: 'Finish a ranked game to get on this board.', periods: [
-    ['daily', 'Today', 'Every ranked and 1v1 game you finish adds up. Resets at midnight ET.'],
-    ['points', 'All time', 'All the points you’ve ever earned.'],
-  ] },
-  { name: 'Speedrun', icon: 'play', empty: 'No runs yet. Set the first time!', join: 'Finish a speedrun to get on this board.', periods: [
-    ['speed', 'Today', 'The fastest empty bowls today. Resets at midnight ET.'],
-    ['speed-all', 'All time', 'The fastest empty bowls ever recorded.'],
-  ] },
-] satisfies { name: string; icon: 'trophy' | 'play'; empty: string; join: string; periods: [Period, string, string][] }[];
-const PAGE = 20;
 const message = (error: unknown) => error instanceof Error ? error.message : 'Online play is temporarily unavailable.';
 const format = (value: number) => value.toLocaleString();
-const displayName = (name: string) => name.startsWith('guest_') ? `Guest ${name.slice(-7).toUpperCase()}` : name;
 
-export default function OnlineDialog({ screen, period, authReturn, focusName = false, onClose }: {
-  screen: 'leaderboard' | 'account'; period: Period; authReturn: AuthReturn | null; focusName?: boolean; onClose: () => void;
+export default function OnlineDialog({ screen, mode, authReturn, focusName = false, onClose }: {
+  screen: 'leaderboard' | 'account'; mode: BoardMode; authReturn: AuthReturn | null; focusName?: boolean; onClose: () => void;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
   useEffect(() => {
@@ -38,114 +28,15 @@ export default function OnlineDialog({ screen, period, authReturn, focusName = f
     return () => { dialog?.close(); };
   }, []);
   return (
-    <dialog ref={ref} className="panel online-dialog" aria-labelledby="online-title" onCancel={(event) => { event.preventDefault(); onClose(); }}>
-      {onlineEnabled && screen === 'leaderboard' ? <Leaderboard first={period} onClose={onClose} /> : <>
-        <Head title={screen === 'leaderboard' ? 'Leaderboard' : 'Your account'} onClose={onClose} />
-        {onlineEnabled ? <Account authReturn={authReturn} focusName={focusName} /> : <p>Online play is unavailable. You can still play on this device.</p>}
-      </>}
+    <dialog ref={ref} className={`panel online-dialog ${screen === 'leaderboard' && onlineEnabled ? 'board-dialog' : ''}`} aria-labelledby="online-title" onCancel={(event) => { event.preventDefault(); onClose(); }}>
+      <header className="online-head">
+        <h2 id="online-title">{screen === 'leaderboard' ? 'Leaderboard' : 'Your account'}</h2>
+        <button type="button" className="btn close-btn" onClick={onClose}>Close</button>
+      </header>
+      {!onlineEnabled ? <p>Online play is unavailable. You can still play on this device.</p>
+        : screen === 'leaderboard' ? <Leaderboard mode={mode} /> : <Account authReturn={authReturn} focusName={focusName} />}
     </dialog>
   );
-}
-
-/** Stays at the top while the dialog scrolls. */
-function Head({ title, onClose, children }: { title: string; onClose: () => void; children?: ReactNode }) {
-  return <header className="online-head">
-    <h2 id="online-title">{title}</h2>
-    <button type="button" className="btn close-btn" onClick={onClose}>Close</button>
-    {children}
-  </header>;
-}
-
-function Leaderboard({ first, onClose }: { first: Period; onClose: () => void }) {
-  const me = useMe();
-  const [period, setPeriod] = useState<Period>(first);
-  const [page, setPage] = useState(0);
-  const [board, setBoard] = useState<Board | null>(null);
-  const [failure, setFailure] = useState('');
-  const [retry, setRetry] = useState(0);
-  /** The player's own place on each board: null when not on it, absent until known. */
-  const [places, setPlaces] = useState<Partial<Record<Period, Around | null>>>({});
-  const asked = useRef(new Set<Period>());
-  const mine = useRef<HTMLTableRowElement>(null);
-  const seek = useRef(false); // scroll to the player's row once its page is in
-  useEffect(() => {
-    let active = true;
-    setBoard(null);
-    setFailure('');
-    getBoard(period, page).then((value) => { if (active) setBoard(value); })
-      .catch((error) => { if (active) setFailure(message(error)); });
-    return () => { active = false; };
-  }, [period, page, retry]);
-  useEffect(() => {
-    if (asked.current.has(period)) return;
-    asked.current.add(period);
-    (async () => {
-      const session = noStoredSession() ? null : await currentSession();
-      const place = session ? await getAround(session, period) : null;
-      setPlaces((all) => ({ ...all, [period]: place }));
-    })().catch(() => { asked.current.delete(period); });
-  }, [period]);
-  useEffect(() => {
-    if (!board || !seek.current) return;
-    seek.current = false;
-    mine.current?.scrollIntoView({ block: 'center' });
-  }, [board]);
-
-  const mode = boards.find((b) => b.periods.some(([id]) => id === period))!;
-  const span = mode.periods.findIndex(([id]) => id === period);
-  const [, label, note] = mode.periods[span];
-  const times = mode.name === 'Speedrun';
-  const value = (n: number) => times ? fmtRun(n) : format(n);
-  const open = (id: Period) => { setPeriod(id); setPage(0); };
-  const place = places[period];
-  const onPage = !!me && !!board?.rows.some((row) => row.username === me.username);
-  const myPage = place ? Math.floor(((place.rows.find((row) => row.me)?.pos ?? place.place) - 1) / PAGE) : 0;
-
-  return <>
-    <Head title="Leaderboard" onClose={onClose}>
-      <div className="board-modes" role="group" aria-label="Game mode">
-        {/* Switching mode keeps Today or All time. */}
-        {boards.map((b) => <button key={b.name} aria-pressed={b === mode} onClick={() => open(b.periods[span][0])}><Icon name={b.icon} size={2} /> {b.name}</button>)}
-      </div>
-      <div className="board-periods" role="group" aria-label="Leaderboard period">
-        {mode.periods.map(([id, text]) => <button key={id} aria-pressed={period === id} onClick={() => open(id)}>{text}</button>)}
-      </div>
-    </Head>
-    <div className="board-about">
-      <h3>{times ? 'Fastest speedruns' : 'Most points'} · {label}</h3>
-      <p>{note}</p>
-    </div>
-    <div className={`board-place ${place ? 'on' : ''}`} aria-live="polite">
-      {place ? <>
-        <b>#{format(place.place)}</b>
-        <span>You<small>of {format(place.players)} {place.players === 1 ? 'player' : 'players'}</small></span>
-        {board && !onPage && myPage !== page && myPage < 25 && <button className="btn" onClick={() => { seek.current = true; setPage(myPage); }}>Find me</button>}
-        <strong className={times ? 'run-time' : ''}>{value(place.value)}</strong>
-      </> : place === null ? mode.join : ''}
-    </div>
-    <div className="board-list">
-      {failure ? <div className="board-none" role="status"><p>{failure}</p><button className="btn" onClick={() => setRetry(retry + 1)}>Try again</button></div>
-        : !board ? <Loader label="Loading scores…" />
-        : board.rows.length === 0 ? <p className="board-none">{mode.empty}</p>
-        : <table>
-          <thead><tr><th scope="col">Place</th><th scope="col">Player</th><th scope="col">{times ? 'Time' : 'Points'}</th></tr></thead>
-          <tbody>{board.rows.map((row) => {
-            const you = me?.username === row.username;
-            return <tr key={row.username} ref={you ? mine : undefined} className={`${you ? 'board-me' : ''} ${row.rank <= 3 ? 'board-top' : ''}`}>
-              <td><span className={`medal m${row.rank}`}>{row.rank}</span></td>
-              <td>{displayName(row.username)}{you && <>{' '}<b className="you">You</b></>}</td>
-              <td className={times ? 'run-time' : undefined}>{value(row.value)}</td>
-            </tr>;
-          })}</tbody>
-        </table>}
-    </div>
-    {board && (page > 0 || board.more) && <nav className="board-pages" aria-label="Leaderboard pages">
-      <button className="btn" disabled={page === 0} onClick={() => setPage(page - 1)}>Previous</button>
-      <span>Page {page + 1}</span>
-      <button className="btn" disabled={!board.more || page === 24} onClick={() => setPage(page + 1)}>Next</button>
-    </nav>}
-    <p className="board-help"><a href="/ranking/">How rankings work</a></p>
-  </>;
 }
 
 function Account({ authReturn, focusName }: { authReturn: AuthReturn | null; focusName: boolean }) {

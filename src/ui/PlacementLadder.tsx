@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { fmtRun } from '../game/speedrun';
 import { currentSession, getAround, type Around, type Period } from '../online/client';
 
-const displayName = (name: string) => (name.startsWith('guest_') ? `Guest ${name.slice(-7).toUpperCase()}` : name);
+export const displayName = (name: string) => (name.startsWith('guest_') ? `Guest ${name.slice(-7).toUpperCase()}` : name);
 
 export interface Placement { view: Around | null; done: boolean }
 

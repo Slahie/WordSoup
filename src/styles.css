@@ -1574,68 +1574,88 @@ button {
 .totals dd { margin: 6px 0 0; font-family: var(--pixel); font-size: 14px; color: var(--pasta); }
 
 /* ---------- Leaderboard ---------- */
-/* Two choices, each shown once: the mode as big tabs, then today or all time. What's picked is filled in, the rest is dim. */
-.online-head:has(.board-modes) { flex-wrap: wrap; border-bottom: 0; margin-bottom: 0; }
-.board-modes, .board-periods { display: grid; grid-template-columns: 1fr 1fr; flex: 0 0 100%; }
-.board-modes { gap: 8px; margin-top: 4px; border-bottom: 4px solid var(--gold); }
-.board-modes button, .board-periods button {
-  border: 0; border-radius: 0; background: #241d15; color: var(--muted); font-family: var(--pixel); text-transform: uppercase; cursor: pointer;
-}
-.board-modes button { min-height: 46px; font-size: clamp(10px, 3vw, 13px); }
-.board-modes svg { margin-right: 6px; vertical-align: middle; }
-.board-periods { margin-top: 2px; padding: 4px; background: var(--ink); }
-.board-periods button { min-height: 38px; background: none; font-size: clamp(9px, 2.6vw, 11px); }
-.board-modes button:hover, .board-periods button:hover { color: var(--text); background: #3b3124; }
-.online-dialog .board-modes [aria-pressed=true], .online-dialog .board-periods [aria-pressed=true] { outline: none; color: var(--ink); }
-.board-modes [aria-pressed=true], .board-modes [aria-pressed=true]:hover { background: var(--gold); }
-.board-periods [aria-pressed=true], .board-periods [aria-pressed=true]:hover { background: var(--pasta); }
-.online-dialog .board-modes button:focus-visible, .online-dialog .board-periods button:focus-visible { outline: 3px dashed var(--text); outline-offset: 2px; }
-.online-dialog .board-about h3 { margin: 0; font-size: clamp(10px, 3vw, 13px); }
-.board-about p { margin: 6px 0 0; color: var(--muted); }
-.board-place { display: flex; align-items: center; gap: 12px; min-height: 58px; margin: 14px 0; padding: 8px 14px; background: #ffffff0a; color: var(--muted); }
-.board-place:empty { background: none; }
-.board-place.on { background: #ffcf4524; box-shadow: inset 4px 0 0 var(--gold); color: var(--text); }
-.board-place > b { color: var(--gold); font-family: var(--pixel); font-size: 18px; font-weight: normal; }
-.board-place > strong { margin-left: auto; font-family: var(--pixel); font-size: 14px; font-weight: normal; }
-.board-place > .btn { font-size: 8px; padding: 8px; }
-.board-place > .btn, .board-place small { white-space: nowrap; }
-.board-place > span, .board-place small { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-/* Holds its height while a board loads, so the dialog doesn't jump between tabs. */
-.board-list { min-height: 19rem; }
-.board-list .loader, .board-none { min-height: 19rem; }
+/* Laid out like a speedrunning site: the record on top, your place, then every time with how far behind it is. */
+.board-dialog { width: min(92rem, calc(100vw - 1.5rem)); max-height: calc(100dvh - 1.5rem); }
+.boards { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 28px; }
+.board { --tone: var(--gold); min-width: 0; scroll-margin-top: 72px; }
+.board.speedrun { --tone: #29cc54; }
+.board-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 12px; background: #241d15; box-shadow: inset 0 4px 0 var(--tone); }
+.online-dialog .board-head h3 { margin: 0; font-size: 14px; color: var(--tone); text-transform: uppercase; }
+.board-head p { margin: 0; color: var(--muted); text-align: right; }
+.board-record { display: flex; align-items: center; justify-content: space-between; gap: 12px; height: 84px; padding: 8px 12px; background: #000; }
+.board-record > div:first-child { min-width: 0; }
+.board-record > :first-child > * { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.board-record > :first-child > span { color: var(--gold); font-family: var(--pixel); font-size: 9px; text-transform: uppercase; }
+.board-record b { margin-top: 6px; font-size: 1.25rem; font-weight: 600; }
+.board-record .split-timer { flex: none; min-width: 0; }
+.online-dialog .split-timer small { display: inline; }
+.board-record > strong { flex: none; color: var(--gold); font-family: var(--pixel); font-size: clamp(18px, 5vw, 26px); font-weight: normal; }
+.board-you { display: flex; align-items: center; gap: 12px; min-height: 48px; margin-bottom: 10px; padding: 6px 12px; background: #ffffff0a; color: var(--muted); }
+.board-you.on { background: #ffcf4524; box-shadow: inset 4px 0 0 var(--gold); color: var(--text); }
+.board-you > span { flex: 1; min-width: 0; }
+.board-you b { color: var(--gold); font-weight: 600; }
+.online-dialog .board-you .btn { flex: none; margin: 0; padding: 8px; font-size: 8px; }
+/* Room for ten rows, so nothing jumps while a page loads. */
+.board-list { min-height: 432px; }
+.board-list .loader, .board-none { min-height: 432px; }
 .board-none { display: grid; place-content: center; justify-items: center; margin: 0; color: var(--muted); text-align: center; }
 .online-dialog .board-list table { margin: 0; table-layout: fixed; }
-.board-list th:first-child { width: 4.2rem; }
-.board-list th:last-child { width: 8.5rem; }
-.online-dialog .board-list td { height: 44px; padding: 4px 8px; font-size: 1.1rem; }
-.online-dialog .board-list th { padding: 4px 8px 8px; }
-.online-dialog .board-list td:nth-child(2) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.online-dialog .board-list :is(th, td):first-child { text-align: center; }
-.online-dialog .board-list :is(th, td):last-child { text-align: right; }
-.online-dialog .board-list td:last-child { font-family: var(--pixel); font-size: 12px; }
-.board-list td:last-child:not(.run-time) { color: var(--pasta); }
-.online-dialog .board-list .board-top td { height: 52px; font-size: 1.25rem; }
-.online-dialog .board-list .board-top td:last-child { font-size: 14px; }
+.online-dialog .board-list th { height: 32px; padding: 0 6px; text-align: right; white-space: nowrap; }
+.online-dialog .board-list td { height: 40px; padding: 2px 6px; text-align: right; white-space: nowrap; }
+.online-dialog .board-list :is(th, td):first-child { width: 62px; text-align: left; }
+.online-dialog .board-list :is(th, td):nth-child(2) { width: auto; overflow: hidden; text-align: left; text-overflow: ellipsis; }
+.board-list th { width: 74px; }
+.board-list th.main { width: 92px; }
+.board-list th.slim { width: 58px; }
+.board-list th.wide { width: 106px; }
+.board-list th button {
+  min-height: 32px; margin-right: -6px; padding: 0 6px; border: 0; background: none; color: inherit; font: inherit; text-transform: inherit; white-space: nowrap; cursor: pointer;
+}
+.board-list th button:hover { color: var(--text); }
+.board-list th button::after { content: ''; display: inline-block; margin-left: 5px; border: 4px solid transparent; border-top-color: currentColor; border-bottom: 0; vertical-align: 1px; opacity: 0.5; }
+.board-list th[aria-sort] button { color: var(--tone); }
+.board-list th[aria-sort] button::after { opacity: 1; }
+.board-list th button:focus-visible { outline: 2px dashed var(--text); outline-offset: -2px; }
+.online-dialog .board-list td.main { color: var(--pasta); font-size: 1.15rem; font-weight: 600; }
+.online-dialog .speedrun td.main { color: #29cc54; font: 700 1.1rem 'Century Gothic', 'Soup Timer', sans-serif; }
+.board-list td:not(.main):nth-child(n + 4) { color: var(--muted); }
+.online-dialog .board-list td.sorted { color: var(--text); }
+.online-dialog .board-list td.behind { color: #e58a6f; }
+.online-dialog .board-list td.wr { color: var(--gold); }
+.online-dialog .board-list td.new { color: #29cc54; }
 .online-dialog .board-list .board-me td { background: #ffcf452e; }
 .board-list .board-me td:first-child { box-shadow: inset 4px 0 0 var(--gold); }
-.you { margin-left: 8px; padding: 3px 5px 2px; background: var(--gold); color: var(--ink); font-family: var(--pixel); font-size: 8px; font-weight: normal; text-transform: uppercase; vertical-align: middle; }
-.medal { display: inline-grid; place-items: center; min-width: 30px; height: 30px; color: var(--muted); font-family: var(--pixel); font-size: 11px; }
-.medal:is(.m1, .m2, .m3) { color: var(--ink); font-size: 13px; }
-.medal.m1 { background: var(--gold); }
-.medal.m2 { background: #d6d0c4; }
-.medal.m3 { background: #c47a3c; }
-.board-pages { display: flex; align-items: center; justify-content: space-between; margin-top: 14px; color: var(--muted); }
-.board-help { margin: 14px 0 0; text-align: center; }
-@media (max-width: 480px) {
-  .board-list th:first-child { width: 3.2rem; }
-  .board-list th:last-child { width: 7.4rem; }
-  .board-place > strong { font-size: 11px; }
-  .online-dialog .board-list td:last-child, .online-dialog .board-list .board-top td:last-child { font-size: 11px; }
-  .board-place { gap: 8px; padding-inline: 10px; }
-  .board-place > b { font-size: 14px; }
+.board-place { display: inline-flex; align-items: center; gap: 5px; padding-left: 4px; color: var(--muted); }
+.board-place.p1 { color: var(--gold); }
+.board-place.p2 { color: #d6d0c4; }
+.board-place.p3 { color: #d98d4e; }
+.online-dialog .board-sub { display: none; }
+.board-pages { display: flex; align-items: center; justify-content: space-between; min-height: 46px; margin-top: 6px; color: var(--muted); }
+.board-pages .btn:disabled { opacity: 0.35; cursor: default; }
+.board-help { margin: 10px 0 0; color: var(--muted); text-align: center; }
+/* Side by side on a small laptop: the least important column goes, so names fit. */
+@media (min-width: 1280px) and (max-width: 1520px) { .board-list .spare { display: none; } }
+/* One above the other, speedruns first. */
+@media (max-width: 1279px) {
+  .board-dialog { width: min(46rem, calc(100vw - 1.5rem)); }
+  .boards { grid-template-columns: minmax(0, 1fr); }
 }
-/* Short screens: the tabs scroll away to leave room for the list. */
-@media (max-height: 560px) { .online-head:has(.board-modes) { position: static; } }
+/* Phones: the extra columns become a second line, as wide as the row. */
+@media (max-width: 680px) {
+  .board-list .extra { display: none; }
+  .board-list tbody tr { position: relative; }
+  .online-dialog .board-sub { display: block; position: absolute; right: 4px; bottom: 7px; left: 62px; overflow: hidden; text-overflow: ellipsis; }
+  .online-dialog .board-list td { height: 58px; padding: 4px 4px 24px; }
+  .online-dialog .board-list td:first-child { padding-bottom: 4px; }
+  .online-dialog .board-list th { padding: 0 4px; }
+  .online-dialog .board-list :is(th, td):first-child { width: 58px; }
+  .board-list th { width: 70px; }
+  .speedrun th.main { width: 72px; }
+  .board-list th button { margin-right: -4px; padding: 0 4px; }
+  .board-list, .board-list .loader, .board-none { min-height: 612px; }
+}
+/* Phones: the dialog is a full-screen sheet, as set above. */
+@media (max-width: 560px), (max-height: 500px) { .board-dialog { width: 100vw; max-height: 100dvh; } }
 
 /* ---------- Loading ---------- */
 .spinner { display: inline-block; vertical-align: middle; flex: none; fill: var(--gold); shape-rendering: crispEdges; animation: spin 0.8s steps(8) infinite; }
