@@ -15,11 +15,12 @@ const LEAD = 0.25; // schedule this far past the next suspend point
 const FADE_OUT = 0.35; // seconds
 
 /** `raw` skips the loudness lift and end fade, for callers that join several renders first (normalizeAudio after). `songShift`: the song heard
- * under this clip is that many seconds ahead of the one the clip would play itself, so the effects follow the right chords. */
-export async function renderAudio(cues: AudioCue[], startF: number, endF: number, mix: AudioMix, raw = false, songShift = 0): Promise<AudioBuffer> {
+ * under this clip is that many seconds ahead of the one the clip would play itself, so the effects follow the right chords. `steady`
+ * keeps the song at its written tempo, for videos cut to the beat: play still adds its layers. */
+export async function renderAudio(cues: AudioCue[], startF: number, endF: number, mix: AudioMix, raw = false, songShift = 0, steady = false): Promise<AudioBuffer> {
   const dur = (endF - startF) / FPS;
   const ctx = new OfflineAudioContext(2, Math.max(1, Math.ceil(dur * SAMPLE_RATE)), SAMPLE_RATE);
-  const synth = ChipAudio.offline(ctx, mix, songShift);
+  const synth = ChipAudio.offline(ctx, mix, songShift, steady);
   let i = 0;
   const end = dur + 0.2;
   /** Schedule every cue (and the music and bubbling) before time `limit`. */
@@ -46,7 +47,7 @@ export async function renderAudio(cues: AudioCue[], startF: number, endF: number
 
 function play(a: ChipAudio, cue: AudioCue): void {
   const e = cue.e;
-  if (e.type !== 'ui') return soundForEvent(a, e);
+  if (e.type !== 'ui') return soundForEvent(a, e, cue.left);
   switch (e.name) {
     case 'ambient':
       a.startAmbient();
@@ -66,9 +67,6 @@ function play(a: ChipAudio, cue: AudioCue): void {
       break;
     case 'reveal':
       a.reveal();
-      break;
-    case 'cleared':
-      a.levelUp();
       break;
     case 'stop':
       a.stopAmbient(); // the song plays on under the end card

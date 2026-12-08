@@ -270,8 +270,7 @@ export function GameScreen(p: Props) {
     const timers: number[] = [];
 
     const onEvent = (e: SessionEvent) => {
-      if (race && e.type === 'end' && !session.world.bodies.length) audio.levelUp();
-      else soundForEvent(audio, e);
+      soundForEvent(audio, e, race ? session.world.bodies.length : undefined);
       const fb = race ? runFeedback(e) : feedbackFor(e);
       if (fb) say(fb.text, fb.kind);
       switch (e.type) {
@@ -322,7 +321,7 @@ export function GameScreen(p: Props) {
     const off = session.on(onEvent);
     eng.start();
     audio.startAmbient();
-    audio.setIntensity(0);
+    audio.settle();
     audio.countdown(false);
     shout(READY_BANNER);
     timers.push(window.setTimeout(() => {
@@ -353,7 +352,7 @@ export function GameScreen(p: Props) {
       if (!video) recording?.stop(true);
       eng.stop();
       engineRef.current = null;
-      audio.setIntensity(0); // the song itself carries on, into the results and the menu
+      audio.settle(); // the song itself carries on, into the results and the menu
       audio.stopAmbient();
       document.removeEventListener('visibilitychange', onVis);
       window.removeEventListener('pagehide', onClose);

@@ -7,7 +7,7 @@ import { VideoWriter, choosePlan } from '../record/encoder';
 import { breathe, throwIfAborted, type RenderControl, type RenderResult, type RenderSettings } from '../record/render';
 import { DT, FPS, READY_FRAMES, Replay, roundStarts, type RoundRecord } from '../sim';
 import { Director } from './director';
-import type { EditedCut } from './edit';
+import { outFrame, type EditedCut } from './edit';
 import { fitSegments, type Segment, type ShortCut } from './plan';
 
 // Renders a session video: the cut's segments of a simulated round, in the vertical frame, with the director's
@@ -154,18 +154,22 @@ async function buildAudio(rec: RoundRecord, cut: ShortCut, segs: Segment[], mix:
   const cues = [...rec.cues, ...cut.extraCues].sort((a, b) => a.f - b.f);
   const frames = segs.reduce((s, x) => s + x.endF - x.startF, 0);
   const out = new AudioBuffer({ length: Math.round(frames * SAMPLES_PER_FRAME), numberOfChannels: 2, sampleRate: SAMPLE_RATE });
+  // Every type but the full speedrun is cut to the beat.
+  const steady = cut.kind !== 'run';
   const fxMix = cut.continuousMusic ? { ...mix, music: 0 } : mix;
   let at = 0;
   for (const s of segs) {
     // Under jump cuts the song plays on: the effects follow the song that is heard, not the one that was cut away.
     const heard = cut.continuousMusic ? (segs[0].startF - s.startF) / FPS + at / SAMPLE_RATE : 0;
-    const part = await renderAudio(cues, s.startF, s.endF, fxMix, true, heard);
+    const part = await renderAudio(cues, s.startF, s.endF, fxMix, true, heard, steady);
     const n = Math.round((s.endF - s.startF) * SAMPLES_PER_FRAME);
     mixInto(out, part, at, n, segs.length > 1 ? CUT_FADE : 0);
     at += n;
   }
   if (cut.continuousMusic) {
-    const bed = await renderAudio(cues, segs[0].startF, segs[0].startF + frames, { music: mix.music, sfx: 0, ambient: 0 }, true);
+    // The bed follows the play that is shown: what happened in a cut-out stretch counts at the cut.
+    const shown = cues.map((c) => ({ ...c, f: c.f < segs[0].startF ? c.f : segs[0].startF + outFrame(segs, c.f) }));
+    const bed = await renderAudio(shown, segs[0].startF, segs[0].startF + frames, { music: mix.music, sfx: 0, ambient: 0 }, true, 0, steady);
     mixInto(out, bed, 0, out.length, 0);
   }
   const loop = Math.round(loopFrames * SAMPLES_PER_FRAME);

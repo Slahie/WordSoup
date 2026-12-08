@@ -67,7 +67,7 @@ src/render/    pixel art, drawn to a low-res buffer and scaled with nearest-neig
   bowlArt.ts     dithered ceramic rim, broth, glints     effects.ts  herbs, bubbles, ripples,
   kitchen.ts     counter, tiles, mat, layout of props, vignette      splashes, steam, embers
   props.ts       procedural lit pixel-art props: tomatoes, garlic, basil, bread, board, knife, spoon
-src/audio/     Web Audio chiptune synth (music / effects / bubbling buses), no sample files
+src/audio/     Web Audio chiptune synth (music / effects / bubbling buses), no sample files. High streaks and an emptying speedrun bowl drive the song's tempo and layers
 src/ui/        React screens (title, game HUD, results, menu) and share card/text
 scripts/       dictionary builder, sim-check, flow tuning harness
 ```

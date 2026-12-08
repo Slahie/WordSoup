@@ -22,6 +22,7 @@ const mem = new Map<string, string>();
   key: () => null,
   length: 0,
 } as Storage;
+const { runDrive, streakDrive } = await import('../src/audio/audio');
 const { bestScore, bestTime, recordBest } = await import('../src/store/progress');
 
 const dict = Dictionary.parse(readFileSync(new URL('../public/data/words-v1.txt', import.meta.url), 'utf8'));
@@ -32,6 +33,12 @@ const check = (ok: boolean, label: string, detail = '') => {
   console.log(`${ok ? 'PASS' : 'FAIL'}  ${label}${detail ? '  — ' + detail : ''}`);
 };
 
+{
+  // The song holds its written tempo for the first 35% of a round or of a speedrun's letters, then only builds.
+  const run = Array.from({ length: 71 }, (_, used) => runDrive(70 - used));
+  check(run.slice(0, 25).every((d) => d === 0) && run[70] === 1 && run.every((d, i) => i < 26 || d >= run[i - 1]) && streakDrive(9, 31) === 0 && streakDrive(2, 60) === 0 && streakDrive(5, 32) > streakDrive(4, 32),
+    'music: calm for the first 35%, then a streak or an emptying bowl drives it', run.filter((_, i) => i % 10 === 0).map((d) => d.toFixed(2)).join(' '));
+}
 check(lex.size > 100_000, 'bot lexicon indexes the game dictionary', `${lex.size} words`);
 check(!familyFriendly('shit') && !familyFriendly('bullshit') && familyFriendly('noodle') && familyFriendly('grape'), 'family-friendly filter blocks profanity, keeps ordinary words');
 
@@ -244,7 +251,7 @@ check(clipsOk && clipCount > 0, 'clip windows: 10–45 s, contain their moments,
       if (fx.k === 'run') {
         // The real Speedrun mode, whole and in one piece: every letter served, then the final time on screen.
         const used = rec.words.reduce((s, w) => s + w.word.length, 0);
-        if (used !== 70 || fx.time !== rec.summary.time || segs.length !== 1 || segs[0].startF !== 0 || segs[0].endF < rec.endFrame + 2 * FPS || rec.cues.some((c) => c.e.type === 'spawn' || c.e.type === 'end')) ok = false;
+        if (used !== 70 || fx.time !== rec.summary.time || segs.length !== 1 || segs[0].startF !== 0 || segs[0].endF < rec.endFrame + 2 * FPS || rec.cues.some((c) => c.e.type === 'spawn' || (c.e.type === 'end' && c.left !== 0))) ok = false;
         const e = applyEdit(cut, rec, { seed: 1, style: EDIT_STYLES[0] });
         if (e.edit.shots.length !== 1 || e.edit.hits.length || e.segments !== cut.segments) ok = false;
       }

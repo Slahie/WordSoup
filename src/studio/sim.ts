@@ -46,7 +46,9 @@ export interface WordMoment {
 
 export interface AudioCue {
   f: number;
-  e: SessionEvent | { type: 'ui'; name: 'ambient' | 'ready' | 'cook' | 'tick' | 'reveal' | 'stop' | 'cleared' };
+  /** Letters in the bowl (only in a speedrun). */
+  left?: number;
+  e: SessionEvent | { type: 'ui'; name: 'ambient' | 'ready' | 'cook' | 'tick' | 'reveal' | 'stop' };
 }
 
 /** An order ticket the customers' bot worked on. */
@@ -154,8 +156,7 @@ export async function simulateRound(
   let order = '';
 
   const off = session.on((e) => {
-    // An emptied speedrun bowl gets the game's fanfare instead of the time's up sound.
-    cues.push({ f: frame, e: session.speedrun && e.type === 'end' && !session.world.bodies.length ? { type: 'ui', name: 'cleared' } : audioEvent(e) });
+    cues.push({ f: frame, e: audioEvent(e), ...(session.speedrun ? { left: session.world.bodies.length } : {}) });
     if (e.type === 'begin') beginFrame = frame;
     else if (e.type === 'word') {
       served.push(frame);
